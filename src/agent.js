@@ -340,6 +340,10 @@ async function enable() {
 }
 
 async function disable() {
+  // Agent modu kapanınca açık Ghost oturumu da kapansın (yoksa agent'ın değişiklikleri yanlış işaretlenir).
+  if (api && api.stopSession && api.getStatus().state === 'in_progress') {
+    await api.stopSession('agent modu kapatıldı, oturum durduruldu.');
+  }
   if (registered) {
     try { vscode.cursor.mcp.unregisterServer(SERVER_NAME); } catch (_) { /* yoksay */ }
     registered = false;

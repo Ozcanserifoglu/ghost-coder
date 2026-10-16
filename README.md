@@ -6,7 +6,7 @@ Cursor Agent'a normal şekilde yazarsın, agent çözümü hazırlayıp bir geli
 
 ## Kurulum
 
-1. `ghost-coder-0.4.0.vsix` dosyasını indir.
+1. `ghost-coder-0.4.1.vsix` dosyasını indir.
 2. Cursor'da `Ctrl+Shift+P` (Mac: `Cmd+Shift+P`) → **Extensions: Install from VSIX...** → dosyayı seç.
    (Alternatif: dosyayı Extensions paneline sürükle bırak.)
 3. Cursor'u yeniden yükle: `Ctrl+Shift+P` → **Developer: Reload Window**.
@@ -91,3 +91,4 @@ Soldan sağa düz yazmak da her zaman kabul edilir. Ghost'un düz sırayla göst
 - Extension'ı kaldırmadan önce Ghost Agent modunu kapat ki proje kural dosyası (yazdıysan) silinsin.
 - **"Needs authentication / Authenticate" görüyorsan:** 0.3.0 sürümündeki bir hataydı, 0.3.1'de düzeldi. Cursor Settings → MCP'de eski `ghost-coder` kaydı kaldıysa kapat/sil; yeni kaydın adı `ghostcoder`.
 - **Teşhis için:** `View → Output` panelinde sağ üstteki listeden **Ghost Coder**'ı seç. Cursor'un sunucuya ne gönderdiği ve agent'ın planının neden reddedildiği orada yazar.
+- **Yarıda agent'a devretmek:** Ghost Agent modunu kapatırsan açık oturum da kapanır. Oturum açıkken dosya Ghost dışından toplu olarak değişirse (ör. agent düzenlediyse) oturum kendini durdurur, böylece yanlış işaretleme kalmaz. Elle durdurmak için: **Ghost Coder: Durdur**.

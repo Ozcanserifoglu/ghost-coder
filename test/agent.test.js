@@ -110,6 +110,22 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go'], 'bitince kullanıcının listesi aynen geri gelmeli');
   assert.strictEqual(M.globalSettings['editor.quickSuggestions'], undefined);
 
+  // Oturum açıkken agent modu kapatılırsa oturum da kapanmalı
+  r = await call('ghost_coder_start', {
+    project_root: '/proj', summary: 's',
+    steps: [{ kind: 'type', file: 'src/app.js', title: 't', explanation: '', code: 'run();' }],
+  });
+  assert.strictEqual(r.isError, false, r.content[0].text);
+  await sleep(100);
+  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'in_progress');
+  await M.commands['ghostCoder.toggleAgentMode']();
+  await agent._test.whenIdle();
+  await M.commands['ghostCoder.toggleAgentMode']();
+  await agent._test.whenIdle();
+  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'stopped_by_user', 'agent kapatılınca oturum durmalı');
+  // geri al: yazılmış satırı temizle
+  app.text = 'const items = [3, 1, 2];\nconsole.log([...items].sort((a, b) => a - b));';
+
   // Agent modunu kapat -> kayıtlar kalkar
   const url = cursorApi.servers[0].server.url;
   await M.commands['ghostCoder.toggleAgentMode']();

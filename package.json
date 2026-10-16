@@ -2,7 +2,7 @@
   "name": "ghost-coder",
   "displayName": "Ghost Coder",
   "description": "AI çözümü bulur, işi sen yaparsın: kodu ghost text eşliğinde yazar, dosya oluşturma/silme ve kod silmeyi de kendin yaparsın.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "ozcan",
   "license": "MIT",
   "repository": {

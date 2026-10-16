@@ -197,5 +197,21 @@ async function type(str) {
   assert.ok(messages.some((m) => /tamamlandı/.test(m)), 'bitmeli: ' + messages.join(' | ') + '\n' + c.text);
   assert.strictEqual(c.text, 'async function main() {\n  await foo(bar(x), y).then(() => {\n    done();\n  });\n}\n');
   console.log('Senaryo 3 (dıştan içe) geçti ✓');
+
+  /* ---------- Senaryo 4: dosya dışarıdan toplu değişirse oturum durur ---------- */
+  messages.length = 0;
+  fsFiles.set('/proj/src/d.js', 'a();\nb();\n');
+  const d = openDoc('/proj/src/d.js');
+  M.setActive(editorFor(d));
+  plan = { summary: '', steps: [{ kind: 'type', file: 'src/d.js', anchor: 'b();', title: 'x', explanation: '', code: 'c();' }] };
+  M.setInputs(['test']);
+  await commands['ghostCoder.start']();
+  await type('c'); // kullanıcı yazıyor: sorun yok
+  assert.ok(!messages.some((m) => /dışından/.test(m)));
+  applyEdit(d, 0, 0, 'x1();\nx2();\nx3();\n'); // agent dosyanın başına 3 satır ekledi
+  await sleep(50);
+  assert.ok(messages.some((m) => /Ghost dışından/.test(m)), 'oturum durmalı: ' + messages.join(' | '));
+  assert.strictEqual((decorations.get(`/proj/src/d.js#${DECO.ghost}`) || []).length, 0, 'ghost temizlenmeli');
+  console.log('Senaryo 4 (dış değişiklik) geçti ✓');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

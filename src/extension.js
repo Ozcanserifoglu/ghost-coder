@@ -161,7 +161,7 @@ function activate(context) {
   );
 
   // Cursor Agent köprüsü (MCP aracı + kural).
-  agent.setup(context, { startSession, getStatus, keyOf, resolveIn });
+  agent.setup(context, { startSession, getStatus, keyOf, resolveIn, stopSession });
 }
 
 async function deactivate() {
@@ -712,6 +712,23 @@ function onDocChange(e) {
   }
   const cur = session.cur;
   if (!cur || cur.start == null || cur.key !== k) return;
+
+  // Ghost alanının dışında toplu (çok satırlı) değişiklik: kullanıcı yazmıyor, dosya dışarıdan
+  // değişti (çoğunlukla agent). Yanlış işaretleme yapmamak için oturumu durdur.
+  const external = e.contentChanges.some((ch) => {
+    const a = ch.rangeOffset;
+    const b = a + ch.rangeLength;
+    const outside = b < cur.start || a > cur.end;
+    const removedLines = ch.range ? ch.range.end.line - ch.range.start.line : 0;
+    const addedLines = (ch.text.match(/\n/g) || []).length;
+    return outside && (removedLines >= 2 || addedLines >= 2);
+  });
+  if (external) {
+    stopSession(null).then(() => vscode.window.showWarningMessage(
+      'Ghost Coder: dosya Ghost dışından toplu olarak değişti (muhtemelen agent), oturum durduruldu. Kalan adımlar panelde duruyor.',
+    ));
+    return;
+  }
 
   if (cur.kind === 'delete_code') {
     for (const ch of e.contentChanges) {
