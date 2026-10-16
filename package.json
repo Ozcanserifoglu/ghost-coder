@@ -2,7 +2,7 @@
   "name": "ghost-coder",
   "displayName": "Ghost Coder",
   "description": "AI finds the solution, you do the work: type the code yourself with ghost-text guidance, and create/delete files and delete code yourself too. Works with Cursor Agent.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "ozcan",
   "license": "MIT",
   "repository": {
@@ -30,6 +30,11 @@
       {
         "command": "ghostCoder.toggleAgentMode",
         "title": "Toggle Cursor Agent mode",
+        "category": "Ghost Coder"
+      },
+      {
+        "command": "ghostCoder.reconnectAgent",
+        "title": "Reconnect agent (if the agent says the tool is unavailable)",
         "category": "Ghost Coder"
       },
       {
@@ -95,11 +100,6 @@
           "default": true,
           "description": "Cursor Agent mode: the agent finds the solution but, instead of editing files, sends the plan to Ghost Coder and you type the code."
         },
-        "ghostCoder.mcpPort": {
-          "type": "number",
-          "default": 39517,
-          "description": "Fixed port, only used on older Cursor versions without the MCP extension API."
-        },
         "ghostCoder.model": {
           "type": "string",
           "default": "claude-sonnet-5-5",
@@ -152,6 +152,6 @@
     }
   },
   "scripts": {
-    "test": "node test/matcher.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js"
+    "test": "node test/matcher.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js"
   }
 }

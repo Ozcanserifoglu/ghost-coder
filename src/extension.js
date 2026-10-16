@@ -93,7 +93,7 @@ async function restoreOverrides() {
     const cfg = vscode.workspace.getConfiguration(section);
     try {
       await cfg.update(rest.join('.'), saved[full] === null ? undefined : saved[full], vscode.ConfigurationTarget.Global);
-    } catch (_) { /* yoksay */ }
+    } catch (_) { /* ignore */ }
   }
   await ctx.globalState.update(SAVED_SETTINGS_KEY, undefined);
 }

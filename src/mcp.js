@@ -88,7 +88,7 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
       const isInit = !batch && msg.method === 'initialize';
       send(res, 200, batch ? out : out[0], isInit ? { 'Mcp-Session-Id': crypto.randomUUID() } : {});
     } catch (err) {
-      try { send(res, 500, rpcError(null, -32603, String(err && err.message || err))); } catch (_) { /* yoksay */ }
+      try { send(res, 500, rpcError(null, -32603, String(err && err.message || err))); } catch (_) { /* ignore */ }
     }
   });
 

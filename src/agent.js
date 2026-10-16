@@ -1,7 +1,7 @@
 'use strict';
 
-// Cursor Agent bridge:
-//  - Starts a small MCP server inside the extension and registers it with Cursor (vscode.cursor.mcp.registerServer).
+// Cursor Agent integration:
+//  - Starts a small local MCP server and connects it to Cursor (via the mcp.json bridge, see bridge.js).
 //  - Adds a rule telling the agent "don't edit files yourself, send the plan to the ghost_coder_start tool".
 //  - Validates incoming plans against the real files; on problems it returns them to the agent to fix.
 
@@ -15,10 +15,11 @@ const { planRules, normalizePlan } = require('./llm');
 const { findLoose, stripWs } = require('./matcher');
 
 // New name so Cursor doesn't reuse a stuck 'needs authentication' state from the old 'ghost-coder' entry.
-const SERVER_NAME = 'ghostcoder';
-const OLD_SERVER_NAMES = ['ghost-coder'];
+const SERVER_BASE = 'ghostcoder';
+const OLD_SERVER_NAMES = ['ghost-coder', 'ghostcoder'];
+let SERVER_NAME = SERVER_BASE; // per-workspace name, set in setup()
+const REREGISTER_MS = 5 * 60 * 1000;
 const TOKEN_KEY = 'ghostCoder.mcpToken';
-const MCP_JSON_ASKED = 'ghostCoder.mcpJsonAsked';
 const RULE_MARKER = 'ghost-coder-managed';
 const RULE_FILE = 'ghost-coder.mdc';
 
@@ -33,6 +34,18 @@ let out; // Output panel: 'Ghost Coder'
 const log = (msg) => { if (out) out.appendLine(`[${new Date().toLocaleTimeString()}] ${msg}`); };
 let enabled = false;
 let busy = Promise.resolve();
+let lastRequestAt = null; // last time Cursor talked to our server
+let healTimer = null;
+
+// Stable per-workspace identity: same server name and port every time this project opens,
+// so a Cursor that cached the old address can still reach us, and windows don't clash.
+const norm = (p) => (process.platform === 'darwin' || process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+function workspaceKey() {
+  const f = (vscode.workspace.workspaceFolders || []).filter((w) => w.uri.scheme === 'file' || w.uri.fsPath);
+  return f.length ? f.map((w) => norm(w.uri.fsPath)).sort().join('|') : 'no-folder';
+}
+const workspaceHash = () => crypto.createHash('sha1').update(workspaceKey()).digest('hex');
+const preferredPort = () => 40000 + (parseInt(workspaceHash().slice(0, 6), 16) % 2000);
 
 const isCursor = () => !!vscode.cursor || /cursor/i.test(vscode.env.appName || '');
 const cfg = () => vscode.workspace.getConfiguration('ghostCoder');
@@ -76,7 +89,7 @@ const TOOLS = [
   {
     name: 'ghost_coder_status',
     description: 'Ghost Coder: progress of the plan the user is typing (in_progress / finished / stopped_by_user / idle). Call it when the user says they are done, before verifying their work.',
-    inputSchema: { type: 'object', properties: {} },
+    inputSchema: { type: 'object', properties: { project_root: { type: 'string', description: 'Absolute path of the project root (optional).' } } },
   },
 ];
 
@@ -157,6 +170,17 @@ async function onStart(args) {
     return { text: `Invalid plan: ${err.message}`, isError: true };
   }
   const folders = vscode.workspace.workspaceFolders || [];
+  if (args.project_root && folders.length) {
+    const want = norm(args.project_root);
+    const mine = folders.some((f) => want === norm(f.uri.fsPath) || want.startsWith(norm(f.uri.fsPath) + path.sep));
+    if (!mine) {
+      return {
+        text: `This Ghost Coder server ("${SERVER_NAME}") belongs to another Cursor window (${folders.map((f) => f.uri.fsPath).join(', ')}). `
+          + `Call ghost_coder_start on the Ghost Coder server of the window that has ${args.project_root} open.`,
+        isError: true,
+      };
+    }
+  }
   const root = args.project_root
     ? vscode.Uri.file(args.project_root)
     : (folders[0] ? folders[0].uri : null);
@@ -210,11 +234,13 @@ The user wants to learn by carrying out code changes by hand. For ANY request th
 
 1. Investigate and work out the solution as you normally would (read files, search, reason; read-only commands are fine).
 2. Do NOT edit, create or delete files yourself, and do not run commands that modify files.
-3. Instead call the \`ghost_coder_start\` tool (MCP server "${SERVER_NAME}") ONCE with the complete solution as ordered steps. The editor shows the code to the user as ghost text and they type it; they also delete code and create/delete files themselves.
+3. Instead call the \`ghost_coder_start\` tool (Ghost Coder MCP server) ONCE with the complete solution as ordered steps. The editor shows the code to the user as ghost text and they type it; they also delete code and create/delete files themselves.
 4. If the tool returns validation errors, fix the plan and call it again.
 5. After a successful call, reply with a short summary and stop. When the user says they finished, call \`ghost_coder_status\`, verify the result (tests/build/lint) and, if needed, send a follow-up plan with ghost_coder_start.
 
 Questions that need no code change are answered normally. If the user explicitly asks you to edit the files yourself, you may do so.
+
+If the ghost_coder tools are missing or fail (e.g. "server not found"), do NOT fall back to editing files. Tell the user to run "Ghost Coder: Reconnect agent" from the Command Palette (or reload the window), and wait for them to say "continue".
 
 ## Plan format
 
@@ -256,7 +282,7 @@ async function writeProjectRules() {
 
 async function removeRules() {
   if (pluginDir) {
-    try { vscode.cursor.plugins.unregisterPath(pluginDir); } catch (_) { /* yoksay */ }
+    try { vscode.cursor.plugins.unregisterPath(pluginDir); } catch (_) { /* ignore */ }
     pluginDir = null;
   }
   for (const p of projectRulePaths()) {
@@ -268,75 +294,195 @@ async function removeRules() {
 }
 
 /* ------------------------------------------------------------------ */
-/* MCP registration                                                     */
+/* Connection to Cursor                                                 */
 /* ------------------------------------------------------------------ */
+//
+// Primary path: a stdio "bridge" listed in ~/.cursor/mcp.json (like any user MCP server).
+// Cursor runs it; it finds this window through ~/.ghost-coder/windows/*.json and forwards calls
+// to our local HTTP server. This avoids a Cursor bug where extension-registered MCP servers are
+// discovered but tool calls fail with "server not found".
+// Fallback (user declined the mcp.json entry): vscode.cursor.mcp.registerServer.
 
-async function ensureMcpJson(url) {
-  // Older Cursor versions (no registerServer API): add to ~/.cursor/mcp.json.
-  const file = path.join(os.homedir(), '.cursor', 'mcp.json');
+const GC_HOME = () => process.env.GHOST_CODER_HOME || path.join(os.homedir(), '.ghost-coder');
+const MCP_JSON = () => process.env.GHOST_CODER_MCP_JSON || path.join(os.homedir(), '.cursor', 'mcp.json');
+const BRIDGE_NAME = 'ghost-coder';
+const BRIDGE_ASKED = 'ghostCoder.bridgeAsked';
+let registryFile = null;
+let bridged = false;
+
+const hasMcpApi = () => !!(vscode.cursor && vscode.cursor.mcp && typeof vscode.cursor.mcp.registerServer === 'function');
+const serverUrl = () => `http://127.0.0.1:${server.port}/mcp/${token}`;
+const workspaceFolderPaths = () => (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath).filter(Boolean);
+
+/** Tells the bridge where this window's server is. Rewritten on focus and folder changes. */
+async function writeRegistry() {
+  if (!server) return;
+  registryFile = path.join(GC_HOME(), 'windows', `${workspaceHash().slice(0, 12)}-${process.pid}.json`);
+  const data = { pid: process.pid, port: server.port, token, folders: workspaceFolderPaths(), name: SERVER_NAME, updatedAt: Date.now() };
+  const tmp = `${registryFile}.${crypto.randomBytes(4).toString('hex')}.tmp`; // unique: writes can overlap
+  await writeFileAsync(tmp, JSON.stringify(data));
+  await fs.promises.rename(tmp, registryFile);
+}
+
+function removeRegistry() {
+  if (!registryFile) return;
+  try { fs.unlinkSync(registryFile); } catch (_) { /* already gone */ }
+  registryFile = null;
+}
+
+/**
+ * Installs the bridge and makes sure ~/.cursor/mcp.json points at it.
+ * @param ask  whether we may ask the user (first time); returns true if the bridge entry is in place.
+ */
+async function ensureBridge(ask) {
+  const home = GC_HOME();
+  const bridgePath = path.join(home, 'bridge.js');
+  await writeFileAsync(bridgePath, await fs.promises.readFile(path.join(__dirname, 'bridge.js'), 'utf8'));
+  await writeFileAsync(path.join(home, 'tools.json'), JSON.stringify(TOOLS));
+
+  // Cursor's own Electron binary runs the bridge as plain Node, so no separate Node install is needed.
+  const entry = { command: nodeBinary(), args: [bridgePath], env: { ELECTRON_RUN_AS_NODE: '1' } };
+  const file = MCP_JSON();
   let json = { mcpServers: {} };
   try {
     json = JSON.parse(await fs.promises.readFile(file, 'utf8'));
   } catch (err) {
     if (err.code !== 'ENOENT') {
-      vscode.window.showErrorMessage(`Ghost Coder: couldn't read ${file} (${err.message}). Agent connection was not set up.`);
-      return;
+      log(`Can't read ${file}: ${err.message}`);
+      vscode.window.showErrorMessage(`Ghost Coder: couldn't read ${file} (${err.message}). Fix the JSON, then run "Ghost Coder: Reconnect agent".`);
+      return false;
     }
   }
   json.mcpServers = json.mcpServers || {};
-  const entry = { url };
-  for (const old of OLD_SERVER_NAMES) delete json.mcpServers[old];
-  if (JSON.stringify(json.mcpServers[SERVER_NAME]) === JSON.stringify(entry)) return;
-  if (!ctx.globalState.get(MCP_JSON_ASKED)) {
+  const current = json.mcpServers[BRIDGE_NAME];
+  if (JSON.stringify(current) === JSON.stringify(entry)) return true;
+
+  if (!current) {
+    if (!ask && ctx.globalState.get(BRIDGE_ASKED)) return false;
     const ans = await vscode.window.showInformationMessage(
-      'Ghost Coder: add the "ghostcoder" server to ~/.cursor/mcp.json to connect Cursor Agent?',
-      'Add', 'No',
+      'Ghost Coder: connect to Cursor Agent? This adds a "ghost-coder" server to ~/.cursor/mcp.json '
+      + '(the reliable way; extension-registered servers hit a Cursor bug).',
+      'Connect', 'Not now',
     );
-    await ctx.globalState.update(MCP_JSON_ASKED, true);
-    if (ans !== 'Add') return;
+    await ctx.globalState.update(BRIDGE_ASKED, true);
+    if (ans !== 'Connect') return false;
   }
-  json.mcpServers[SERVER_NAME] = entry;
+  // Drop entries written by older versions (URL-based, random ports).
+  for (const k of Object.keys(json.mcpServers)) {
+    if (k !== BRIDGE_NAME && /^ghost-?coder/.test(k) && json.mcpServers[k] && json.mcpServers[k].url) delete json.mcpServers[k];
+  }
+  json.mcpServers[BRIDGE_NAME] = entry;
   await writeFileAsync(file, JSON.stringify(json, null, 2));
-  vscode.window.showInformationMessage('Ghost Coder: mcp.json updated. Enable "ghostcoder" under Cursor Settings → MCP.');
+  log(`mcp.json updated: ${file}`);
+  vscode.window.showInformationMessage(
+    'Ghost Coder: connected via ~/.cursor/mcp.json. If Cursor shows "ghost-coder" as off under Settings → MCP, switch it on. Then tell the agent to continue.',
+  );
+  return true;
 }
 
-async function enable() {
-  if (!server) {
-    const hasApi = !!(vscode.cursor && vscode.cursor.mcp && typeof vscode.cursor.mcp.registerServer === 'function');
+/**
+ * The binary that runs the bridge. On macOS the extension host is a helper process, so use the
+ * main app binary instead (the same one Cursor's own `cursor` CLI runs with ELECTRON_RUN_AS_NODE=1).
+ */
+function nodeBinary() {
+  try {
+    if (process.platform === 'darwin' && vscode.env.appRoot) {
+      const macos = path.resolve(vscode.env.appRoot, '..', '..', 'MacOS');
+      const named = path.join(macos, vscode.env.appName || 'Cursor');
+      if (fs.existsSync(named)) return named;
+      const first = fs.readdirSync(macos).find((f) => !f.startsWith('.'));
+      if (first) return path.join(macos, first);
+    }
+  } catch (_) { /* fall back */ }
+  return process.execPath;
+}
+
+function unregisterExtensionServers() {
+  if (!hasMcpApi()) return;
+  for (const n of [...OLD_SERVER_NAMES, SERVER_NAME]) {
+    try { vscode.cursor.mcp.unregisterServer(n); } catch (_) { /* ignore */ }
+  }
+  registered = false;
+}
+
+/** Fallback only: (re)registers our HTTP server through the extension API. */
+function register(reason) {
+  if (!server || !hasMcpApi() || bridged) return;
+  try {
+    unregisterExtensionServers();
+    vscode.cursor.mcp.registerServer({ name: SERVER_NAME, server: { url: serverUrl() } });
+    registered = true;
+    log(`Registered with Cursor as "${SERVER_NAME}" (${reason})`);
+  } catch (err) {
+    log(`Registration failed (${reason}): ${err.message}`);
+  }
+}
+
+/** Opens the server on this project's preferred port; falls back to nearby ports, then any port. */
+async function openServer(opts) {
+  const base = preferredPort();
+  let lastErr;
+  for (const port of [base, base + 1, base + 2, base + 3, 0]) {
     try {
-      server = await startMcpServer({
+      return await startMcpServer({ ...opts, port });
+    } catch (err) {
+      lastErr = err;
+      log(`Port ${port || 'random'} unavailable: ${err.code || err.message}`);
+    }
+  }
+  throw lastErr;
+}
+
+async function enable(askForBridge = false) {
+  if (!server) {
+    try {
+      server = await openServer({
         token,
-        port: hasApi ? 0 : cfg().get('mcpPort'),
         name: SERVER_NAME,
         version: ctx.extension ? ctx.extension.packageJSON.version : '0',
         tools: TOOLS,
         handlers: { ghost_coder_start: onStart, ghost_coder_status: onStatus },
         instructions: 'Use ghost_coder_start instead of editing files: the user types the solution themselves.',
-        log: (m) => log(`MCP ${m}`),
+        log: (m) => { lastRequestAt = new Date(); log(`MCP ${m}`); updateStatus(); },
       });
     } catch (err) {
       vscode.window.showErrorMessage(`Ghost Coder: couldn't start the agent server (${err.message}).`);
       return;
     }
-    const url = `http://127.0.0.1:${server.port}/mcp/${token}`;
-    log(`MCP server listening on 127.0.0.1:${server.port} (Cursor API: ${hasApi ? 'yes' : 'no'})`);
-    if (hasApi) {
-      try {
-        for (const old of OLD_SERVER_NAMES) { try { vscode.cursor.mcp.unregisterServer(old); } catch (_) { /* yoksay */ } }
-        vscode.cursor.mcp.registerServer({ name: SERVER_NAME, server: { url } });
-        log(`Registered with Cursor: ${SERVER_NAME}`);
-        registered = true;
-      } catch (err) {
-        vscode.window.showWarningMessage(`Ghost Coder: MCP registration with Cursor failed (${err.message}), trying mcp.json.`);
-        await ensureMcpJson(url);
-      }
-    } else {
-      await ensureMcpJson(url);
-    }
+    log(`Local server listening on 127.0.0.1:${server.port}`);
+  }
+  await writeRegistry();
+  try {
+    bridged = await ensureBridge(askForBridge);
+  } catch (err) {
+    log(`Bridge setup failed: ${err.message}`);
+    bridged = false;
+  }
+  if (bridged) {
+    unregisterExtensionServers(); // avoid duplicate tools from the buggy path
+    if (healTimer) { clearInterval(healTimer); healTimer = null; }
+    log('Connected through the mcp.json bridge');
+  } else if (hasMcpApi()) {
+    register('fallback');
+    if (healTimer) clearInterval(healTimer);
+    healTimer = setInterval(() => {
+      if (enabled && server && api.getStatus().state !== 'in_progress') register('periodic refresh');
+    }, REREGISTER_MS);
   }
   await installRule();
   enabled = true;
   updateStatus();
+}
+
+async function closeServer() {
+  if (healTimer) { clearInterval(healTimer); healTimer = null; }
+  if (registered) unregisterExtensionServers();
+  removeRegistry();
+  if (server) {
+    const s = server;
+    server = null;
+    await s.close();
+  }
 }
 
 async function disable() {
@@ -344,15 +490,7 @@ async function disable() {
   if (api && api.stopSession && api.getStatus().state === 'in_progress') {
     await api.stopSession('agent mode turned off, session stopped.');
   }
-  if (registered) {
-    try { vscode.cursor.mcp.unregisterServer(SERVER_NAME); } catch (_) { /* yoksay */ }
-    registered = false;
-  }
-  if (server) {
-    const s = server;
-    server = null;
-    await s.close();
-  }
+  await closeServer();
   await removeRules();
   enabled = false;
   updateStatus();
@@ -361,8 +499,10 @@ async function disable() {
 function updateStatus() {
   if (!statusItem) return;
   statusItem.text = enabled ? '$(eye) Ghost Agent' : '$(eye-closed) Ghost Agent';
+  const how = bridged ? 'via ~/.cursor/mcp.json ("ghost-coder")' : `via extension API ("${SERVER_NAME}")`;
+  const seen = lastRequestAt ? `\nCursor last connected: ${lastRequestAt.toLocaleTimeString()}` : '\nCursor has not connected yet.';
   statusItem.tooltip = enabled
-    ? 'Ghost Coder agent mode ON: Cursor Agent finds the solution, you type the code.\nClick to turn off.'
+    ? `Ghost Coder agent mode ON, connected ${how}: Cursor Agent finds the solution, you type the code.${seen}\nClick to turn off. If the agent says the tool is unavailable, run "Ghost Coder: Reconnect agent".`
     : 'Ghost Coder agent mode OFF: Cursor Agent works normally.\nClick to turn on.';
   statusItem.show();
 }
@@ -374,6 +514,7 @@ function setup(context, extApi) {
   api = extApi;
   if (!isCursor()) return;
 
+  SERVER_NAME = `${SERVER_BASE}-${workspaceHash().slice(0, 6)}`;
   token = context.globalState.get(TOKEN_KEY);
   if (!token) {
     token = crypto.randomBytes(24).toString('hex');
@@ -390,27 +531,41 @@ function setup(context, extApi) {
     vscode.commands.registerCommand('ghostCoder.toggleAgentMode', async () => {
       await cfg().update('agentMode', !cfg().get('agentMode'), vscode.ConfigurationTarget.Global);
     }),
+    vscode.commands.registerCommand('ghostCoder.reconnectAgent', () => serial(async () => {
+      log('Reconnect requested');
+      await closeServer();
+      await enable(true);
+      vscode.window.showInformationMessage(bridged
+        ? 'Ghost Coder: agent connection restarted (via ~/.cursor/mcp.json). Tell the agent to continue.'
+        : `Ghost Coder: agent connection restarted ("${SERVER_NAME}"). Tell the agent to continue.`);
+    })),
+    // Coming back to the window: refresh our registry entry (and the fallback registration).
+    vscode.window.onDidChangeWindowState((st) => {
+      if (!st.focused || !enabled || !server) return;
+      writeRegistry().catch(() => {});
+      if (!bridged && api.getStatus().state !== 'in_progress') register('window focused');
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => { if (enabled) writeRegistry().catch(() => {}); }),
     vscode.commands.registerCommand('ghostCoder.writeProjectRule', async () => {
       await writeProjectRules();
       vscode.window.showInformationMessage('Ghost Coder: rule written to the project as .cursor/rules/ghost-coder.mdc.');
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('ghostCoder.agentMode')) serial(() => (cfg().get('agentMode') ? enable() : disable()));
+      if (e.affectsConfiguration('ghostCoder.agentMode')) serial(() => (cfg().get('agentMode') ? enable(true) : disable()));
       else if (e.affectsConfiguration('ghostCoder.explanationLanguage') && enabled) serial(installRule);
     }),
   );
 
-  if (cfg().get('agentMode')) serial(enable);
+  if (cfg().get('agentMode')) serial(() => enable(true));
   else updateStatus();
 }
 
 async function teardown() {
-  // On shutdown, leave project rule files alone; just close the server.
-  if (registered) {
-    try { vscode.cursor.mcp.unregisterServer(SERVER_NAME); } catch (_) { /* yoksay */ }
-    registered = false;
-  }
-  if (server) { await server.close(); server = null; }
+  // On shutdown, leave project rule files and mcp.json alone; just close the server.
+  await closeServer();
 }
 
-module.exports = { setup, teardown, validatePlan, _test: { onStart, onStatus, ruleContent, getServer: () => server, whenIdle: () => busy } };
+module.exports = {
+  setup, teardown, validatePlan,
+  _test: { onStart, onStatus, ruleContent, getServer: () => server, whenIdle: () => busy, isBridged: () => bridged },
+};

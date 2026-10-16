@@ -1,6 +1,10 @@
 'use strict';
 // Cursor Agent flow: the extension registers its MCP server with Cursor, the agent calls the tool over HTTP.
 process.env.MOCK_CURSOR = '1';
+// Keep the real ~/.ghost-coder and ~/.cursor/mcp.json untouched. The user declines the
+// mcp.json bridge here, so this test covers the extension-API fallback path.
+process.env.GHOST_CODER_HOME = require('fs').mkdtempSync(require('os').tmpdir() + '/gc-home-');
+process.env.GHOST_CODER_MCP_JSON = process.env.GHOST_CODER_HOME + '/mcp.json';
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -43,7 +47,9 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   // Registration + rule
   assert.strictEqual(cursorApi.servers.length, 1, 'MCP sunucusu Cursor\'a kaydedilmeli');
   const reg = cursorApi.servers[0];
-  assert.strictEqual(reg.name, 'ghostcoder');
+  assert.ok(/^ghostcoder-[0-9a-f]{6}$/.test(reg.name), 'per-workspace server name: ' + reg.name);
+  const port1 = new URL(reg.server.url).port;
+  assert.ok(+port1 >= 40000 && +port1 < 42000, 'stable per-project port: ' + port1);
   assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/[0-9a-f]{48}$/.test(reg.server.url), reg.server.url);
   assert.strictEqual(reg.server.headers, undefined, 'no headers should be used');
   assert.strictEqual(cursorApi.paths.length, 1, 'rule folder should be registered');
@@ -51,7 +57,7 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   assert.ok(rule.includes('alwaysApply: true') && rule.includes('ghost_coder_start'));
 
   const init = await rpc('initialize', { protocolVersion: '2025-06-18' });
-  assert.strictEqual(init.serverInfo.name, 'ghostcoder');
+  assert.ok(init.serverInfo.name.startsWith('ghostcoder-'));
   const list = await rpc('tools/list', {});
   assert.deepStrictEqual(list.tools.map((t) => t.name), ['ghost_coder_start', 'ghost_coder_status']);
 
@@ -138,6 +144,25 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   await M.commands['ghostCoder.toggleAgentMode']();
   await agent._test.whenIdle();
   assert.strictEqual(cursorApi.servers.length, 1);
+  assert.strictEqual(new URL(cursorApi.servers[0].server.url).port, port1, 'same port after restart');
+
+  // A plan for another window's project is rejected with a pointer
+  r = await call('ghost_coder_start', { project_root: '/other-project', summary: 's', steps: [{ kind: 'type', file: 'a.js', title: 't', code: 'x();' }] });
+  assert.strictEqual(r.isError, true);
+  assert.ok(/another Cursor window/.test(r.content[0].text), r.content[0].text);
+
+  // Window focus re-registers (self-heal), and still exactly one registration
+  cursorApi.servers.length = 0; // Cursor "forgot" us
+  M.listeners.win.forEach((f) => f({ focused: true }));
+  assert.strictEqual(cursorApi.servers.length, 1, 're-registered on focus');
+
+  // Reconnect command restarts and re-registers on the same port
+  await M.commands['ghostCoder.reconnectAgent']();
+  await agent._test.whenIdle();
+  assert.strictEqual(cursorApi.servers.length, 1);
+  assert.strictEqual(new URL(cursorApi.servers[0].server.url).port, port1);
+  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state !== undefined, true, 'server answers after reconnect');
+
   await agent.teardown();
   void Selection;
   console.log('Agent (MCP) test passed ✓');

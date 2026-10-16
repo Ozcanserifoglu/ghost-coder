@@ -11,6 +11,7 @@ Ask Cursor Agent for a change as usual. The agent works out the solution and spl
    (Or drag the file into the Extensions panel.)
 3. Reload: `Ctrl+Shift+P` → **Developer: Reload Window**.
 4. You should see **👁 Ghost Agent** in the status bar (bottom right). That means agent mode is on.
+5. The first time, Ghost Coder asks to **connect to Cursor Agent**. Click **Connect**: this adds a `ghost-coder` server to `~/.cursor/mcp.json` (your other servers are left alone). Then check Cursor Settings → MCP: `ghost-coder` should be on (green).
 
 No API key needed: Cursor's own agent (with whichever model you picked) finds the solution.
 
@@ -87,10 +88,11 @@ Plain left-to-right typing is always accepted too. To have the ghost suggest lef
 ## Troubleshooting
 
 - **The agent still edits files itself:** `Ctrl+Shift+P` → **Ghost Coder: Write agent rule to this project**. This adds the rule to your project as `.cursor/rules/ghost-coder.mdc`. Also check that the rule shows up under Cursor Settings → Rules. If needed, add "use ghost coder" to your message.
-- **The agent can't see the tool:** check that the `ghostcoder` server is enabled under Cursor Settings → MCP (Tools), then reload the window. On very old Cursor versions the extension offers to add itself to `~/.cursor/mcp.json`.
+- **The agent says the Ghost Coder tool is unavailable ("server not found", "failed during live tool discovery"):** since 0.6.0 Ghost Coder connects through `~/.cursor/mcp.json` instead of the extension API, because Cursor has a known bug where extension-registered MCP servers are discovered but tool calls fail. Make sure `ghost-coder` is on under Cursor Settings → MCP, run **Ghost Coder: Reconnect agent**, and tell the agent "continue". Hover **Ghost Agent** in the status bar to see how it's connected and when Cursor last called it.
+- **The agent can't see the tool:** check that `ghost-coder` is listed and on under Cursor Settings → MCP. If you clicked "Not now" earlier, run **Ghost Coder: Reconnect agent** and choose **Connect**.
 - **"Needs authentication / Authenticate":** this was a bug in 0.3.0, fixed in 0.3.1. If an old `ghost-coder` entry is still listed under Cursor Settings → MCP, disable or remove it; the new entry is called `ghostcoder`.
 - **Handing off to the agent mid-way:** turn Ghost Agent mode off and the running session stops too. If the file is changed in bulk outside Ghost while a session runs (e.g. the agent edited it), the session stops itself so nothing gets mis-marked. To stop manually: **Ghost Coder: Stop**.
-- **Multiple Cursor windows:** each window sets up its own connection; the plan should open in the window where you talked to the agent. If it opens elsewhere, stick to one window for now.
+- **Multiple Cursor windows:** each window registers itself in `~/.ghost-coder/windows/`, and the bridge sends every plan to the window that has that project open.
 - **Diagnostics:** open `View → Output` and pick **Ghost Coder** from the dropdown. It shows what Cursor sent to the server and why an agent's plan was rejected.
 - Before uninstalling, turn Ghost Agent mode off so the project rule file (if you wrote one) is removed.
 
@@ -105,7 +107,8 @@ npx @vscode/vsce package      # builds ghost-coder-<version>.vsix
 |---|---|
 | `src/extension.js` | Sessions, steps, editor decorations, side panel |
 | `src/matcher.js` | Compares typed text with the target code (whitespace rules, outside-in brackets, ghost preview) |
-| `src/agent.js` | Cursor Agent bridge: MCP tools, plan validation, Cursor rule, agent mode toggle |
+| `src/agent.js` | Cursor Agent integration: MCP tools, plan validation, Cursor rule, mcp.json setup, agent mode toggle |
+| `src/bridge.js` | Stdio MCP server Cursor launches from `~/.cursor/mcp.json`; routes calls to the right window |
 | `src/mcp.js` | Minimal dependency-free MCP server (Streamable HTTP, JSON responses) |
 | `src/llm.js` | Plan format/rules and the direct Anthropic API call |
 

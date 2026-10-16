@@ -23,11 +23,12 @@ class Doc {
   getText(r) { return r ? this.text.slice(this.offsetAt(r.start), this.offsetAt(r.end)) : this.text; }
 }
 
-const listeners = { change: [], config: [], sel: [] };
+const listeners = { change: [], config: [], sel: [], win: [] };
 const commands = {};
 const decorations = new Map();
 const messages = [];
 let inputAnswers = [];
+let infoAnswer = null;
 
 function applyEdit(doc, a, b, text) {
   doc.text = doc.text.slice(0, a) + text + doc.text.slice(b);
@@ -64,7 +65,7 @@ function openDoc(p) {
 
 let decoId = 0;
 const DECO = {}; // name -> id (creation order: region, ghost, error, hint, del, nav)
-const config = { agentMode: true, mcpPort: 0, model: 'm', maxTokens: 10, explanationLanguage: 'Turkish', ghostMode: 'line', disableConflictingFeatures: true };
+const config = { agentMode: true, model: 'm', maxTokens: 10, explanationLanguage: 'Turkish', ghostMode: 'line', disableConflictingFeatures: true };
 const globalSettings = {};
 const cursorApi = { servers: [], paths: [] };
 let lastRequest = null;
@@ -91,13 +92,14 @@ const vscodeMock = {
     createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
     createOutputChannel: () => ({ appendLine: (l) => { if (process.env.MOCK_LOG) console.log('  log:', l); }, dispose() {} }),
     showInputBox: async () => inputAnswers.shift(),
-    showInformationMessage: async (m) => { messages.push(m); },
+    showInformationMessage: async (m, ...items) => { messages.push(m); return infoAnswer ? infoAnswer(m, items) : undefined; },
     showWarningMessage: async (m) => { messages.push('WARN ' + m); },
     showErrorMessage: async (m) => { messages.push('ERR ' + m); },
     setStatusBarMessage: () => {},
     withProgress: async (_o, fn) => fn({}, { onCancellationRequested() {} }),
     showTextDocument: async (doc) => { active = editorFor(doc); return active; },
     onDidChangeVisibleTextEditors: () => ({ dispose() {} }),
+    onDidChangeWindowState: (f) => { listeners.win.push(f); return { dispose() {} }; },
     onDidChangeTextEditorSelection: (f) => { listeners.sel.push(f); return { dispose() {} }; },
     createWebviewPanel: () => ({ webview: { cspSource: '', html: '', postMessage() {}, onDidReceiveMessage() {} }, onDidDispose() {}, reveal() {} }),
   },
@@ -119,6 +121,7 @@ const vscodeMock = {
     }),
     onDidChangeTextDocument: (f) => { listeners.change.push(f); return { dispose() {} }; },
     onDidCreateFiles: () => ({ dispose() {} }),
+    onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
     onDidChangeConfiguration: (f) => { listeners.config.push(f); return { dispose() {} }; },
     onDidDeleteFiles: () => ({ dispose() {} }),
     openTextDocument: async (u) => { if (!fsFiles.has(u.path)) throw new Error('not found: ' + u.path); return openDoc(u.path); },
@@ -134,6 +137,7 @@ module.exports = {
   Position, Range, Selection, fsFiles, docs, decorations, messages, commands, listeners, globalSettings, cursorApi,
   applyEdit, editorFor, openDoc, DECO, config,
   setInputs: (a) => { inputAnswers = a; },
+  setInfoAnswer: (f) => { infoAnswer = f; },
   setActive: (e) => { active = e; },
   getActive: () => active,
 };
