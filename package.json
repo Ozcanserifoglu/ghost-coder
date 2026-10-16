@@ -1,8 +1,8 @@
 {
   "name": "ghost-coder",
   "displayName": "Ghost Coder",
-  "description": "AI çözümü bulur, işi sen yaparsın: kodu ghost text eşliğinde yazar, dosya oluşturma/silme ve kod silmeyi de kendin yaparsın.",
-  "version": "0.4.1",
+  "description": "AI finds the solution, you do the work: type the code yourself with ghost-text guidance, and create/delete files and delete code yourself too. Works with Cursor Agent.",
+  "version": "0.5.0",
   "publisher": "ozcan",
   "license": "MIT",
   "repository": {
@@ -24,47 +24,47 @@
     "commands": [
       {
         "command": "ghostCoder.start",
-        "title": "Başlat (prompt ver)",
+        "title": "Start (enter a prompt)",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.toggleAgentMode",
-        "title": "Cursor Agent modunu aç/kapat",
+        "title": "Toggle Cursor Agent mode",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.skipStep",
-        "title": "Bu adımı atla / benim yerime yap",
+        "title": "Skip this step / do it for me",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.checkStep",
-        "title": "Dosya adımını kontrol et (oluşturdum / sildim)",
+        "title": "Check file step (created / deleted)",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.cycleGhostMode",
-        "title": "İpucu modunu değiştir (satır / kelime / kapalı)",
+        "title": "Cycle hint mode (line / word / off)",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.showPanel",
-        "title": "Paneli göster",
+        "title": "Show panel",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.stop",
-        "title": "Durdur",
+        "title": "Stop",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.setApiKey",
-        "title": "Anthropic API anahtarını ayarla",
+        "title": "Set Anthropic API key",
         "category": "Ghost Coder"
       },
       {
         "command": "ghostCoder.writeProjectRule",
-        "title": "Agent kuralını bu projeye yaz (sorun giderme)",
+        "title": "Write agent rule to this project (troubleshooting)",
         "category": "Ghost Coder"
       }
     ],
@@ -93,27 +93,27 @@
         "ghostCoder.agentMode": {
           "type": "boolean",
           "default": true,
-          "description": "Cursor Agent modu: Agent çözümü bulur ama dosyaları düzenlemek yerine planı Ghost Coder'a gönderir, kodu sen yazarsın."
+          "description": "Cursor Agent mode: the agent finds the solution but, instead of editing files, sends the plan to Ghost Coder and you type the code."
         },
         "ghostCoder.mcpPort": {
           "type": "number",
           "default": 39517,
-          "description": "Sadece eski Cursor sürümlerinde (MCP extension API'si yoksa) kullanılan sabit port."
+          "description": "Fixed port, only used on older Cursor versions without the MCP extension API."
         },
         "ghostCoder.model": {
           "type": "string",
           "default": "claude-sonnet-5-5",
-          "description": "Kullanılacak Claude modeli (API model adı)."
+          "description": "Claude model to use (API model name). Only for the Ctrl+Alt+G / API-key mode."
         },
         "ghostCoder.maxTokens": {
           "type": "number",
           "default": 8000,
-          "description": "Yanıt için maksimum token."
+          "description": "Maximum tokens for the response (API-key mode)."
         },
         "ghostCoder.explanationLanguage": {
           "type": "string",
-          "default": "Turkish",
-          "description": "Adım açıklamalarının dili."
+          "default": "English",
+          "description": "Language for step titles and explanations (e.g. English, Turkish)."
         },
         "ghostCoder.ghostMode": {
           "type": "string",
@@ -123,12 +123,12 @@
             "off"
           ],
           "enumDescriptions": [
-            "Satırın geri kalanını göster",
-            "Sadece sıradaki kelimeyi göster",
-            "Gösterme, sadece hataları işaretle"
+            "Show the rest of the line",
+            "Show only the next word",
+            "Don't show; only mark mistakes"
           ],
           "default": "line",
-          "description": "Ghost text ipucu seviyesi."
+          "description": "How much the ghost text reveals."
         },
         "ghostCoder.bracketOrder": {
           "type": "string",
@@ -137,16 +137,16 @@
             "linear"
           ],
           "enumDescriptions": [
-            "Dıştan içe: önce foo() yazdır, sonra içine girip doldurt",
-            "Soldan sağa düz sıra"
+            "Outside-in: type foo() first, then step inside and fill it",
+            "Plain left-to-right order"
           ],
           "default": "outsideIn",
-          "description": "Ghost'un bracketları hangi sırayla yazdıracağı. İki sıra da her zaman kabul edilir; bu sadece ghost'un önerdiği sırayı belirler."
+          "description": "The order in which the ghost suggests typing brackets. Both orders are always accepted; this only changes what the ghost suggests."
         },
         "ghostCoder.disableConflictingFeatures": {
           "type": "boolean",
           "default": true,
-          "description": "Oturum boyunca Cursor Tab, öneri penceresi ve otomatik parantez/tırnak kapatmayı kapatır, bitince geri açar."
+          "description": "During a session, turn off Cursor Tab, the suggestion widget and auto-closing brackets/quotes; restore them afterwards."
         }
       }
     }

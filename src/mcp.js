@@ -1,7 +1,7 @@
 'use strict';
 
-// Bağımlılıksız, minimal "Streamable HTTP" MCP sunucusu.
-// Sadece POST + JSON yanıt kullanır (SSE yok); Cursor'ın MCP istemcisi bununla çalışır.
+// Dependency-free, minimal "Streamable HTTP" MCP server.
+// Uses POST + JSON responses only (no SSE); Cursor's MCP client works with this.
 
 const http = require('http');
 const crypto = require('crypto');
@@ -13,7 +13,7 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
 
   async function handle(m) {
     if (!m || typeof m !== 'object' || m.jsonrpc !== '2.0') return rpcError(null, -32600, 'Invalid Request');
-    if (m.id === undefined || m.id === null) return null; // bildirim (örn. notifications/initialized)
+    if (m.id === undefined || m.id === null) return null; // notification (e.g. notifications/initialized)
     const params = m.params || {};
     log(`${m.method}${m.method === 'tools/call' ? ` ${params.name}` : ''}`);
     switch (m.method) {
@@ -59,11 +59,11 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
 
   const server = http.createServer(async (req, res) => {
     try {
-      // Gizli anahtar adresin içinde (/mcp/<token>). Asla 401 dönmüyoruz: MCP istemcileri 401'i
-      // "OAuth girişi gerekiyor" diye yorumlayıp kullanıcıdan giriş istiyor.
+      // The secret lives in the URL path (/mcp/<token>). Never return 401: MCP clients read 401 as
+      // "OAuth login required" and prompt the user to authenticate.
       const pathname = (req.url || '').split('?')[0].replace(/\/+$/, '');
       if (pathname !== `/mcp/${token}`) {
-        log(`${req.method} ${pathname.startsWith('/mcp/') ? '/mcp/<yanlış-anahtar>' : pathname} -> 404`);
+        log(`${req.method} ${pathname.startsWith('/mcp/') ? '/mcp/<wrong-token>' : pathname} -> 404`);
         res.writeHead(404); res.end(); return;
       }
       if (req.method === 'GET') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }

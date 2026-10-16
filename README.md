@@ -1,94 +1,114 @@
 # Ghost Coder
 
-AI çözümü bulur, kodu **sen yazarsın.**
+The AI finds the solution, **you type the code.**
 
-Cursor Agent'a normal şekilde yazarsın, agent çözümü hazırlayıp bir geliştiricinin yazacağı sıraya göre küçük adımlara böler (önce import, sonra fonksiyon iskeleti, sonra gövde...). Editörde sıradaki kod soluk ghost text olarak görünür; sen yazdıkça ilerler. Yanlış bir şey yazarsan anında kırmızıyla işaretlenir ve ne beklendiği gösterilir. Yan panelde her adımın açıklaması ve AI'ın yazdığı kodun tamamı durur.
+Ask Cursor Agent for a change as usual. The agent works out the solution and splits it into small steps in the order a developer would actually write it (imports first, then the function skeleton, then the body...). The next piece of code appears in the editor as faint ghost text and advances as you type. Type something wrong and it's highlighted in red right away, along with what was expected. The side panel shows each step's explanation and the full code the AI wrote.
 
-## Kurulum
+## Installation
 
-1. `ghost-coder-0.4.1.vsix` dosyasını indir.
-2. Cursor'da `Ctrl+Shift+P` (Mac: `Cmd+Shift+P`) → **Extensions: Install from VSIX...** → dosyayı seç.
-   (Alternatif: dosyayı Extensions paneline sürükle bırak.)
-3. Cursor'u yeniden yükle: `Ctrl+Shift+P` → **Developer: Reload Window**.
-4. Sağ alttaki durum çubuğunda **👁 Ghost Agent** yazısını görmelisin. Bu, agent modunun açık olduğu anlamına gelir.
+1. Download `ghost-coder-<version>.vsix` (or build it, see [Development](#development)).
+2. In Cursor, press `Ctrl+Shift+P` (Mac: `Cmd+Shift+P`) → **Extensions: Install from VSIX...** → pick the file.
+   (Or drag the file into the Extensions panel.)
+3. Reload: `Ctrl+Shift+P` → **Developer: Reload Window**.
+4. You should see **👁 Ghost Agent** in the status bar (bottom right). That means agent mode is on.
 
-API anahtarı gerekmez: çözümü Cursor'un kendi agent'ı (seçtiğin model) bulur.
+No API key needed: Cursor's own agent (with whichever model you picked) finds the solution.
 
-## Kullanım (Cursor Agent ile)
+## Usage with Cursor Agent
 
-1. Cursor'un chat panelini aç, modu **Agent** yap.
-2. Normal şekilde ne istediğini yaz: "bu listeyi tarihe göre sıralayan bir fonksiyon ekle".
-3. Agent her zamanki gibi dosyaları okuyup çözümü bulur, ama dosyalara dokunmaz. Planı `ghost_coder_start` aracıyla Ghost Coder'a gönderir (ilk seferde araç çağrısı için onay isteyebilir).
-4. Editör açılır, sıradaki kod ghost text olarak görünür. Sen yazarsın.
-5. Bitince agent'a "bitti" de. Agent durumu kontrol edip testleri/build'i çalıştırabilir ve düzeltme gerekiyorsa yeni bir plan gönderir.
+1. Open Cursor's chat panel and switch to **Agent** mode.
+2. Ask for what you want as usual: "add a function that sorts this list by date".
+3. The agent reads files and works out the solution as usual, but doesn't touch your files. It sends the plan to Ghost Coder through the `ghost_coder_start` tool (it may ask you to approve the tool call the first time).
+4. The editor opens and the next piece of code shows up as ghost text. You type it.
+5. When you're done, tell the agent "done". It can check the status, run the tests/build, and send a follow-up plan if something needs fixing.
 
-Agent'ın normal şekilde (dosyaları kendisi düzenleyerek) çalışmasını istediğinde durum çubuğundaki **Ghost Agent** yazısına tıkla, mod kapanır. Tekrar tıklayınca açılır.
+Want the agent to work normally (editing files itself)? Click **Ghost Agent** in the status bar to turn agent mode off. Click again to turn it back on. Turning it off also stops a running Ghost session.
 
-Agent'ın gönderdiği plan önce gerçek dosyalara karşı kontrol edilir (silinecek kod gerçekten var mı, çapa satırı bulunuyor mu, dosya var mı...). Hata varsa plan sana gelmeden agent'a geri döner ve agent düzeltip tekrar gönderir.
+Every plan from the agent is first checked against your real files (does the code to delete exist, can the anchor line be found, does the file exist...). If something's off, the plan goes back to the agent to fix before it ever reaches you.
 
-## Kullanım (agent olmadan, kendi API anahtarınla)
+## Usage without the agent (your own API key)
 
-`Ctrl+Alt+G` (Mac: `Cmd+Alt+G`) → ne istediğini yaz. İlk seferde Anthropic API anahtarı sorar (console.anthropic.com). Bu yol Cursor dışında, normal VS Code'da da çalışır.
+`Ctrl+Alt+G` (Mac: `Cmd+Alt+G`) → describe what you want. The first time, it asks for an Anthropic API key (console.anthropic.com). This mode also works in plain VS Code.
 
-## Kısayollar
+## Shortcuts
 
-| Kısayol | İş |
+| Shortcut | Action |
 |---|---|
-| `Ctrl+Alt+G` | API anahtarıyla yeni oturum başlat |
-| `Ctrl+Alt+.` | Takıldın mı? Bu adımı senin yerine yapar (dosya silme hariç) |
-| `Ctrl+Alt+H` | İpucu modu: satır → kelime → kapalı |
+| `Ctrl+Alt+G` | Start a new session with your API key |
+| `Ctrl+Alt+.` | Stuck? Do this step for me (except deleting files) |
+| `Ctrl+Alt+H` | Hint mode: line → word → off |
 
-Durum çubuğundaki `Ghost 2/5 · %40` yazısına tıklayınca panel açılır. Panelde **Kodu gizle** dersen kod bulanıklaşır (üstüne gelince görünür), kendini test etmek için iyi.
+Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in the panel blurs the code (hover to reveal), handy for testing yourself.
 
-## Adım türleri — hepsini sen yaparsın
+## Step types: you do all of them
 
-| Adım | Ne görürsün | Sen ne yaparsın |
+| Step | What you see | What you do |
 |---|---|---|
-| ✍️ Kod yaz | Ghost text | Kodu yazarsın |
-| ✂️ Kod sil | Silinecek kod kırmızı ve üstü çizili | Seçip silersin (ör. `Ctrl+Shift+K`). Kırmızının dışında bir şey değiştirirsen uyarı çıkar, `Ctrl+Z` ile geri alınca kalkar |
-| 📄 Dosya oluştur | Bildirim + panelde dosya yolu | Explorer'dan oluşturursun. "Yolu kopyala" deyip New File'a yapıştırabilirsin, klasör yoksa o da oluşur |
-| 🗑️ Dosya sil | Bildirim + panelde dosya yolu | Explorer'dan silersin |
+| ✍️ Type code | Ghost text | Type the code |
+| ✂️ Delete code | The code to delete, in red with strikethrough | Select it and delete it (e.g. `Ctrl+Shift+K`). Change anything outside the red area and you get a warning that clears once you undo with `Ctrl+Z` |
+| 📄 Create file | A notification + the path in the panel | Create it in the Explorer. Use "Copy path" and paste it into New File; missing folders are created too |
+| 🗑️ Delete file | A notification + the path in the panel | Delete it in the Explorer |
 
-- Mevcut kodu **değiştirmek** = önce eski satırları sil, sonra yenisini aynı yere yaz. Silme biter bitmez imleç o boşluğa geçer.
-- Extension adımı kendisi algılar: dosyayı oluşturduğunda/sildiğinde ya da kırmızı kod tamamen gidince bir sonraki adıma geçer. Algılamazsa "Oluşturdum / Sildim" butonu var.
-- Takılırsan `Ctrl+Alt+.`: kod yazma/silme ve dosya oluşturmayı senin yerine yapar. **Dosya silmeyi asla senin yerine yapmaz**, sadece adımı atlar.
-- AI'a projedeki dosya listesi ve açık sekmelerin içeriği de gönderilir, böylece diğer dosyalara dokunan çözümler üretebilir.
+- **Changing** existing code = delete the old lines, then type the new code in the same place. As soon as the deletion is done, the cursor jumps into the gap.
+- Steps are detected automatically: creating/deleting the file, or removing all the red code, moves you to the next step. If detection misses it, there's a "Done, created / Done, deleted" button.
+- Stuck? `Ctrl+Alt+.` types, deletes code or creates files for you. **It never deletes files for you**; it only skips that step.
+- The AI also gets your project's file list and the contents of your open tabs, so it can plan changes across files.
 
-## Bracket'lar: dıştan içe yazım
+## Brackets: outside-in typing
 
-Ghost, kodu deneyimli birinin yazdığı sırayla gösterir: önce en dıştaki yapı, sonra içi.
+The ghost shows code in the order an experienced developer types it: the outermost structure first, then the inside.
 
-`await foo(bar(x), y).then(() => { done(); });` için:
+For `await foo(bar(x), y).then(() => { done(); });`:
 
-1. Ghost: `await foo().then();` → `await foo()` yazarsın
-2. `←` ile parantezin içine girersin → ghost: `bar(), y` → `bar()` yazarsın
-3. `←` ile içine gir → `x` → `→` ile çık → `, y` → `→` ile çık
-4. `.then()` → içine gir → `() => {}` → `{}` içine gir, **Enter** → `done();`
+1. Ghost: `await foo().then();` → you type `await foo()`
+2. Press `←` to step inside the parens → ghost: `bar(), y` → you type `bar()`
+3. `←` to step inside → `x` → `→` to step out → `, y` → `→` to step out
+4. `.then()` → step inside → `() => {}` → step into `{}`, press **Enter** → `done();`
 
-İmleç yanlış yerdeyse yanında **◂ içine gir (←)** ya da **▸ ilerle (→)** yazar. Parantezi kapatıp içine girmeden dışarı yazmaya devam edersen hata olarak işaretlenir.
+If the cursor is in the wrong place, you'll see **◂ step inside (←)** or **▸ move on (→)** next to it. Closing a bracket and then typing outside it without filling it in is marked as an error.
 
-Soldan sağa düz yazmak da her zaman kabul edilir. Ghost'un düz sırayla göstermesini istersen ayarlardan `ghostCoder.bracketOrder` → `linear`.
+Plain left-to-right typing is always accepted too. To have the ghost suggest left-to-right order, set `ghostCoder.bracketOrder` → `linear`.
 
-## Eşleştirme kuralları
+## Matching rules
 
-- Girinti, boşluk ve satır sonu farkları sorun değil (`a+b` = `a + b`).
-- İki kelime arasındaki boşluk zorunlu: `returnx` hata, `return x` doğru.
-- Diğer her karakter birebir aynı olmalı.
+- Indentation, spacing and line-ending differences don't matter (`a+b` = `a + b`).
+- A space between two words is required: `returnx` is wrong, `return x` is right.
+- Every other character must match exactly.
 
-## Bilinmesi gerekenler
+## Good to know
 
-- **Cursor Tab ve öneri penceresi oturum boyunca otomatik kapanır.** Yazdığın dosyanın dili için Cursor Tab kapatılır (`cursor.cpp.disabledLanguages` ayarı) ve editörün IntelliSense penceresi gizlenir. Oturum bitince ya da durdurulunca ayarların aynen eski haline döner.
-- Oturum boyunca otomatik parantez/tırnak kapatma ve inline öneriler geçici olarak kapatılır, bitince eski haline döner (`ghostCoder.disableConflictingFeatures` ile kapatılabilir). Editör oturum ortasında çökerse bir sonraki açılışta otomatik geri yüklenir.
-- Dosya oluşturma/silme için Cursor'da bir proje klasörü açık olmalı. Tek dosya açıkken o dosyanın klasörü kök kabul edilir.
-- Dosya yeniden adlandırma ayrı bir adım değil: gerekirse "yeni dosya oluştur + yaz + eskisini sil" olarak planlanır.
-- Model ayarı: `ghostCoder.model` (varsayılan `claude-sonnet-5-5`).
+- **Cursor Tab and the suggestion widget are turned off automatically during a session.** Cursor Tab is disabled for the language you're typing in (via the `cursor.cpp.disabledLanguages` setting) and the editor's IntelliSense popup is hidden. Everything goes back exactly as it was when the session ends or is stopped.
+- Auto-closing brackets/quotes and inline suggestions are also paused during a session and restored afterwards (turn this off with `ghostCoder.disableConflictingFeatures`). If the editor crashes mid-session, settings are restored on the next start.
+- Creating/deleting files needs a project folder open in Cursor. With a single file open, that file's folder is used as the root.
+- Renaming a file isn't a separate step: if needed it's planned as "create new file + type + delete old file".
+- Step explanations are in English by default; change `ghostCoder.explanationLanguage` (e.g. `Turkish`) to get them in another language.
+- Model for the API-key mode: `ghostCoder.model` (default `claude-sonnet-5-5`).
 
-## Sorun giderme
+## Troubleshooting
 
-- **Agent hâlâ dosyaları kendisi düzenliyor:** `Ctrl+Shift+P` → **Ghost Coder: Agent kuralını bu projeye yaz**. Bu, kuralı `.cursor/rules/ghost-coder.mdc` olarak projeye ekler. Ayrıca Cursor Settings → Rules bölümünde kuralın göründüğünü kontrol et. Gerekirse mesajına "ghost coder ile yaptır" ekle.
-- **Agent aracı göremiyor:** Cursor Settings → MCP (Tools) bölümünde `ghostcoder` sunucusunun açık olduğunu kontrol et ve pencereyi yeniden yükle. Çok eski bir Cursor sürümündeysen extension `~/.cursor/mcp.json` dosyasına eklemeyi teklif eder.
-- **Birden fazla Cursor penceresi açıksa** her pencere kendi bağlantısını kurar; plan normalde agent'a yazdığın pencerede açılmalı. Başka pencerede açılırsa şimdilik tek pencereyle çalış.
-- Extension'ı kaldırmadan önce Ghost Agent modunu kapat ki proje kural dosyası (yazdıysan) silinsin.
-- **"Needs authentication / Authenticate" görüyorsan:** 0.3.0 sürümündeki bir hataydı, 0.3.1'de düzeldi. Cursor Settings → MCP'de eski `ghost-coder` kaydı kaldıysa kapat/sil; yeni kaydın adı `ghostcoder`.
-- **Teşhis için:** `View → Output` panelinde sağ üstteki listeden **Ghost Coder**'ı seç. Cursor'un sunucuya ne gönderdiği ve agent'ın planının neden reddedildiği orada yazar.
-- **Yarıda agent'a devretmek:** Ghost Agent modunu kapatırsan açık oturum da kapanır. Oturum açıkken dosya Ghost dışından toplu olarak değişirse (ör. agent düzenlediyse) oturum kendini durdurur, böylece yanlış işaretleme kalmaz. Elle durdurmak için: **Ghost Coder: Durdur**.
+- **The agent still edits files itself:** `Ctrl+Shift+P` → **Ghost Coder: Write agent rule to this project**. This adds the rule to your project as `.cursor/rules/ghost-coder.mdc`. Also check that the rule shows up under Cursor Settings → Rules. If needed, add "use ghost coder" to your message.
+- **The agent can't see the tool:** check that the `ghostcoder` server is enabled under Cursor Settings → MCP (Tools), then reload the window. On very old Cursor versions the extension offers to add itself to `~/.cursor/mcp.json`.
+- **"Needs authentication / Authenticate":** this was a bug in 0.3.0, fixed in 0.3.1. If an old `ghost-coder` entry is still listed under Cursor Settings → MCP, disable or remove it; the new entry is called `ghostcoder`.
+- **Handing off to the agent mid-way:** turn Ghost Agent mode off and the running session stops too. If the file is changed in bulk outside Ghost while a session runs (e.g. the agent edited it), the session stops itself so nothing gets mis-marked. To stop manually: **Ghost Coder: Stop**.
+- **Multiple Cursor windows:** each window sets up its own connection; the plan should open in the window where you talked to the agent. If it opens elsewhere, stick to one window for now.
+- **Diagnostics:** open `View → Output` and pick **Ghost Coder** from the dropdown. It shows what Cursor sent to the server and why an agent's plan was rejected.
+- Before uninstalling, turn Ghost Agent mode off so the project rule file (if you wrote one) is removed.
+
+## Development
+
+```bash
+npm test                      # unit + end-to-end tests (no dependencies needed)
+npx @vscode/vsce package      # builds ghost-coder-<version>.vsix
+```
+
+| File | What it does |
+|---|---|
+| `src/extension.js` | Sessions, steps, editor decorations, side panel |
+| `src/matcher.js` | Compares typed text with the target code (whitespace rules, outside-in brackets, ghost preview) |
+| `src/agent.js` | Cursor Agent bridge: MCP tools, plan validation, Cursor rule, agent mode toggle |
+| `src/mcp.js` | Minimal dependency-free MCP server (Streamable HTTP, JSON responses) |
+| `src/llm.js` | Plan format/rules and the direct Anthropic API call |
+
+## License
+
+MIT

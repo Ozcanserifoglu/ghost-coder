@@ -1,6 +1,6 @@
 'use strict';
 
-// Plan kuralları: hem doğrudan API modunda hem Cursor Agent modunda kullanılır.
+// Plan rules: used by both the direct API mode and the Cursor Agent mode.
 const planRules = (language, agent) => `Every step has "kind", "file", "title" and "explanation", plus kind-specific fields:
 - {"kind": "type",        "file": ..., "anchor": null or "existing line", "code": "code the user types"}
 - {"kind": "delete_code", "file": ..., "code": "existing code the user deletes, copied verbatim"}
@@ -86,8 +86,8 @@ async function callClaude({ apiKey, model, maxTokens, system, user, signal }) {
   const body = await res.text();
   if (!res.ok) {
     let msg = body;
-    try { msg = JSON.parse(body).error.message; } catch (_) { /* ham metni kullan */ }
-    throw new Error(`API hatası (${res.status}): ${msg}`);
+    try { msg = JSON.parse(body).error.message; } catch (_) { /* use the raw text */ }
+    throw new Error(`API error (${res.status}): ${msg}`);
   }
   const data = JSON.parse(body);
   return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
@@ -98,13 +98,13 @@ const KINDS = ['type', 'delete_code', 'create_file', 'delete_file'];
 function parsePlan(raw) {
   const first = raw.indexOf('{');
   const last = raw.lastIndexOf('}');
-  if (first === -1 || last === -1) throw new Error('Modelden JSON plan gelmedi.');
+  if (first === -1 || last === -1) throw new Error('The model did not return a JSON plan.');
   return normalizePlan(JSON.parse(raw.slice(first, last + 1)));
 }
 
 function normalizePlan(input) {
   const plan = { ...input };
-  if (!Array.isArray(plan.steps) || plan.steps.length === 0) throw new Error('Planda adım yok.');
+  if (!Array.isArray(plan.steps) || plan.steps.length === 0) throw new Error('The plan has no steps.');
   const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   plan.steps = plan.steps
     .filter((s) => s && typeof s === 'object')
@@ -113,7 +113,7 @@ function normalizePlan(input) {
       const step = {
         kind,
         file: str(s.file),
-        title: String(s.title || `Adım ${i + 1}`),
+        title: String(s.title || `Step ${i + 1}`),
         explanation: String(s.explanation || ''),
         anchor: kind === 'type' ? str(s.anchor) && s.anchor : null,
         code: typeof s.code === 'string'
@@ -126,7 +126,7 @@ function normalizePlan(input) {
       if (s.kind === 'type' || s.kind === 'delete_code') return !!s.code.trim();
       return !!s.file;
     });
-  if (plan.steps.length === 0) throw new Error('Planda geçerli adım yok.');
+  if (plan.steps.length === 0) throw new Error('The plan has no valid steps.');
   plan.summary = String(plan.summary || '');
   return plan;
 }

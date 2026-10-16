@@ -1,9 +1,9 @@
 'use strict';
 
-// Cursor Agent köprüsü:
-//  - Extension içinde küçük bir MCP sunucusu açar ve Cursor'a kaydeder (vscode.cursor.mcp.registerServer).
-//  - Agent'a "dosyaları kendin düzenleme, planı ghost_coder_start aracına gönder" diyen bir kural ekler.
-//  - Gelen planı gerçek dosyalara karşı doğrular; hata varsa agent'a geri döner ki düzeltsin.
+// Cursor Agent bridge:
+//  - Starts a small MCP server inside the extension and registers it with Cursor (vscode.cursor.mcp.registerServer).
+//  - Adds a rule telling the agent "don't edit files yourself, send the plan to the ghost_coder_start tool".
+//  - Validates incoming plans against the real files; on problems it returns them to the agent to fix.
 
 const vscode = require('vscode');
 const fs = require('fs');
@@ -14,7 +14,7 @@ const { startMcpServer } = require('./mcp');
 const { planRules, normalizePlan } = require('./llm');
 const { findLoose, stripWs } = require('./matcher');
 
-// Yeni isim: Cursor eski 'ghost-coder' kaydı için takılı kalmış 'giriş gerekli' durumunu kullanmasın.
+// New name so Cursor doesn't reuse a stuck 'needs authentication' state from the old 'ghost-coder' entry.
 const SERVER_NAME = 'ghostcoder';
 const OLD_SERVER_NAMES = ['ghost-coder'];
 const TOKEN_KEY = 'ghostCoder.mcpToken';
@@ -29,7 +29,7 @@ let server = null;
 let registered = false;
 let pluginDir = null;
 let statusItem;
-let out; // Output paneli: 'Ghost Coder'
+let out; // Output panel: 'Ghost Coder'
 const log = (msg) => { if (out) out.appendLine(`[${new Date().toLocaleTimeString()}] ${msg}`); };
 let enabled = false;
 let busy = Promise.resolve();
@@ -38,7 +38,7 @@ const isCursor = () => !!vscode.cursor || /cursor/i.test(vscode.env.appName || '
 const cfg = () => vscode.workspace.getConfiguration('ghostCoder');
 
 /* ------------------------------------------------------------------ */
-/* Araçlar                                                              */
+/* Tools                                                                */
 /* ------------------------------------------------------------------ */
 
 const STEP_SCHEMA = {
@@ -101,10 +101,10 @@ function hasAnchor(text, anchor) {
   });
 }
 
-/** Planı adım adım "sanal" dosyalar üzerinde çalıştırıp sorunları bulur. */
+/** Runs the plan step by step on "virtual" files to find problems. */
 async function validatePlan(plan, root, originUri) {
   const errors = [];
-  const virtual = new Map(); // key -> metin | null (yok)
+  const virtual = new Map(); // key -> text | null (missing)
   const get = async (uri) => {
     const k = api.keyOf(uri);
     if (!virtual.has(k)) virtual.set(k, await readVirtual(uri));
@@ -149,7 +149,7 @@ async function validatePlan(plan, root, originUri) {
 }
 
 async function onStart(args) {
-  log(`ghost_coder_start: ${Array.isArray(args.steps) ? args.steps.length : 0} adım`);
+  log(`ghost_coder_start: ${Array.isArray(args.steps) ? args.steps.length : 0} steps`);
   let plan;
   try {
     plan = normalizePlan({ summary: args.summary, steps: args.steps });
@@ -165,7 +165,7 @@ async function onStart(args) {
 
   const errors = await validatePlan(plan, root, originUri);
   if (errors.length) {
-    log(`Plan reddedildi:\n  - ${errors.join('\n  - ')}`);
+    log(`Plan rejected:\n  - ${errors.join('\n  - ')}`);
     return {
       text: `The plan was NOT started. Fix these problems and call ghost_coder_start again:\n- ${errors.join('\n- ')}`,
       isError: true,
@@ -175,7 +175,7 @@ async function onStart(args) {
   const firstFile = plan.steps[0].file;
   api.startSession({
     plan,
-    prompt: args.task || plan.summary || 'Cursor Agent planı',
+    prompt: args.task || plan.summary || 'Cursor Agent plan',
     root,
     originUri: originUri || (firstFile ? api.resolveIn(root, firstFile) : null),
     viewColumn: active ? active.viewColumn : undefined,
@@ -195,11 +195,11 @@ async function onStatus() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Kural (Cursor rule)                                                  */
+/* Cursor rule                                                          */
 /* ------------------------------------------------------------------ */
 
 function ruleContent() {
-  const lang = cfg().get('explanationLanguage') || 'Turkish';
+  const lang = cfg().get('explanationLanguage') || 'English';
   return `---
 description: Ghost Coder mode - the user types the code themselves (${RULE_MARKER})
 alwaysApply: true
@@ -244,7 +244,7 @@ async function installRule() {
       plugins.registerPath(dir);
       pluginDir = dir;
       return;
-    } catch (_) { /* proje kuralına düş */ }
+    } catch (_) { /* fall back to a project rule */ }
   }
   await writeProjectRules();
 }
@@ -263,23 +263,23 @@ async function removeRules() {
     try {
       const t = await fs.promises.readFile(p, 'utf8');
       if (t.includes(RULE_MARKER)) await fs.promises.unlink(p);
-    } catch (_) { /* yoksa sorun değil */ }
+    } catch (_) { /* fine if missing */ }
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* MCP kaydı                                                            */
+/* MCP registration                                                     */
 /* ------------------------------------------------------------------ */
 
 async function ensureMcpJson(url) {
-  // Eski Cursor sürümleri (registerServer API'si yok): ~/.cursor/mcp.json'a ekle.
+  // Older Cursor versions (no registerServer API): add to ~/.cursor/mcp.json.
   const file = path.join(os.homedir(), '.cursor', 'mcp.json');
   let json = { mcpServers: {} };
   try {
     json = JSON.parse(await fs.promises.readFile(file, 'utf8'));
   } catch (err) {
     if (err.code !== 'ENOENT') {
-      vscode.window.showErrorMessage(`Ghost Coder: ${file} okunamadı (${err.message}). Agent bağlantısı kurulamadı.`);
+      vscode.window.showErrorMessage(`Ghost Coder: couldn't read ${file} (${err.message}). Agent connection was not set up.`);
       return;
     }
   }
@@ -289,15 +289,15 @@ async function ensureMcpJson(url) {
   if (JSON.stringify(json.mcpServers[SERVER_NAME]) === JSON.stringify(entry)) return;
   if (!ctx.globalState.get(MCP_JSON_ASKED)) {
     const ans = await vscode.window.showInformationMessage(
-      'Ghost Coder: Cursor Agent bağlantısı için ~/.cursor/mcp.json dosyasına "ghost-coder" sunucusu eklensin mi?',
-      'Ekle', 'Hayır',
+      'Ghost Coder: add the "ghostcoder" server to ~/.cursor/mcp.json to connect Cursor Agent?',
+      'Add', 'No',
     );
     await ctx.globalState.update(MCP_JSON_ASKED, true);
-    if (ans !== 'Ekle') return;
+    if (ans !== 'Add') return;
   }
   json.mcpServers[SERVER_NAME] = entry;
   await writeFileAsync(file, JSON.stringify(json, null, 2));
-  vscode.window.showInformationMessage('Ghost Coder: mcp.json güncellendi. Cursor Settings → MCP bölümünde "ghost-coder"ı açık konuma getir.');
+  vscode.window.showInformationMessage('Ghost Coder: mcp.json updated. Enable "ghostcoder" under Cursor Settings → MCP.');
 }
 
 async function enable() {
@@ -315,19 +315,19 @@ async function enable() {
         log: (m) => log(`MCP ${m}`),
       });
     } catch (err) {
-      vscode.window.showErrorMessage(`Ghost Coder: agent sunucusu başlatılamadı (${err.message}).`);
+      vscode.window.showErrorMessage(`Ghost Coder: couldn't start the agent server (${err.message}).`);
       return;
     }
     const url = `http://127.0.0.1:${server.port}/mcp/${token}`;
-    log(`MCP sunucusu açıldı: 127.0.0.1:${server.port} (Cursor API: ${hasApi ? 'var' : 'yok'})`);
+    log(`MCP server listening on 127.0.0.1:${server.port} (Cursor API: ${hasApi ? 'yes' : 'no'})`);
     if (hasApi) {
       try {
         for (const old of OLD_SERVER_NAMES) { try { vscode.cursor.mcp.unregisterServer(old); } catch (_) { /* yoksay */ } }
         vscode.cursor.mcp.registerServer({ name: SERVER_NAME, server: { url } });
-        log(`Cursor'a kaydedildi: ${SERVER_NAME}`);
+        log(`Registered with Cursor: ${SERVER_NAME}`);
         registered = true;
       } catch (err) {
-        vscode.window.showWarningMessage(`Ghost Coder: Cursor'a MCP kaydı başarısız (${err.message}), mcp.json deneniyor.`);
+        vscode.window.showWarningMessage(`Ghost Coder: MCP registration with Cursor failed (${err.message}), trying mcp.json.`);
         await ensureMcpJson(url);
       }
     } else {
@@ -340,9 +340,9 @@ async function enable() {
 }
 
 async function disable() {
-  // Agent modu kapanınca açık Ghost oturumu da kapansın (yoksa agent'ın değişiklikleri yanlış işaretlenir).
+  // Turning agent mode off also ends a running Ghost session (otherwise the agent's edits get mis-marked).
   if (api && api.stopSession && api.getStatus().state === 'in_progress') {
-    await api.stopSession('agent modu kapatıldı, oturum durduruldu.');
+    await api.stopSession('agent mode turned off, session stopped.');
   }
   if (registered) {
     try { vscode.cursor.mcp.unregisterServer(SERVER_NAME); } catch (_) { /* yoksay */ }
@@ -362,8 +362,8 @@ function updateStatus() {
   if (!statusItem) return;
   statusItem.text = enabled ? '$(eye) Ghost Agent' : '$(eye-closed) Ghost Agent';
   statusItem.tooltip = enabled
-    ? 'Ghost Coder agent modu AÇIK: Cursor Agent çözümü bulur, kodu sen yazarsın.\nKapatmak için tıkla.'
-    : 'Ghost Coder agent modu KAPALI: Cursor Agent normal çalışır.\nAçmak için tıkla.';
+    ? 'Ghost Coder agent mode ON: Cursor Agent finds the solution, you type the code.\nClick to turn off.'
+    : 'Ghost Coder agent mode OFF: Cursor Agent works normally.\nClick to turn on.';
   statusItem.show();
 }
 
@@ -392,7 +392,7 @@ function setup(context, extApi) {
     }),
     vscode.commands.registerCommand('ghostCoder.writeProjectRule', async () => {
       await writeProjectRules();
-      vscode.window.showInformationMessage('Ghost Coder: kural .cursor/rules/ghost-coder.mdc olarak projeye yazıldı.');
+      vscode.window.showInformationMessage('Ghost Coder: rule written to the project as .cursor/rules/ghost-coder.mdc.');
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('ghostCoder.agentMode')) serial(() => (cfg().get('agentMode') ? enable() : disable()));
@@ -405,7 +405,7 @@ function setup(context, extApi) {
 }
 
 async function teardown() {
-  // Kapanışta proje kural dosyalarına dokunmuyoruz; sadece sunucuyu kapat.
+  // On shutdown, leave project rule files alone; just close the server.
   if (registered) {
     try { vscode.cursor.mcp.unregisterServer(SERVER_NAME); } catch (_) { /* yoksay */ }
     registered = false;

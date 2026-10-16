@@ -1,7 +1,5 @@
 'use strict';
-// (test/mock.js) Sahte "vscode" + bellekte dosya sistemiyle uçtan uca akış:
-// dosya oluştur (kullanıcı) -> yeni dosyaya yaz -> eski kodu sil (yanlış yer + geri al) -> yerine yaz
-// -> dosya sil (kullanıcı). Ayrıca tek dosyalı akış ve hata gösterimi.
+// (test/mock.js) Fake "vscode" module with an in-memory file system, shared by the end-to-end tests.
 const Module = require('module');
 const path = require('path').posix;
 
@@ -12,8 +10,8 @@ class Selection extends Range { constructor(a, b) { super(a, b); this.active = b
 const mkUri = (p) => ({ scheme: 'file', path: p, fsPath: p, toString: () => 'file://' + p });
 const ROOT = '/proj';
 
-const fsFiles = new Map(); // path -> içerik (diskte)
-const docs = new Map(); // path -> Doc (açık)
+const fsFiles = new Map(); // path -> contents (on disk)
+const docs = new Map(); // path -> Doc (open)
 
 class Doc {
   constructor(p) { this.uri = mkUri(p); this.text = fsFiles.get(p) || ''; this.languageId = 'javascript'; }
@@ -65,7 +63,7 @@ function openDoc(p) {
 }
 
 let decoId = 0;
-const DECO = {}; // isim -> id (oluşturma sırası: region, ghost, error, hint, del)
+const DECO = {}; // name -> id (creation order: region, ghost, error, hint, del, nav)
 const config = { agentMode: true, mcpPort: 0, model: 'm', maxTokens: 10, explanationLanguage: 'Turkish', ghostMode: 'line', disableConflictingFeatures: true };
 const globalSettings = {};
 const cursorApi = { servers: [], paths: [] };
@@ -123,7 +121,7 @@ const vscodeMock = {
     onDidCreateFiles: () => ({ dispose() {} }),
     onDidChangeConfiguration: (f) => { listeners.config.push(f); return { dispose() {} }; },
     onDidDeleteFiles: () => ({ dispose() {} }),
-    openTextDocument: async (u) => { if (!fsFiles.has(u.path)) throw new Error('yok: ' + u.path); return openDoc(u.path); },
+    openTextDocument: async (u) => { if (!fsFiles.has(u.path)) throw new Error('not found: ' + u.path); return openDoc(u.path); },
   },
   commands: { registerCommand: (n, f) => { commands[n] = f; return { dispose() {} }; }, executeCommand: async () => {} },
 };

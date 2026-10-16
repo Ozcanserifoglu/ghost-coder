@@ -1,5 +1,5 @@
 'use strict';
-// Cursor Agent akışı: extension MCP sunucusunu Cursor'a kaydeder, agent HTTP üzerinden aracı çağırır.
+// Cursor Agent flow: the extension registers its MCP server with Cursor, the agent calls the tool over HTTP.
 process.env.MOCK_CURSOR = '1';
 const assert = require('assert');
 const fs = require('fs');
@@ -27,7 +27,7 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
 
 (async () => {
   fsFiles.set('/proj/src/app.js', "const items = [3, 1, 2];\nconsole.log(items);\n");
-  M.globalSettings['cursor.cpp.disabledLanguages'] = ['go']; // kullanıcının önceden kendi ayarı
+  M.globalSettings['cursor.cpp.disabledLanguages'] = ['go']; // the user's own pre-existing setting
   const app = openDoc('/proj/src/app.js');
   M.setActive(editorFor(app));
 
@@ -40,13 +40,13 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   Object.assign(DECO, { region: 1, ghost: 2, error: 3, hint: 4, del: 5 });
   await agent._test.whenIdle();
 
-  // Kayıt + kural
+  // Registration + rule
   assert.strictEqual(cursorApi.servers.length, 1, 'MCP sunucusu Cursor\'a kaydedilmeli');
   const reg = cursorApi.servers[0];
   assert.strictEqual(reg.name, 'ghostcoder');
   assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/[0-9a-f]{48}$/.test(reg.server.url), reg.server.url);
-  assert.strictEqual(reg.server.headers, undefined, 'header kullanılmamalı');
-  assert.strictEqual(cursorApi.paths.length, 1, 'kural klasörü kaydedilmeli');
+  assert.strictEqual(reg.server.headers, undefined, 'no headers should be used');
+  assert.strictEqual(cursorApi.paths.length, 1, 'rule folder should be registered');
   const rule = fs.readFileSync(path.join(cursorApi.paths[0], 'rules', 'ghost-coder.mdc'), 'utf8');
   assert.ok(rule.includes('alwaysApply: true') && rule.includes('ghost_coder_start'));
 
@@ -55,13 +55,13 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   const list = await rpc('tools/list', {});
   assert.deepStrictEqual(list.tools.map((t) => t.name), ['ghost_coder_start', 'ghost_coder_status']);
 
-  // Hatalı plan -> agent'a geri döner, oturum başlamaz
+  // Bad plan -> returned to the agent, no session starts
   let r = await call('ghost_coder_start', {
     project_root: '/proj',
     summary: 's',
     steps: [
-      { kind: 'delete_code', file: 'src/app.js', title: 'x', code: 'const yok = 1;' },
-      { kind: 'type', file: 'src/app.js', title: 'y', anchor: 'olmayan satır', code: 'a();' },
+      { kind: 'delete_code', file: 'src/app.js', title: 'x', code: 'const missing = 1;' },
+      { kind: 'type', file: 'src/app.js', title: 'y', anchor: 'missing line', code: 'a();' },
       { kind: 'type', file: 'src/new.js', title: 'z', code: 'b();' },
     ],
   });
@@ -73,30 +73,30 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   assert.ok(/Add a create_file step/.test(errText), errText);
   assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'idle');
 
-  // Doğru plan -> kullanıcıya yazdırılır
+  // Valid plan -> the user types it
   r = await call('ghost_coder_start', {
     project_root: '/proj',
-    task: 'diziyi sıralı yazdır',
-    summary: 'sort ile sıralayıp yazdıracağız',
+    task: 'print the array sorted',
+    summary: 'sort it and print it',
     steps: [
-      { kind: 'delete_code', file: 'src/app.js', title: 'Eski log', explanation: '', code: 'console.log(items);' },
-      { kind: 'type', file: 'src/app.js', title: 'Sıralı log', explanation: '', anchor: '', code: 'console.log([...items].sort((a, b) => a - b));' },
+      { kind: 'delete_code', file: 'src/app.js', title: 'Old log', explanation: '', code: 'console.log(items);' },
+      { kind: 'type', file: 'src/app.js', title: 'Sorted log', explanation: '', anchor: '', code: 'console.log([...items].sort((a, b) => a - b));' },
     ],
   });
   assert.strictEqual(r.isError, false, r.content[0].text);
   assert.ok(/Do NOT edit/.test(r.content[0].text));
   await sleep(100);
 
-  assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go', 'javascript'], 'oturumda Cursor Tab bu dilde kapalı olmalı');
+  assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go', 'javascript'], 'Cursor Tab should be off for this language during the session');
   assert.deepStrictEqual(M.globalSettings['editor.quickSuggestions'], { other: 'off', comments: 'off', strings: 'off' });
   const del = decorations.get(`/proj/src/app.js#${DECO.del}`) || [];
-  assert.strictEqual(app.getText(del[0].range), 'console.log(items);\n', 'silinecek satır işaretlenmeli');
+  assert.strictEqual(app.getText(del[0].range), 'console.log(items);\n', 'line to delete should be marked');
   let st = JSON.parse((await call('ghost_coder_status', {})).content[0].text);
   assert.strictEqual(st.state, 'in_progress');
   assert.strictEqual(st.step, 1);
 
   const ln = app.text.indexOf('console.log');
-  applyEdit(app, ln, app.text.length, ''); // kullanıcı satırı sildi
+  applyEdit(app, ln, app.text.length, ''); // the user deleted the line
   await sleep(600);
   const ed = M.getActive();
   let off = app.offsetAt(ed.selection.active);
@@ -106,11 +106,11 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
 
   st = JSON.parse((await call('ghost_coder_status', {})).content[0].text);
   assert.strictEqual(st.state, 'finished', JSON.stringify(st));
-  assert.ok(messages.some((m) => /tamamlandı/.test(m)));
-  assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go'], 'bitince kullanıcının listesi aynen geri gelmeli');
+  assert.ok(messages.some((m) => /all steps done/.test(m)));
+  assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go'], "the user's list should be restored exactly");
   assert.strictEqual(M.globalSettings['editor.quickSuggestions'], undefined);
 
-  // Oturum açıkken agent modu kapatılırsa oturum da kapanmalı
+  // Turning agent mode off during a session should stop the session
   r = await call('ghost_coder_start', {
     project_root: '/proj', summary: 's',
     steps: [{ kind: 'type', file: 'src/app.js', title: 't', explanation: '', code: 'run();' }],
@@ -122,24 +122,24 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   await agent._test.whenIdle();
   await M.commands['ghostCoder.toggleAgentMode']();
   await agent._test.whenIdle();
-  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'stopped_by_user', 'agent kapatılınca oturum durmalı');
-  // geri al: yazılmış satırı temizle
+  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'stopped_by_user', 'session should stop when agent mode is turned off');
+  // reset: remove the typed line
   app.text = 'const items = [3, 1, 2];\nconsole.log([...items].sort((a, b) => a - b));';
 
-  // Agent modunu kapat -> kayıtlar kalkar
+  // Turn agent mode off -> registrations are removed
   const url = cursorApi.servers[0].server.url;
   await M.commands['ghostCoder.toggleAgentMode']();
   await agent._test.whenIdle();
-  assert.strictEqual(cursorApi.servers.length, 0, 'kapatınca MCP kaydı kalkmalı');
-  assert.strictEqual(cursorApi.paths.length, 0, 'kapatınca kural kalkmalı');
-  await assert.rejects(fetch(url, { method: 'POST', body: '{}' }), 'sunucu kapanmalı');
+  assert.strictEqual(cursorApi.servers.length, 0, 'MCP registration should be removed');
+  assert.strictEqual(cursorApi.paths.length, 0, 'rule should be removed');
+  await assert.rejects(fetch(url, { method: 'POST', body: '{}' }), 'server should be closed');
 
-  // Tekrar aç
+  // Turn it back on
   await M.commands['ghostCoder.toggleAgentMode']();
   await agent._test.whenIdle();
   assert.strictEqual(cursorApi.servers.length, 1);
   await agent.teardown();
   void Selection;
-  console.log('Agent (MCP) testi geçti ✓');
+  console.log('Agent (MCP) test passed ✓');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

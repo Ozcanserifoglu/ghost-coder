@@ -9,7 +9,7 @@ const { startMcpServer } = require('../src/mcp');
     tools: [{ name: 'echo', description: 'd', inputSchema: { type: 'object' } }],
     handlers: {
       echo: async (a) => { calls.push(a); return { text: 'ok:' + a.x }; },
-      boom: async () => { throw new Error('patladı'); },
+      boom: async () => { throw new Error('boom'); },
     },
   });
   const base = `http://127.0.0.1:${srv.port}`;
@@ -43,19 +43,19 @@ const { startMcpServer } = require('../src/mcp');
   assert.strictEqual(j.error.code, -32601);
 
   r = await post({ jsonrpc: '2.0', id: 6, method: 'ping' }, 'yanlis');
-  assert.strictEqual(r.status, 404, 'yanlış anahtar 404 olmalı (asla 401 değil: 401 Cursor\'da OAuth girişi tetikler)');
+  assert.strictEqual(r.status, 404, 'wrong token must be 404 (never 401: 401 triggers an OAuth login in Cursor)');
   r = await fetch(`${base}/mcp`, { method: 'POST', body: '{}' });
   assert.strictEqual(r.status, 404);
   r = await fetch(`${base}/.well-known/oauth-protected-resource`);
-  assert.strictEqual(r.status, 404, 'OAuth keşfi yok');
+  assert.strictEqual(r.status, 404, 'no OAuth discovery');
   r = await post({ jsonrpc: '2.0', id: 7, method: 'ping' });
-  assert.strictEqual(r.status, 200, 'header olmadan çalışmalı');
+  assert.strictEqual(r.status, 200, 'should work without headers');
   r = await fetch(url + '/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'ping' }) });
-  assert.strictEqual(r.status, 200, 'sondaki / sorun olmamalı');
+  assert.strictEqual(r.status, 200, 'trailing / should be fine');
 
   r = await fetch(url);
   assert.strictEqual(r.status, 405);
 
   await srv.close();
-  console.log('MCP testleri geçti ✓');
+  console.log('MCP tests passed ✓');
 })().catch((e) => { console.error(e); process.exit(1); });

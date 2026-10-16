@@ -1,14 +1,14 @@
 'use strict';
 
-// Kullanıcının yazdığı metni (typed) hedef kodla (target) karşılaştırır.
-// Kurallar:
-//  - Boşluk/girinti/satır sonu farkları önemsiz (editör auto-indent yapabilir).
-//  - Ama iki kelime karakteri arasındaki boşluk zorunludur: "returnx" != "return x".
-//  - Kelimenin ortasına boşluk koymak da hatadır: "ret urn" != "return".
-//  - Boşluk olmayan her karakter birebir eşleşmeli.
-//  - "Dıştan içe" yazım: bir bracket'ın kapanışı içi doldurulmadan yazılabilir
-//    (önce "foo()", sonra içine girip doldurmak). İçi boş kalan kısım bir "boşluk" (hole) sayılır.
-//    Soldan sağa düz yazım da geçerlidir.
+// Compares what the user typed (typed) with the target code (target).
+// Rules:
+//  - Whitespace/indentation/line-ending differences don't matter (the editor may auto-indent).
+//  - But a space between two word characters is required: "returnx" != "return x".
+//  - A space inside a word is also an error: "ret urn" != "return".
+//  - Every non-whitespace character must match exactly.
+//  - "Outside-in" typing: a bracket's closing char may be typed before its contents
+//    (first "foo()", then step inside and fill it). The unfilled interior is a "hole".
+//    Plain left-to-right typing is accepted too.
 
 const WORD = /[A-Za-z0-9_$]/;
 const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
@@ -16,8 +16,8 @@ const OPEN = '([{';
 const CLOSE = ')]}';
 
 /**
- * Koddaki bracket çiftlerini bulur: Map(açılış index -> kapanış index).
- * String ve yorum içindeki bracketlar sayılmaz.
+ * Finds bracket pairs in code: Map(open index -> close index).
+ * Brackets inside strings and comments are ignored.
  */
 function bracketPairs(code) {
   const pairs = new Map();
@@ -59,14 +59,14 @@ function bracketPairs(code) {
   return pairs;
 }
 
-/** j konumunu içine alan çiftler (o < j <= c), en içteki önce. */
+/** Pairs enclosing position j (o < j <= c), innermost first. */
 function enclosing(pairs, j) {
   const out = [];
   for (const [o, c] of pairs) if (o < j && j <= c) out.push([o, c]);
   return out.sort((a, b) => b[0] - a[0]);
 }
 
-/** Boşluğun typed içindeki yeri: "{\n  \n}" gibi Enter ile açılmış bloklarda ortadaki satır. */
+/** Position of a hole within typed: for blocks opened with Enter ("{\n  \n}") it's the middle line. */
 function holePosition(typed, from, to) {
   const seg = typed.slice(from, to);
   const m = seg.match(/^[^\n]*\n[ \t]*/);
@@ -75,16 +75,16 @@ function holePosition(typed, from, to) {
 }
 
 /**
- * @param pairs bracketPairs(target) — verilirse dıştan içe yazım kabul edilir.
+ * @param pairs bracketPairs(target) — when given, outside-in typing is accepted.
  * @returns {{
- *   error: boolean,         // yanlış bir şey yazıldı mı
- *   errorAt: number,        // typed içinde hatanın başladığı index (hata yoksa typed.length)
- *   targetIndex: number,    // target içinde sıradaki yazılacak konum
- *   holeAt: number,         // typed içinde sıradaki yazımın yapılacağı yer (ghost buraya)
- *   holeClose: number|null, // sıradaki boşluğu kapatan bracket'ın target index'i
- *   holes: Array,           // doldurulmamış bracket içleri
- *   done: boolean,          // adım tamamen ve doğru yazıldı mı
- *   reason: string|null     // hata nedeni (Türkçe kısa açıklama)
+ *   error: boolean,         // was something wrong typed
+ *   errorAt: number,        // index in typed where the error starts (typed.length if none)
+ *   targetIndex: number,    // next position to type in target
+ *   holeAt: number,         // where the next typing happens in typed (ghost goes here)
+ *   holeClose: number|null, // target index of the bracket closing the next hole
+ *   holes: Array,           // unfilled bracket interiors
+ *   done: boolean,          // step fully and correctly typed
+ *   reason: string|null     // short human-readable error reason
  * }}
  */
 function match(typed, target, pairs = null) {
@@ -94,8 +94,8 @@ function match(typed, target, pairs = null) {
   const fail = (errorAt, tj, reason) => {
     const h = holes[0];
     let why = reason;
-    // İçi boş bir bracket varken dışarıya yazıyorsa: içeri girmesi gerektiğini söyle.
-    if (!why && h && errorAt > h.typedAt) why = 'Önce parantezin içini doldur (imleci ghost\'un olduğu yere götür)';
+    // Typing outside while a bracket is still empty: tell the user to step inside.
+    if (!why && h && errorAt > h.typedAt) why = 'Fill in the brackets first (move the cursor to the ghost text)';
     return {
       error: true, errorAt, targetIndex: h ? h.targetAt : tj, holeAt: h ? h.typedAt : errorAt,
       holeClose: h ? h.close : null, holes, done: false, reason: why,
@@ -119,15 +119,15 @@ function match(typed, target, pairs = null) {
         holeClose: null, holes, done: tj >= target.length, reason: null,
       };
     }
-    if (tj >= target.length) return fail(ti, tj, 'Bu adımda yazılacak başka bir şey yok');
+    if (tj >= target.length) return fail(ti, tj, 'Nothing more to type in this step');
     const prev = j > 0 ? target[j - 1] : '';
     const next = target[tj];
     if (typed[ti] !== next && pairs) {
-      // Dıştan içe: bu konumu içine alan bir bracket'ın kapanışı önceden yazılmış mı?
+      // Outside-in: was the closing char of a bracket enclosing this position typed early?
       const hit = enclosing(pairs, tj).find(([, c]) => target[c] === typed[ti]);
       if (hit) {
         const hp = holePosition(typed, i, ti);
-        // Enter ile yeni satıra geçmişse sıradaki yazım satır başından başlar (⏎ gösterme).
+        // If the user pressed Enter into a new line, typing starts at line start (don't show ⏎).
         let ta = j;
         if (hp > i) while (ta < hit[1] && isWs(target[ta])) ta++;
         holes.push({ typedAt: hp, targetAt: ta, close: hit[1] });
@@ -136,8 +136,8 @@ function match(typed, target, pairs = null) {
         continue;
       }
     }
-    if (targetWs && !typedWs && WORD.test(prev) && WORD.test(next)) return fail(ti, tj, 'Burada boşluk olmalı');
-    if (typedWs && !targetWs && WORD.test(prev) && WORD.test(next) && j > 0) return fail(i, tj, 'Burada boşluk olmamalı');
+    if (targetWs && !typedWs && WORD.test(prev) && WORD.test(next)) return fail(ti, tj, 'A space is needed here');
+    if (typedWs && !targetWs && WORD.test(prev) && WORD.test(next) && j > 0) return fail(i, tj, 'No space here');
     if (typed[ti] !== next) return fail(ti, tj, null);
     i = ti + 1;
     j = tj + 1;
@@ -145,10 +145,10 @@ function match(typed, target, pairs = null) {
 }
 
 /**
- * Sıradaki yazılacak kısmın kısa önizlemesi (ghost text için).
- * mode: 'line' -> satırın geri kalanı, 'word' -> sadece sıradaki kelime/sembol
- * opts.nested + opts.pairs: bracket içlerini katla ("foo(bar(x), y)" -> "foo()") — dıştan içe yazım.
- * opts.limit: önizleme bu target index'inde biter (içinde bulunulan bracket'ın kapanışı).
+ * Short preview of what to type next (for the ghost text).
+ * mode: 'line' -> rest of the line, 'word' -> just the next word/symbol
+ * opts.nested + opts.pairs: collapse bracket contents ("foo(bar(x), y)" -> "foo()") — outside-in typing.
+ * opts.limit: the preview stops at this target index (the closing bracket we're inside).
  */
 function ghostPreview(target, k, typedEndsWithWsOrEmpty, mode = 'line', maxLen = 120, opts = {}) {
   const limit = opts.limit != null ? opts.limit : target.length;
@@ -191,8 +191,8 @@ function ghostPreview(target, k, typedEndsWithWsOrEmpty, mode = 'line', maxLen =
 }
 
 /**
- * Bir doküman değişikliğinden sonra takip edilen bölgeyi [start, end) günceller.
- * a..b: değişen eski aralık, len: eklenen metnin uzunluğu.
+ * Updates the tracked region [start, end) after a document change.
+ * a..b: replaced old range, len: length of the inserted text.
  */
 function adjustRegion(region, a, b, len) {
   const { start, end } = region;
@@ -209,8 +209,8 @@ function adjustRegion(region, a, b, len) {
 const stripWs = (s) => s.replace(/\s+/g, '');
 
 /**
- * needle'ı hay içinde boşlukları yok sayarak arar. Birden fazla eşleşme varsa
- * near'a en yakın olanı döner. { start, end } (hay offsetleri) veya null.
+ * Finds needle in hay ignoring whitespace. With several matches, returns the one
+ * closest to near. { start, end } (offsets in hay) or null.
  */
 function findLoose(hay, needle, near = 0) {
   const n = stripWs(needle);
@@ -233,7 +233,7 @@ function findLoose(hay, needle, near = 0) {
   return best;
 }
 
-/** Tek bir offset'i bir düzenlemeye göre kaydırır (a..b aralığı len uzunlukta metinle değişti). */
+/** Shifts a single offset by an edit (range a..b replaced by text of length len). */
 function shiftOffset(o, a, b, len) {
   if (o <= a) return o;
   if (o >= b) return o + len - (b - a);

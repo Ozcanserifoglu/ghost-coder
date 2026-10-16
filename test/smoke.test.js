@@ -36,7 +36,7 @@ async function type(str) {
 }
 
 (async () => {
-  /* ---------- Senaryo 1: çok dosyalı ---------- */
+  /* ---------- Scenario 1: multiple files ---------- */
   M.config.bracketOrder = 'linear';
   fsFiles.set('/proj/src/app.js', "const { add } = require('./old');\nconsole.log(add(1, 2));\n");
   fsFiles.set('/proj/src/old.js', 'exports.add = (a, b) => a + b;\n');
@@ -44,112 +44,112 @@ async function type(str) {
   M.setActive(editorFor(app));
 
   plan = {
-    summary: 'math.js oluşturup old.js yerine onu kullanacağız.',
+    summary: 'Create math.js and use it instead of old.js.',
     steps: [
-      { kind: 'create_file', file: 'src/math.js', title: 'Dosya', explanation: '' },
-      { kind: 'type', file: 'src/math.js', anchor: null, title: 'Fonksiyon', explanation: '', code: 'function add(a, b) {\n  return a + b;\n}' },
+      { kind: 'create_file', file: 'src/math.js', title: 'File', explanation: '' },
+      { kind: 'type', file: 'src/math.js', anchor: null, title: 'Function', explanation: '', code: 'function add(a, b) {\n  return a + b;\n}' },
       { kind: 'type', file: 'src/math.js', anchor: null, title: 'Export', explanation: '', code: 'module.exports = { add };' },
-      { kind: 'delete_code', file: null, title: 'Eski import', explanation: '', code: "const { add } = require('./old');" },
-      { kind: 'type', file: null, anchor: null, title: 'Yeni import', explanation: '', code: "const { add } = require('./math');" },
-      { kind: 'delete_file', file: 'src/old.js', title: 'Eskiyi sil', explanation: '' },
+      { kind: 'delete_code', file: null, title: 'Old import', explanation: '', code: "const { add } = require('./old');" },
+      { kind: 'type', file: null, anchor: null, title: 'New import', explanation: '', code: "const { add } = require('./math');" },
+      { kind: 'delete_file', file: 'src/old.js', title: 'Delete old file', explanation: '' },
     ],
   };
 
-  M.setInputs(['old.js yerine math.js kullan']);
+  M.setInputs(['use math.js instead of old.js']);
   await commands['ghostCoder.start']();
-  assert.ok(/src\/old\.js/.test(lastRequest.messages[0].content), 'proje dosya listesi gönderilmeli');
+  assert.ok(/src\/old\.js/.test(lastRequest.messages[0].content), 'project file list should be sent');
 
-  // Adım 1: kullanıcı dosyayı oluşturana kadar bekler, kendisi oluşturmaz
-  assert.ok(messages.some((m) => m.includes('Şu dosyayı oluştur: src/math.js')), messages.join(' | '));
+  // Step 1: waits until the user creates the file; never creates it itself
+  assert.ok(messages.some((m) => m.includes('Create this file: src/math.js')), messages.join(' | '));
   await sleep(1300);
-  assert.ok(!fsFiles.has('/proj/src/math.js'), 'extension dosyayı kendisi oluşturmamalı');
-  fsFiles.set('/proj/src/math.js', ''); // kullanıcı Explorer'dan oluşturdu
+  assert.ok(!fsFiles.has('/proj/src/math.js'), 'extension must not create the file itself');
+  fsFiles.set('/proj/src/math.js', ''); // the user created it in the Explorer
   await sleep(1300);
 
-  // Adım 2: yeni dosyada
+  // Step 2: in the new file
   const math = docs.get('/proj/src/math.js');
-  assert.ok(math, 'yeni dosya açılmalı');
+  assert.ok(math, 'new file should be opened');
   assert.strictEqual(M.getActive().document, math);
   assert.strictEqual(ghostText(math), 'function add(a, b) {');
   await type('function add(a, b) {\n  return a + b;\n}');
   await sleep(600);
-  // Adım 3: önceki kodun hemen altında
+  // Step 3: right below the previous code
   assert.strictEqual(ghostText(math), 'module.exports = { add };');
   await type('module.exports = { add };');
   await sleep(600);
   assert.strictEqual(math.text, 'function add(a, b) {\n  return a + b;\n}\nmodule.exports = { add };');
 
-  // Adım 4: app.js'de silinecek kod kırmızı işaretli
+  // Step 4: code to delete in app.js is marked red
   assert.strictEqual(M.getActive().document, app);
   const del = deco(app, 'del');
-  assert.strictEqual(del.length, 1, 'silinecek kod işaretlenmeli');
+  assert.strictEqual(del.length, 1, 'code to delete should be marked');
   assert.strictEqual(app.getText(del[0].range), "const { add } = require('./old');\n");
-  // yanlış yeri sil: console.log satırından bir parça
+  // delete in the wrong place: part of the console.log line
   const before = app.text;
   const i = app.text.indexOf('add(1');
   applyEdit(app, i, i + 3, '');
-  assert.ok(deco(app, 'hint')[0].renderOptions.after.contentText.includes('Ctrl+Z'), 'yanlış yer uyarısı');
+  assert.ok(deco(app, 'hint')[0].renderOptions.after.contentText.includes('Ctrl+Z'), 'wrong-place warning');
   applyEdit(app, i, i, 'add'); // Ctrl+Z
   assert.strictEqual(app.text, before);
-  assert.ok(deco(app, 'hint')[0].renderOptions.after.contentText.includes('Bu kısmı sil'), 'geri alınca uyarı kalkmalı');
-  // doğru satırı sil (Ctrl+Shift+K gibi)
+  assert.ok(deco(app, 'hint')[0].renderOptions.after.contentText.includes('Delete this'), 'warning should clear after undo');
+  // delete the right line (like Ctrl+Shift+K)
   const lineLen = app.lineAt(0).text.length + 1;
   applyEdit(app, 0, lineLen, '');
   await sleep(600);
 
-  // Adım 5: silinen yere yaz
+  // Step 5: type where the code was deleted
   assert.strictEqual(ghostText(app), "const { add } = require('./math');");
   assert.strictEqual(cursor(), 0);
   await type("const { add } = require('./math');");
   await sleep(600);
   assert.strictEqual(app.text, "const { add } = require('./math');\nconsole.log(add(1, 2));\n");
 
-  // Adım 6: dosya silme kullanıcıya bırakılır
-  assert.ok(messages.some((m) => m.includes('Şu dosyayı sil: src/old.js')));
+  // Step 6: deleting the file is left to the user
+  assert.ok(messages.some((m) => m.includes('Delete this file: src/old.js')));
   await sleep(1300);
-  assert.ok(fsFiles.has('/proj/src/old.js'), 'extension dosyayı kendisi silmemeli');
-  fsFiles.delete('/proj/src/old.js'); // kullanıcı sildi
+  assert.ok(fsFiles.has('/proj/src/old.js'), 'extension must not delete the file itself');
+  fsFiles.delete('/proj/src/old.js'); // the user deleted it
   await sleep(1300);
-  assert.ok(messages.some((m) => /tamamlandı/.test(m)), 'bitmeli: ' + messages.join(' | '));
-  assert.strictEqual(globalSettings['editor.autoClosingBrackets'], undefined, 'ayarlar geri yüklenmeli');
-  console.log('Senaryo 1 (çok dosya) geçti ✓');
+  assert.ok(messages.some((m) => /all steps done/.test(m)), 'should finish: ' + messages.join(' | '));
+  assert.strictEqual(globalSettings['editor.autoClosingBrackets'], undefined, 'settings should be restored');
+  console.log('Scenario 1 (multiple files) passed ✓');
 
-  /* ---------- Senaryo 2: plan oluşturmayı unutursa + skip ---------- */
+  /* ---------- Scenario 2: plan forgets create_file + skipping ---------- */
   messages.length = 0;
   plan = {
     summary: '',
     steps: [
-      { kind: 'type', file: 'src/new.js', anchor: null, title: 'Yaz', explanation: '', code: 'const x = 1;' },
-      { kind: 'delete_file', file: 'src/math.js', title: 'Sil', explanation: '' },
+      { kind: 'type', file: 'src/new.js', anchor: null, title: 'Write', explanation: '', code: 'const x = 1;' },
+      { kind: 'delete_file', file: 'src/math.js', title: 'Delete', explanation: '' },
     ],
   };
   M.setActive(editorFor(app));
   M.setInputs(['test']);
   await commands['ghostCoder.start']();
-  assert.ok(messages.some((m) => m.includes('Şu dosyayı oluştur: src/new.js')), 'eksik create adımı eklenmeli');
-  await commands['ghostCoder.skipStep'](); // "benim yerime oluştur"
+  assert.ok(messages.some((m) => m.includes('Create this file: src/new.js')), 'missing create step should be inserted');
+  await commands['ghostCoder.skipStep'](); // "create it for me"
   await sleep(100);
   assert.ok(fsFiles.has('/proj/src/new.js'));
   const nw = docs.get('/proj/src/new.js');
   await type('const x = 2');
-  assert.strictEqual(deco(nw, 'error').length, 1, 'yanlış rakam hata göstermeli');
-  assert.ok(deco(nw, 'hint')[0].renderOptions.after.contentText.includes('beklenen: 1'));
+  assert.strictEqual(deco(nw, 'error').length, 1, 'wrong digit should show an error');
+  assert.ok(deco(nw, 'hint')[0].renderOptions.after.contentText.includes('expected: 1'));
   applyEdit(nw, nw.text.length - 1, nw.text.length, '1;');
   await sleep(600);
-  await commands['ghostCoder.skipStep'](); // "silmeden geç"
+  await commands['ghostCoder.skipStep'](); // "skip without deleting"
   await sleep(100);
-  assert.ok(fsFiles.has('/proj/src/math.js'), 'silmeden geç dosyayı silmemeli');
-  assert.ok(messages.some((m) => /tamamlandı/.test(m)));
-  console.log('Senaryo 2 (eksik create + atlama) geçti ✓');
+  assert.ok(fsFiles.has('/proj/src/math.js'), 'skip must not delete the file');
+  assert.ok(messages.some((m) => /all steps done/.test(m)));
+  console.log('Scenario 2 (missing create + skip) passed ✓');
 
-  /* ---------- Senaryo 3: dıştan içe bracket yazımı ---------- */
+  /* ---------- Scenario 3: outside-in bracket typing ---------- */
   M.config.bracketOrder = 'outsideIn';
   messages.length = 0;
   fsFiles.set('/proj/src/c.js', 'async function main() {\n}\n');
   const c = openDoc('/proj/src/c.js');
   M.setActive(editorFor(c));
-  M.getActive().selection = new Selection(c.positionAt(23), c.positionAt(23)); // "{" satırının sonu
-  plan = { summary: '', steps: [{ kind: 'type', file: 'src/c.js', anchor: 'async function main() {', title: 'Çağrı', explanation: '', code: '  await foo(bar(x), y).then(() => {\n    done();\n  });' }] };
+  M.getActive().selection = new Selection(c.positionAt(23), c.positionAt(23)); // end of the "{" line
+  plan = { summary: '', steps: [{ kind: 'type', file: 'src/c.js', anchor: 'async function main() {', title: 'Call', explanation: '', code: '  await foo(bar(x), y).then(() => {\n    done();\n  });' }] };
   M.setInputs(['test']);
   await commands['ghostCoder.start']();
   const ed = M.getActive();
@@ -159,46 +159,46 @@ async function type(str) {
   const ghostAt = () => { const gg = deco(c, 'ghost')[0]; return gg ? [c.offsetAt(gg.range.start), gg.renderOptions.after.contentText] : [null, '']; };
   const navText = () => { const n = (decorations.get(`${c.uri.path}#6`) || [])[0]; return n ? n.renderOptions.after.contentText : ''; };
 
-  assert.strictEqual(ghostAt()[1], 'await foo().then();', 'en dış yapı katlanmış gösterilmeli');
+  assert.strictEqual(ghostAt()[1], 'await foo().then();', 'outermost structure should be shown collapsed');
   await type('await foo()');
-  // imleç ) sonrasında; ghost parantezin içinde, ipucu "içine gir"
+  // cursor after ); ghost inside the parens, hint "step inside"
   let open1 = c.text.indexOf('foo(') + 4;
-  assert.strictEqual(ghostAt()[0], open1, 'ghost ( ile ) arasında olmalı');
+  assert.strictEqual(ghostAt()[0], open1, 'ghost should be between ( and )');
   assert.strictEqual(ghostAt()[1], 'bar(), y');
-  assert.strictEqual(navText(), '◂ içine gir (←)', 'imleç ) sonrasında: içine gir ipucu');
-  moveTo(open1); // ← ile içeri girdi
-  assert.strictEqual(navText(), '', 'doğru yerde ipucu yok');
+  assert.strictEqual(navText(), '◂ step inside (←)', 'cursor after ): step-inside hint');
+  moveTo(open1); // stepped inside with ←
+  assert.strictEqual(navText(), '', 'no hint at the right place');
   await type('bar()');
   assert.strictEqual(ghostAt()[1], 'x');
   moveTo(at() - 1);
   await type('x');
-  assert.strictEqual(navText(), '▸ ilerle (→)', 'bar içi bitti: dışarı çık ipucu');
-  moveTo(at() + 1); // → bar'dan çık
+  assert.strictEqual(navText(), '▸ move on (→)', 'bar contents done: move-on hint');
+  moveTo(at() + 1); // → step out of bar
   await type(', y');
-  moveTo(at() + 1); // → foo'dan çık
+  moveTo(at() + 1); // → step out of foo
   assert.strictEqual(ghostAt()[1], '.then();');
   await type('.then()');
   moveTo(at() - 1);
   await type('() => {}');
   moveTo(at() - 1);
-  // Enter: editör "{\n    \n  }" yapar
+  // Enter: editor makes "{\n    \n  }"
   const o = at();
   applyEdit(c, o, o, '\n    \n  ');
   moveTo(o + 5);
-  assert.strictEqual(ghostAt()[1], 'done();', 'Enter sonrası ghost ortadaki satırda: ' + ghostAt()[1]);
+  assert.strictEqual(ghostAt()[1], 'done();', 'after Enter the ghost is on the middle line: ' + ghostAt()[1]);
   assert.strictEqual(ghostAt()[0], o + 5);
   await type('done();');
-  // fonksiyon içi bitti: geriye ")" sonrası ";" kaldı
+  // function body done: only ";" after ")" is left
   const close = c.text.lastIndexOf('})') + 2;
   moveTo(close);
   assert.strictEqual(ghostAt()[1], ';');
   await type(';');
   await sleep(600);
-  assert.ok(messages.some((m) => /tamamlandı/.test(m)), 'bitmeli: ' + messages.join(' | ') + '\n' + c.text);
+  assert.ok(messages.some((m) => /all steps done/.test(m)), 'should finish: ' + messages.join(' | ') + '\n' + c.text);
   assert.strictEqual(c.text, 'async function main() {\n  await foo(bar(x), y).then(() => {\n    done();\n  });\n}\n');
-  console.log('Senaryo 3 (dıştan içe) geçti ✓');
+  console.log('Scenario 3 (outside-in) passed ✓');
 
-  /* ---------- Senaryo 4: dosya dışarıdan toplu değişirse oturum durur ---------- */
+  /* ---------- Scenario 4: bulk external change stops the session ---------- */
   messages.length = 0;
   fsFiles.set('/proj/src/d.js', 'a();\nb();\n');
   const d = openDoc('/proj/src/d.js');
@@ -206,12 +206,12 @@ async function type(str) {
   plan = { summary: '', steps: [{ kind: 'type', file: 'src/d.js', anchor: 'b();', title: 'x', explanation: '', code: 'c();' }] };
   M.setInputs(['test']);
   await commands['ghostCoder.start']();
-  await type('c'); // kullanıcı yazıyor: sorun yok
-  assert.ok(!messages.some((m) => /dışından/.test(m)));
-  applyEdit(d, 0, 0, 'x1();\nx2();\nx3();\n'); // agent dosyanın başına 3 satır ekledi
+  await type('c'); // the user is typing: fine
+  assert.ok(!messages.some((m) => /outside Ghost/.test(m)));
+  applyEdit(d, 0, 0, 'x1();\nx2();\nx3();\n'); // the agent added 3 lines at the top of the file
   await sleep(50);
-  assert.ok(messages.some((m) => /Ghost dışından/.test(m)), 'oturum durmalı: ' + messages.join(' | '));
-  assert.strictEqual((decorations.get(`/proj/src/d.js#${DECO.ghost}`) || []).length, 0, 'ghost temizlenmeli');
-  console.log('Senaryo 4 (dış değişiklik) geçti ✓');
+  assert.ok(messages.some((m) => /outside Ghost/.test(m)), 'session should stop: ' + messages.join(' | '));
+  assert.strictEqual((decorations.get(`/proj/src/d.js#${DECO.ghost}`) || []).length, 0, 'ghost should be cleared');
+  console.log('Scenario 4 (external change) passed ✓');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

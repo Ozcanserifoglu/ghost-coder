@@ -9,14 +9,14 @@ const SECRET_KEY = 'ghostCoder.anthropicApiKey';
 const SAVED_SETTINGS_KEY = 'ghostCoder.savedSettings';
 const EXCLUDE = '{**/node_modules/**,**/.git/**,**/dist/**,**/build/**,**/out/**,**/.next/**,**/venv/**,**/.venv/**,**/__pycache__/**,**/target/**,**/*.vsix}';
 
-// Oturum sırasında kapatılan editör özellikleri (ghost ile çakışıyorlar).
+// Editor features turned off during a session (they clash with the ghost text).
 const OVERRIDES = [
   ['editor.autoClosingBrackets', 'never'],
   ['editor.autoClosingQuotes', 'never'],
   ['editor.autoClosingComments', 'never'],
   ['editor.autoSurround', 'never'],
   ['editor.inlineSuggest.enabled', false],
-  // Editörün kendi öneri penceresi (IntelliSense) — ghost ile aynı anda görünmesin.
+  // The editor's own suggestion widget (IntelliSense) — don't show it alongside the ghost.
   ['editor.quickSuggestions', { other: 'off', comments: 'off', strings: 'off' }],
   ['editor.suggestOnTriggerCharacters', false],
   ['editor.wordBasedSuggestions', 'off'],
@@ -24,7 +24,7 @@ const OVERRIDES = [
   ['editor.acceptSuggestionOnEnter', 'off'],
 ];
 
-// Cursor Tab'ı dil bazında kapatan ayar (Cursor her öneride bu listeyi okur, değişiklik anında etkili).
+// Setting that disables Cursor Tab per language (Cursor reads it on every suggestion, so changes apply instantly).
 const CURSOR_TAB_LANGS = 'cursor.cpp.disabledLanguages';
 const isCursorApp = () => !!vscode.cursor || /cursor/i.test(vscode.env.appName || '');
 
@@ -34,7 +34,7 @@ let deco;
 let statusItem;
 let panel = null;
 let checking = false;
-let lastOutcome = null; // son biten/durdurulan oturumun özeti (agent durumu için)
+let lastOutcome = null; // summary of the last finished/stopped session (for agent status)
 
 const keyOf = (uri) => (process.platform === 'win32' && uri.scheme === 'file' ? uri.fsPath.toLowerCase() : uri.toString());
 const relOf = (uri) => vscode.workspace.asRelativePath(uri, false);
@@ -50,7 +50,7 @@ async function exists(uri) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Ayar override / restore                                              */
+/* Settings override / restore                                          */
 /* ------------------------------------------------------------------ */
 
 async function applyOverrides() {
@@ -64,7 +64,7 @@ async function applyOverrides() {
     saved[full] = cfg.inspect(key)?.globalValue ?? null;
     try {
       await cfg.update(key, value, vscode.ConfigurationTarget.Global);
-    } catch (_) { /* bu editörde olmayan ayar */ }
+    } catch (_) { /* setting not available in this editor */ }
   }
   if (isCursorApp()) {
     saved[CURSOR_TAB_LANGS] = vscode.workspace.getConfiguration('cursor').inspect('cpp.disabledLanguages')?.globalValue ?? null;
@@ -72,7 +72,7 @@ async function applyOverrides() {
   await ctx.globalState.update(SAVED_SETTINGS_KEY, saved);
 }
 
-/** Oturum boyunca bu dilde Cursor Tab önerilerini kapatır (bitince restoreOverrides eski listeyi geri yükler). */
+/** Disables Cursor Tab for this language during the session (restoreOverrides puts the old list back). */
 async function disableCursorTabFor(languageId) {
   if (!isCursorApp() || !languageId) return;
   if (!vscode.workspace.getConfiguration('ghostCoder').get('disableConflictingFeatures')) return;
@@ -82,7 +82,7 @@ async function disableCursorTabFor(languageId) {
   if (list.includes(languageId)) return;
   try {
     await cfg.update('cpp.disabledLanguages', [...list, languageId], vscode.ConfigurationTarget.Global);
-  } catch (_) { /* eski Cursor sürümü: ayar yok */ }
+  } catch (_) { /* older Cursor: setting doesn't exist */ }
 }
 
 async function restoreOverrides() {
@@ -99,12 +99,12 @@ async function restoreOverrides() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Aktivasyon                                                           */
+/* Activation                                                           */
 /* ------------------------------------------------------------------ */
 
 function activate(context) {
   ctx = context;
-  restoreOverrides(); // önceki oturum çökmüşse
+  restoreOverrides(); // in case a previous session crashed
 
   deco = {
     region: vscode.window.createTextEditorDecorationType({
@@ -149,7 +149,7 @@ function activate(context) {
     vscode.commands.registerCommand('ghostCoder.start', startCommand),
     vscode.commands.registerCommand('ghostCoder.skipStep', skipStep),
     vscode.commands.registerCommand('ghostCoder.checkStep', () => checkFileStep(true)),
-    vscode.commands.registerCommand('ghostCoder.stop', () => stopSession('Durduruldu.')),
+    vscode.commands.registerCommand('ghostCoder.stop', () => stopSession('Stopped.')),
     vscode.commands.registerCommand('ghostCoder.cycleGhostMode', cycleGhostMode),
     vscode.commands.registerCommand('ghostCoder.showPanel', () => ensurePanel(true)),
     vscode.commands.registerCommand('ghostCoder.setApiKey', setApiKey),
@@ -160,7 +160,7 @@ function activate(context) {
     vscode.window.onDidChangeTextEditorSelection((e) => { if (session && session.cur && session.cur.kind === 'type') render(); }),
   );
 
-  // Cursor Agent köprüsü (MCP aracı + kural).
+  // Cursor Agent bridge (MCP tool + rule).
   agent.setup(context, { startSession, getStatus, keyOf, resolveIn, stopSession });
 }
 
@@ -169,7 +169,7 @@ async function deactivate() {
   await restoreOverrides();
 }
 
-/** Bir kök klasöre göre dosya yolunu Uri'ye çevirir (agent doğrulaması da kullanır). */
+/** Resolves a file path against a root folder (also used by agent validation). */
 function resolveIn(root, file) {
   if (/^([a-zA-Z]:[\\/]|\/)/.test(file)) return vscode.Uri.file(file);
   if (!root) return null;
@@ -178,18 +178,18 @@ function resolveIn(root, file) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Komutlar                                                             */
+/* Commands                                                               */
 /* ------------------------------------------------------------------ */
 
 async function setApiKey() {
   const key = await vscode.window.showInputBox({
-    prompt: 'Anthropic API anahtarı (console.anthropic.com)',
+    prompt: 'Anthropic API key (console.anthropic.com)',
     password: true,
     ignoreFocusOut: true,
   });
   if (key) {
     await ctx.secrets.store(SECRET_KEY, key.trim());
-    vscode.window.showInformationMessage('Ghost Coder: API anahtarı kaydedildi.');
+    vscode.window.showInformationMessage('Ghost Coder: API key saved.');
   }
 }
 
@@ -210,7 +210,7 @@ async function collectContext(doc) {
     try {
       const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*'), EXCLUDE, 400);
       projectFiles = uris.map(relOf).sort();
-    } catch (_) { /* dosya listesi olmadan devam */ }
+    } catch (_) { /* continue without the file list */ }
   }
   const otherFiles = [];
   let budget = 40000;
@@ -230,17 +230,17 @@ async function collectContext(doc) {
 async function startCommand() {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
-    vscode.window.showWarningMessage('Ghost Coder: önce bir dosya aç.');
+    vscode.window.showWarningMessage('Ghost Coder: open a file first.');
     return;
   }
   if (session) {
-    const ans = await vscode.window.showWarningMessage('Devam eden bir oturum var. Bitirip yenisini başlatayım mı?', 'Evet', 'Hayır');
-    if (ans !== 'Evet') return;
+    const ans = await vscode.window.showWarningMessage('A session is already running. Stop it and start a new one?', 'Yes', 'No');
+    if (ans !== 'Yes') return;
     await stopSession(null);
   }
   const prompt = await vscode.window.showInputBox({
-    prompt: 'Ne yapmak istiyorsun? (Çözümü AI bulur, kodu sen yazarsın)',
-    placeHolder: 'örn: bu listeyi tarihe göre sıralayan bir fonksiyon ekle',
+    prompt: 'What do you want to do? (AI finds the solution, you type the code)',
+    placeHolder: 'e.g. add a function that sorts this list by date',
     ignoreFocusOut: true,
   });
   if (!prompt) return;
@@ -257,7 +257,7 @@ async function startCommand() {
   try {
     context = await collectContext(doc);
     plan = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: 'Ghost Coder: çözüm hazırlanıyor…', cancellable: true },
+      { location: vscode.ProgressLocation.Notification, title: 'Ghost Coder: preparing the solution…', cancellable: true },
       async (_p, token) => {
         const ac = new AbortController();
         token.onCancellationRequested(() => ac.abort());
@@ -298,8 +298,8 @@ async function startCommand() {
 }
 
 /**
- * Bir planla oturum başlatır. Hem Ctrl+Alt+G (API) hem Cursor Agent (MCP) yolu bunu kullanır.
- * lastEnd: dosya anahtarı -> ilk "type" adımının başlayacağı offset (yoksa dosya sonu).
+ * Starts a session with a plan. Used by both the Ctrl+Alt+G (API) path and the Cursor Agent (MCP) path.
+ * lastEnd: file key -> offset where the first "type" step starts (end of file if absent).
  */
 async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {} }) {
   if (session) await stopSession(null);
@@ -310,9 +310,9 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
     prompt,
     plan,
     stepIdx: 0,
-    cur: null, // aktif adımın durumu: { kind, uri, key, start, end, ... }
-    lastEnd: { ...lastEnd }, // dosya başına "kaldığın yer"
-    openAbove: {}, // silme sonrası: yeni satırı bu konumdaki satırın üstüne aç
+    cur: null, // state of the active step: { kind, uri, key, start, end, ... }
+    lastEnd: { ...lastEnd }, // per-file "where you left off"
+    openAbove: {}, // after a deletion: open the new line above the line at this offset
     result: null,
     doneTimer: null,
     poll: null,
@@ -327,7 +327,7 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
   await beginStep(0);
 }
 
-/** Agent'ın sorgulayabileceği durum özeti. */
+/** Status summary the agent can query. */
 function getStatus() {
   if (session) {
     const step = currentStep();
@@ -355,7 +355,7 @@ async function skipStep() {
     const doc = editor.document;
     markSkipped(step);
     if (res.holes && res.holes.length) {
-      // İçi boş bracketlar var: bölgenin tamamını doğru kodla değiştir (ilk satırın girintisi zaten yerinde).
+      // Some brackets are still empty: replace the whole region with the correct code (first-line indent is already there).
       const range = new vscode.Range(doc.positionAt(cur.start), doc.positionAt(cur.end));
       await editor.edit((eb) => eb.replace(range, step.code.replace(/^[ \t]*/, '')));
     } else {
@@ -363,7 +363,7 @@ async function skipStep() {
       const range = new vscode.Range(doc.positionAt(from), doc.positionAt(cur.end));
       await editor.edit((eb) => eb.replace(range, step.code.slice(res.targetIndex)));
     }
-    // onDocChange değerlendirip sonraki adıma geçecek.
+    // onDocChange evaluates and moves to the next step.
   } else if (cur.kind === 'delete_code') {
     if (cur.start == null) return;
     const editor = await openEditor(cur.uri);
@@ -375,9 +375,9 @@ async function skipStep() {
     await vscode.workspace.fs.writeFile(cur.uri, new Uint8Array());
     await checkFileStep(false);
   } else if (cur.kind === 'delete_file') {
-    // Dosya silmek geri alınamayabilir: kullanıcının yerine asla silmiyoruz.
+    // Deleting a file may be irreversible: never delete on the user's behalf.
     markSkipped(step);
-    vscode.window.showInformationMessage(`Ghost Coder: ${relOf(cur.uri)} silinmeden geçildi. İstersen sonra elle silebilirsin.`);
+    vscode.window.showInformationMessage(`Ghost Coder: skipped without deleting ${relOf(cur.uri)}. You can delete it by hand later.`);
     await completeStep();
   }
 }
@@ -389,19 +389,19 @@ function markSkipped(step) {
 
 function cycleGhostMode() {
   if (!session) {
-    vscode.window.showInformationMessage('Ghost Coder: aktif oturum yok.');
+    vscode.window.showInformationMessage('Ghost Coder: no active session.');
     return;
   }
   const modes = ['line', 'word', 'off'];
   session.ghostMode = modes[(modes.indexOf(session.ghostMode) + 1) % modes.length];
-  const label = { line: 'satırın geri kalanı', word: 'sadece sıradaki kelime', off: 'kapalı (sadece hata gösterimi)' };
-  vscode.window.setStatusBarMessage(`Ghost Coder ipucu modu: ${label[session.ghostMode]}`, 2500);
+  const label = { line: 'rest of the line', word: 'next word only', off: 'off (errors only)' };
+  vscode.window.setStatusBarMessage(`Ghost Coder hint mode: ${label[session.ghostMode]}`, 2500);
   render();
   updatePanel();
 }
 
 /* ------------------------------------------------------------------ */
-/* Adım yönetimi                                                        */
+/* Step management                                                      */
 /* ------------------------------------------------------------------ */
 
 const currentStep = () => session.plan.steps[session.stepIdx];
@@ -455,7 +455,7 @@ async function beginStep(idx) {
   const step = currentStep();
   const uri = resolveUri(step.file);
   if (!uri) {
-    vscode.window.showWarningMessage(`Ghost Coder: "${step.file}" yolu çözülemedi (açık proje klasörü yok). Adım atlanıyor.`);
+    vscode.window.showWarningMessage(`Ghost Coder: couldn't resolve "${step.file}" (no project folder open). Skipping the step.`);
     markSkipped(step);
     await completeStep();
     return;
@@ -474,12 +474,12 @@ async function beginStep(idx) {
 
 async function beginType(step, uri) {
   if (uri.scheme === 'file' && !(await exists(uri))) {
-    // Plan dosyayı oluşturmayı unutmuş: önce kullanıcıya oluşturt.
+    // The plan forgot to create the file: have the user create it first.
     session.plan.steps.splice(session.stepIdx, 0, {
       kind: 'create_file',
       file: step.file,
-      title: 'Dosyayı oluştur',
-      explanation: 'Bu adımda yazılacak dosya henüz yok, önce onu oluşturman gerekiyor.',
+      title: 'Create the file',
+      explanation: "The file for this step doesn't exist yet, so create it first.",
       anchor: null,
       code: '',
     });
@@ -501,7 +501,7 @@ async function beginType(step, uri) {
       pos = doc.lineAt(line).range.end;
       fromAnchor = true;
     } else {
-      vscode.window.showWarningMessage(`Ghost Coder: "${step.anchor.trim()}" satırı bulunamadı, kaldığın yerden devam ediliyor.`);
+      vscode.window.showWarningMessage(`Ghost Coder: line "${step.anchor.trim()}" not found, continuing where you left off.`);
     }
   }
   if (!pos) {
@@ -509,7 +509,7 @@ async function beginType(step, uri) {
   }
 
   const line = doc.lineAt(pos.line);
-  // Plan kodu dosyadaki mutlak girintiyle yazılıyor; yeni satırı o girintiyle aç.
+  // Plan code uses absolute indentation; open the new line with that indent.
   const indent = step.code.match(/^[ \t]*/)[0];
   const openAbove = !fromAnchor && session.openAbove[k];
   delete session.openAbove[k];
@@ -520,7 +520,7 @@ async function beginType(step, uri) {
     await editor.edit((eb) => eb.insert(line.range.start, indent + '\n'), { undoStopBefore: true, undoStopAfter: true });
     startPos = new vscode.Position(line.lineNumber, indent.length);
   } else if (pos.character < line.range.end.character && !fromAnchor) {
-    startPos = pos; // satırın ortasında: olduğu yerden devam
+    startPos = pos; // mid-line: continue right here
   } else {
     await editor.edit((eb) => eb.insert(line.range.end, '\n' + indent), { undoStopBefore: true, undoStopAfter: true });
     startPos = new vscode.Position(line.lineNumber + 1, indent.length);
@@ -536,7 +536,7 @@ async function beginType(step, uri) {
 
 async function beginDeleteCode(step, uri) {
   if (uri.scheme === 'file' && !(await exists(uri))) {
-    vscode.window.showWarningMessage(`Ghost Coder: ${relOf(uri)} bulunamadı, bu silme adımı geçiliyor.`);
+    vscode.window.showWarningMessage(`Ghost Coder: ${relOf(uri)} not found, skipping this delete step.`);
     await completeStep();
     return;
   }
@@ -548,11 +548,11 @@ async function beginDeleteCode(step, uri) {
   const near = session.lastEnd[k] != null ? session.lastEnd[k] : doc.offsetAt(editor.selection.active);
   const found = findLoose(doc.getText(), step.code, near);
   if (!found) {
-    vscode.window.showWarningMessage('Ghost Coder: silinecek kod dosyada bulunamadı (zaten silinmiş olabilir), geçiyorum.');
+    vscode.window.showWarningMessage('Ghost Coder: the code to delete was not found (maybe already deleted), skipping.');
     await completeStep();
     return;
   }
-  // Tam satırlara genişlet: satırın kalanı boşsa satırı da (satır sonuyla birlikte) kapsa.
+  // Expand to whole lines: if the rest of the line is blank, include the line (and its newline).
   let { start, end } = found;
   const sPos = doc.positionAt(start);
   const sLine = doc.lineAt(sPos.line);
@@ -574,12 +574,12 @@ async function beginDeleteCode(step, uri) {
 async function beginFileStep(step, uri) {
   const wantExists = step.kind === 'create_file';
   if ((await exists(uri)) === wantExists) {
-    vscode.window.setStatusBarMessage(`Ghost Coder: ${relOf(uri)} zaten ${wantExists ? 'var' : 'yok'}, geçiyorum.`, 3000);
+    vscode.window.setStatusBarMessage(`Ghost Coder: ${relOf(uri)} ${wantExists ? 'already exists' : 'is already gone'}, skipping.`, 3000);
     await completeStep();
     return;
   }
   if (!session) return;
-  // Explorer dışında (terminal vb.) yapılan değişiklikleri de yakalamak için yokla.
+  // Poll so changes made outside the Explorer (terminal etc.) are caught too.
   session.poll = setInterval(() => checkFileStep(false), 1000);
   promptFileStep(step, uri, session.stepIdx);
 }
@@ -588,16 +588,16 @@ async function promptFileStep(step, uri, idx) {
   const rel = relOf(uri);
   const create = step.kind === 'create_file';
   const msg = create
-    ? `📄 Şu dosyayı oluştur: ${rel}`
-    : `🗑️ Şu dosyayı sil: ${rel}`;
-  const actions = create ? ['Yolu kopyala', 'Oluşturdum'] : ['Explorer\'da göster', 'Yolu kopyala', 'Sildim'];
+    ? `📄 Create this file: ${rel}`
+    : `🗑️ Delete this file: ${rel}`;
+  const actions = create ? ['Copy path', 'Done, created'] : ['Reveal in Explorer', 'Copy path', 'Done, deleted'];
   const pick = await vscode.window.showInformationMessage(msg, ...actions);
   if (!session || session.stepIdx !== idx || !session.cur) return;
-  if (pick === 'Yolu kopyala') {
+  if (pick === 'Copy path') {
     await vscode.env.clipboard.writeText(rel);
-    vscode.window.setStatusBarMessage('Ghost Coder: yol kopyalandı', 2000);
+    vscode.window.setStatusBarMessage('Ghost Coder: path copied', 2000);
     promptFileStep(step, uri, idx);
-  } else if (pick === 'Explorer\'da göster') {
+  } else if (pick === 'Reveal in Explorer') {
     await vscode.commands.executeCommand('revealInExplorer', uri);
     promptFileStep(step, uri, idx);
   } else if (pick) {
@@ -622,8 +622,8 @@ async function checkFileStep(manual) {
     if (manual) {
       vscode.window.showWarningMessage(
         kind === 'create_file'
-          ? `Ghost Coder: ${relOf(uri)} henüz yok görünüyor. Yolu ve dosya adını kontrol et.`
-          : `Ghost Coder: ${relOf(uri)} hâlâ duruyor.`,
+          ? `Ghost Coder: ${relOf(uri)} doesn't seem to exist yet. Check the path and file name.`
+          : `Ghost Coder: ${relOf(uri)} still exists.`,
       );
     }
     return false;
@@ -644,18 +644,18 @@ async function completeStep() {
       session.lastEnd[cur.key] = cur.end;
       delete session.openAbove[cur.key];
     } else if (cur.kind === 'delete_code' && doc) {
-      // Sonraki "type" adımı silinen kodun yerine yazılsın.
+      // The next "type" step goes where the deleted code was.
       const p = doc.positionAt(cur.start);
       const line = doc.lineAt(p.line);
       if (line.isEmptyOrWhitespace) {
         session.lastEnd[cur.key] = doc.offsetAt(line.range.end);
       } else {
-        // Silinen kodun yerine, yukarı kayan satırın ÜSTÜNE yeni satır açılacak.
+        // Open a new line ABOVE the line that moved up into the deleted code's place.
         session.lastEnd[cur.key] = doc.offsetAt(line.range.start);
         session.openAbove[cur.key] = true;
       }
       if (cur.wrongPlace) {
-        vscode.window.showWarningMessage('Ghost Coder: kırmızı alanın dışında da bir şey değiştirdin, kontrol etmek isteyebilirsin.');
+        vscode.window.showWarningMessage('Ghost Coder: you also changed something outside the red area, you may want to check it.');
       }
     }
   }
@@ -678,7 +678,7 @@ async function completeStep() {
     skippedSteps: session.plan.steps.filter((s) => s.skipped).map((s) => ({ kind: s.kind, title: s.title, file: s.file })),
   };
   vscode.window.showInformationMessage(
-    `Ghost Coder: tüm adımlar tamamlandı 🎉 (${secs} sn, ${errors} hata${skipped ? `, ${skipped} adım atlandı` : ''})`,
+    `Ghost Coder: all steps done 🎉 (${secs}s, ${errors} mistakes${skipped ? `, ${skipped} steps skipped` : ''})`,
   );
   session = null;
   await restoreOverrides();
@@ -699,7 +699,7 @@ async function stopSession(message) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Değişiklik takibi                                                    */
+/* Change tracking                                                      */
 /* ------------------------------------------------------------------ */
 
 function onDocChange(e) {
@@ -713,8 +713,8 @@ function onDocChange(e) {
   const cur = session.cur;
   if (!cur || cur.start == null || cur.key !== k) return;
 
-  // Ghost alanının dışında toplu (çok satırlı) değişiklik: kullanıcı yazmıyor, dosya dışarıdan
-  // değişti (çoğunlukla agent). Yanlış işaretleme yapmamak için oturumu durdur.
+  // A bulk (multi-line) change outside the Ghost region: the user isn't typing, the file was changed
+  // from outside (usually the agent). Stop the session so nothing gets mis-marked.
   const external = e.contentChanges.some((ch) => {
     const a = ch.rangeOffset;
     const b = a + ch.rangeLength;
@@ -725,7 +725,7 @@ function onDocChange(e) {
   });
   if (external) {
     stopSession(null).then(() => vscode.window.showWarningMessage(
-      'Ghost Coder: dosya Ghost dışından toplu olarak değişti (muhtemelen agent), oturum durduruldu. Kalan adımlar panelde duruyor.',
+      'Ghost Coder: the file was changed outside Ghost (probably the agent), so the session was stopped. The remaining steps are still in the panel.',
     ));
     return;
   }
@@ -753,7 +753,7 @@ function onDocChange(e) {
 
   if (cur.kind === 'delete_code') {
     const text = e.document.getText();
-    if (cur.wrongPlace && text === cur.goodSnapshot) cur.wrongPlace = false; // Ctrl+Z ile geri alındı
+    if (cur.wrongPlace && text === cur.goodSnapshot) cur.wrongPlace = false; // undone with Ctrl+Z
     cur.snapshot = text;
     evaluateDelete(e.document);
   } else {
@@ -805,7 +805,7 @@ function evaluateDelete(doc) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Görselleştirme                                                       */
+/* Rendering                                                            */
 /* ------------------------------------------------------------------ */
 
 function previewOpts(step, res) {
@@ -828,15 +828,15 @@ function setStatus() {
     const res = session.result;
     const good = stripWs((cur.typed || '').slice(0, res.error ? res.errorAt : undefined)).length;
     const pct = Math.min(100, Math.round((good / Math.max(1, stripWs(step.code).length)) * 100));
-    statusItem.text = `${res.error ? '$(error)' : '$(edit)'} Ghost ${n} · %${pct}`;
+    statusItem.text = `${res.error ? '$(error)' : '$(edit)'} Ghost ${n} · ${pct}%`;
   } else if (cur.kind === 'delete_code') {
-    statusItem.text = `${cur.wrongPlace ? '$(warning)' : '$(trash)'} Ghost ${n} · kırmızı kodu sil`;
+    statusItem.text = `${cur.wrongPlace ? '$(warning)' : '$(trash)'} Ghost ${n} · delete the red code`;
   } else if (cur.kind === 'create_file') {
-    statusItem.text = `$(new-file) Ghost ${n} · oluştur: ${relOf(cur.uri)}`;
+    statusItem.text = `$(new-file) Ghost ${n} · create: ${relOf(cur.uri)}`;
   } else if (cur.kind === 'delete_file') {
-    statusItem.text = `$(trash) Ghost ${n} · sil: ${relOf(cur.uri)}`;
+    statusItem.text = `$(trash) Ghost ${n} · delete: ${relOf(cur.uri)}`;
   }
-  statusItem.tooltip = `${step.title}\n\nPaneli açmak için tıkla`;
+  statusItem.tooltip = `${step.title}\n\nClick to open the panel`;
   statusItem.show();
 }
 
@@ -857,11 +857,11 @@ function render() {
       const lineEnd = doc.lineAt(p(cur.start).line).range.end;
       ed.setDecorations(deco.del, hasLeft ? [{
         range: new vscode.Range(p(cur.start), endPos),
-        hoverMessage: new vscode.MarkdownString('**Bu kodu sil.** Satırları seçip silebilirsin (ör. `Ctrl+Shift+K`).'),
+        hoverMessage: new vscode.MarkdownString('**Delete this code.** Select the lines and delete them (e.g. `Ctrl+Shift+K`).'),
       }] : []);
       const text = cur.wrongPlace
-        ? '⚠ Kırmızı alanın dışında bir şey değişti — Ctrl+Z ile geri al'
-        : (hasLeft ? '🗑 Bu kısmı sil' : '');
+        ? '⚠ Something outside the red area changed — undo with Ctrl+Z'
+        : (hasLeft ? '🗑 Delete this' : '');
       ed.setDecorations(deco.hint, text ? [{ range: new vscode.Range(lineEnd, lineEnd), renderOptions: { after: { contentText: text } } }] : []);
       continue;
     }
@@ -871,13 +871,13 @@ function render() {
     ed.setDecorations(deco.region, [new vscode.Range(p(cur.start), endPos)]);
     if (res.error) {
       const errRange = new vscode.Range(p(cur.start + res.errorAt), endPos);
-      const expected = ghostPreview(step.code, res.targetIndex, true, 'word', 40, previewOpts(step, res)) || '(adım bitti, fazlasını sil)';
+      const expected = ghostPreview(step.code, res.targetIndex, true, 'word', 40, previewOpts(step, res)) || '(step is done, delete the extra)';
       const reason = res.reason ? `${res.reason} — ` : '';
-      const hover = new vscode.MarkdownString(`**Yanlış.** ${reason}beklenen: \`${expected.replace(/`/g, "'")}\``);
+      const hover = new vscode.MarkdownString(`**Wrong.** ${reason}expected: \`${expected.replace(/`/g, "'")}\``);
       ed.setDecorations(deco.error, [{ range: errRange, hoverMessage: hover }]);
       ed.setDecorations(deco.hint, [{
         range: new vscode.Range(endPos, endPos),
-        renderOptions: { after: { contentText: `✗ ${reason}beklenen: ${expected}` } },
+        renderOptions: { after: { contentText: `✗ ${reason}expected: ${expected}` } },
       }]);
       ed.setDecorations(deco.ghost, []);
       ed.setDecorations(deco.nav, []);
@@ -891,13 +891,13 @@ function render() {
       ed.setDecorations(deco.ghost, text
         ? [{ range: new vscode.Range(holePos, holePos), renderOptions: { after: { contentText: text } } }]
         : []);
-      // İmleç sıradaki yazım yerinde değilse yön göster (parantezin içine gir / dışarı çık).
+      // If the cursor isn't where the next typing happens, point the way (step inside / move on).
       const co = doc.offsetAt(ed.selection.active);
       const ho = cur.start + res.holeAt;
       const between = doc.getText(new vscode.Range(p(Math.min(co, ho)), p(Math.max(co, ho))));
       const away = res.holes.length > 0 || co < ho;
       const nav = away && stripWs(between) && co >= cur.start && co <= cur.end
-        ? (co > ho ? '◂ içine gir (←)' : '▸ ilerle (→)')
+        ? (co > ho ? '◂ step inside (←)' : '▸ move on (→)')
         : '';
       const navPos = ed.selection.active;
       ed.setDecorations(deco.nav, nav ? [{ range: new vscode.Range(navPos, navPos), renderOptions: { after: { contentText: nav } } }] : []);
@@ -906,7 +906,7 @@ function render() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Yan panel                                                            */
+/* Side panel                                                            */
 /* ------------------------------------------------------------------ */
 
 function ensurePanel(reveal) {
@@ -923,13 +923,13 @@ function ensurePanel(reveal) {
   panel.onDidDispose(() => { panel = null; });
   panel.webview.onDidReceiveMessage(async (m) => {
     if (m.type === 'skip') skipStep();
-    else if (m.type === 'stop') stopSession('Durduruldu.');
+    else if (m.type === 'stop') stopSession('Stopped.');
     else if (m.type === 'mode') cycleGhostMode();
     else if (m.type === 'ready') updatePanel();
     else if (m.type === 'check') checkFileStep(true);
     else if (m.type === 'copyPath' && session && session.cur) {
       await vscode.env.clipboard.writeText(relOf(session.cur.uri));
-      vscode.window.setStatusBarMessage('Ghost Coder: yol kopyalandı', 2000);
+      vscode.window.setStatusBarMessage('Ghost Coder: path copied', 2000);
     } else if (m.type === 'reveal' && session && session.cur) {
       vscode.commands.executeCommand('revealInExplorer', session.cur.uri);
     } else if (m.type === 'focusEditor' && session && session.cur && isEditStep(session.cur.kind)) {
@@ -970,7 +970,7 @@ function updatePanel() {
 function panelHtml(webview) {
   const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
   return `<!DOCTYPE html>
-<html lang="tr"><head><meta charset="UTF-8">
+<html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>
@@ -1005,13 +1005,13 @@ function panelHtml(webview) {
   .empty { opacity: .7; }
 </style></head>
 <body>
-<div id="root"><p class="empty">Bir oturum başlatmak için komut paletinden <b>Ghost Coder: Başlat</b> komutunu çalıştır.</p></div>
+<div id="root"><p class="empty">Ask Cursor Agent for a change, or run <b>Ghost Coder: Start</b> from the Command Palette.</p></div>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   let hideCode = false;
   let last = null;
   const ICON = { type: '✍️', delete_code: '✂️', create_file: '📄', delete_file: '🗑️' };
-  const SKIP = { type: 'Bu adımı otomatik yaz', delete_code: 'Benim yerime sil', create_file: 'Benim yerime oluştur', delete_file: 'Silmeden geç' };
+  const SKIP = { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' };
   const esc = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   function codeHtml(code, k, err) {
     let n = k;
@@ -1026,21 +1026,21 @@ function panelHtml(webview) {
     }
     if (st.kind === 'delete_code') {
       let h = '';
-      if (cur) h += '<div class="todo">Editörde kırmızıyla işaretli kodu sil.</div>';
-      if (cur && s.wrongPlace) h += '<div class="warn">⚠ İşaretli alanın dışında bir şey değişti — Ctrl+Z ile geri al.</div>';
+      if (cur) h += '<div class="todo">Delete the code marked in red in the editor.</div>';
+      if (cur && s.wrongPlace) h += '<div class="warn">⚠ Something outside the marked area changed — undo with Ctrl+Z.</div>';
       return (cur || st.done) ? h + '<pre class="del">' + esc(st.code) + '</pre>' : '';
     }
     if (!cur) return '';
     const create = st.kind === 'create_file';
-    return '<div class="todo">' + (create ? 'Explorer\\'dan bu dosyayı oluştur (klasörü yoksa yolu yazınca o da oluşur):' : 'Explorer\\'dan bu dosyayı sil:') + '</div>'
+    return '<div class="todo">' + (create ? 'Create this file in the Explorer (missing folders are created when you type the full path):' : 'Delete this file in the Explorer:') + '</div>'
       + '<pre>' + esc(st.file) + '</pre>'
-      + '<div class="actions"><button data-a="copyPath">Yolu kopyala</button>'
-      + (create ? '' : '<button data-a="reveal">Explorer\\'da göster</button>')
-      + '<button class="primary" data-a="check">' + (create ? 'Oluşturdum' : 'Sildim') + '</button></div>';
+      + '<div class="actions"><button data-a="copyPath">Copy path</button>'
+      + (create ? '' : '<button data-a="reveal">Reveal in Explorer</button>')
+      + '<button class="primary" data-a="check">' + (create ? 'Done, created' : 'Done, deleted') + '</button></div>';
   }
   function draw(s, extra) {
     if (!s) return;
-    const modeLabel = { line: 'İpucu: satır', word: 'İpucu: kelime', off: 'İpucu: kapalı' }[s.ghostMode];
+    const modeLabel = { line: 'Hint: line', word: 'Hint: word', off: 'Hint: off' }[s.ghostMode];
     const curStep = s.steps[s.stepIdx];
     let html = '<h1>Ghost Coder</h1><div class="prompt">“' + esc(s.prompt) + '”</div>';
     if (extra) html += extra;
@@ -1048,16 +1048,16 @@ function panelHtml(webview) {
     if (!s.finished && !extra && curStep) {
       const edit = curStep.kind === 'type' || curStep.kind === 'delete_code';
       html += '<div class="bar">'
-        + (edit ? '<button class="primary" data-a="focusEditor">Editöre dön</button>' : '')
+        + (edit ? '<button class="primary" data-a="focusEditor">Back to editor</button>' : '')
         + (curStep.kind === 'type' ? '<button data-a="mode">' + modeLabel + '</button>' : '')
-        + (curStep.kind === 'type' ? '<button data-a="toggle">' + (hideCode ? 'Kodu göster' : 'Kodu gizle') + '</button>' : '')
+        + (curStep.kind === 'type' ? '<button data-a="toggle">' + (hideCode ? 'Show code' : 'Hide code') + '</button>' : '')
         + '<button data-a="skip">' + SKIP[curStep.kind] + '</button>'
         + '<button data-a="stop">Durdur</button></div>';
     }
     s.steps.forEach((st, i) => {
       const cur = i === s.stepIdx && !s.finished && !extra;
       const cls = 'step' + (cur ? ' current' : '') + (st.done ? ' done' : '') + (cur && hideCode && st.kind === 'type' ? ' hidden' : '');
-      const badge = st.skipped ? '<span class="badge">atlandı</span>' : st.done ? '<span class="badge">✓</span>' : cur ? '<span class="badge">şimdi</span>' : '';
+      const badge = st.skipped ? '<span class="badge">skipped</span>' : st.done ? '<span class="badge">✓</span>' : cur ? '<span class="badge">now</span>' : '';
       html += '<div class="' + cls + '"><div class="title"><span class="num">' + (i + 1) + '.</span>' + ICON[st.kind] + ' ' + esc(st.title)
         + ' <span class="file">' + esc(st.file || '') + '</span>' + badge + '</div>';
       if (st.explanation && (cur || st.done || i < s.stepIdx)) html += '<div class="expl">' + esc(st.explanation) + '</div>';
@@ -1078,9 +1078,9 @@ function panelHtml(webview) {
     else if (m.type === 'finished' && last) {
       last.finished = true;
       last.steps.forEach((s) => s.done = true);
-      draw(last, '<div class="done-msg">🎉 Tamamlandı — ' + m.stats.secs + ' sn, ' + m.stats.errors + ' hata' + (m.stats.skipped ? ', ' + m.stats.skipped + ' adım atlandı' : '') + '</div>');
+      draw(last, '<div class="done-msg">🎉 Done — ' + m.stats.secs + 's, ' + m.stats.errors + ' mistakes' + (m.stats.skipped ? ', ' + m.stats.skipped + ' steps skipped' : '') + '</div>');
     } else if (m.type === 'stopped' && last) {
-      draw(last, '<div class="done-msg">Oturum durduruldu.</div>');
+      draw(last, '<div class="done-msg">Session stopped.</div>');
     }
   });
   vscode.postMessage({ type: 'ready' });
