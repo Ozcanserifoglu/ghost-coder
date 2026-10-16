@@ -1,0 +1,141 @@
+'use strict';
+// (test/mock.js) Sahte "vscode" + bellekte dosya sistemiyle uçtan uca akış:
+// dosya oluştur (kullanıcı) -> yeni dosyaya yaz -> eski kodu sil (yanlış yer + geri al) -> yerine yaz
+// -> dosya sil (kullanıcı). Ayrıca tek dosyalı akış ve hata gösterimi.
+const Module = require('module');
+const path = require('path').posix;
+
+class Position { constructor(l, c) { this.line = l; this.character = c; } }
+class Range { constructor(a, b) { this.start = a; this.end = b; } }
+class Selection extends Range { constructor(a, b) { super(a, b); this.active = b; this.isEmpty = a.line === b.line && a.character === b.character; } }
+
+const mkUri = (p) => ({ scheme: 'file', path: p, fsPath: p, toString: () => 'file://' + p });
+const ROOT = '/proj';
+
+const fsFiles = new Map(); // path -> içerik (diskte)
+const docs = new Map(); // path -> Doc (açık)
+
+class Doc {
+  constructor(p) { this.uri = mkUri(p); this.text = fsFiles.get(p) || ''; this.languageId = 'javascript'; }
+  get lines() { return this.text.split('\n'); }
+  get lineCount() { return this.lines.length; }
+  offsetAt(p) { const ls = this.lines; let o = 0; for (let i = 0; i < p.line; i++) o += ls[i].length + 1; return o + p.character; }
+  positionAt(o) { const ls = this.lines; let l = 0; while (l < ls.length - 1 && o > ls[l].length) { o -= ls[l].length + 1; l++; } return new Position(l, Math.min(o, ls[l].length)); }
+  lineAt(n) { const t = this.lines[n]; return { text: t, lineNumber: n, isEmptyOrWhitespace: !t.trim(), range: new Range(new Position(n, 0), new Position(n, t.length)) }; }
+  getText(r) { return r ? this.text.slice(this.offsetAt(r.start), this.offsetAt(r.end)) : this.text; }
+}
+
+const listeners = { change: [], config: [], sel: [] };
+const commands = {};
+const decorations = new Map();
+const messages = [];
+let inputAnswers = [];
+
+function applyEdit(doc, a, b, text) {
+  doc.text = doc.text.slice(0, a) + text + doc.text.slice(b);
+  listeners.change.forEach((f) => f({ document: doc, contentChanges: [{ rangeOffset: a, rangeLength: b - a, text }] }));
+}
+
+const editors = new Map();
+let active = null;
+function editorFor(doc) {
+  if (editors.has(doc)) return editors.get(doc);
+  const ed = {
+    document: doc, viewColumn: 1,
+    selection: new Selection(new Position(0, 0), new Position(0, 0)),
+    setDecorations(type, items) { decorations.set(`${doc.uri.path}#${type.id}`, items); },
+    revealRange() {},
+    async edit(cb) {
+      const ops = [];
+      cb({
+        insert: (p, t) => ops.push([p, p, t]),
+        replace: (r, t) => ops.push([r.start, r.end, t]),
+        delete: (r) => ops.push([r.start, r.end, '']),
+      });
+      for (const [s, e, t] of ops) applyEdit(doc, doc.offsetAt(s), doc.offsetAt(e), t);
+      return true;
+    },
+  };
+  editors.set(doc, ed);
+  return ed;
+}
+function openDoc(p) {
+  if (!docs.has(p)) docs.set(p, new Doc(p));
+  return docs.get(p);
+}
+
+let decoId = 0;
+const DECO = {}; // isim -> id (oluşturma sırası: region, ghost, error, hint, del)
+const config = { agentMode: true, mcpPort: 0, model: 'm', maxTokens: 10, explanationLanguage: 'Turkish', ghostMode: 'line', disableConflictingFeatures: true };
+const globalSettings = {};
+const cursorApi = { servers: [], paths: [] };
+let lastRequest = null;
+
+const vscodeMock = {
+  Position, Range, Selection,
+  ThemeColor: class {}, MarkdownString: class { constructor(s) { this.value = s; } },
+  RelativePattern: class { constructor(b, p) { this.base = b; this.pattern = p; } },
+  DecorationRangeBehavior: {}, OverviewRulerLane: {}, StatusBarAlignment: {}, ViewColumn: { Beside: 2 },
+  ProgressLocation: {}, ConfigurationTarget: { Global: 1 }, TextEditorRevealType: {},
+  Uri: {
+    file: mkUri,
+    joinPath: (base, ...parts) => mkUri(path.normalize(path.join(base.path, ...parts))),
+  },
+  env: { appName: process.env.MOCK_CURSOR ? 'Cursor' : 'Visual Studio Code', clipboard: { writeText: async () => {} } },
+  cursor: process.env.MOCK_CURSOR ? {
+    mcp: { registerServer: (c) => { cursorApi.servers.push(c); }, unregisterServer: (n) => { cursorApi.servers = cursorApi.servers.filter((c) => c.name !== n); } },
+    plugins: { registerPath: (p) => cursorApi.paths.push(p), unregisterPath: (p) => { cursorApi.paths = cursorApi.paths.filter((x) => x !== p); } },
+  } : undefined,
+  window: {
+    get activeTextEditor() { return active; },
+    get visibleTextEditors() { return active ? [active] : []; },
+    createTextEditorDecorationType: () => ({ id: ++decoId, dispose() {} }),
+    createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+    createOutputChannel: () => ({ appendLine: (l) => { if (process.env.MOCK_LOG) console.log('  log:', l); }, dispose() {} }),
+    showInputBox: async () => inputAnswers.shift(),
+    showInformationMessage: async (m) => { messages.push(m); },
+    showWarningMessage: async (m) => { messages.push('WARN ' + m); },
+    showErrorMessage: async (m) => { messages.push('ERR ' + m); },
+    setStatusBarMessage: () => {},
+    withProgress: async (_o, fn) => fn({}, { onCancellationRequested() {} }),
+    showTextDocument: async (doc) => { active = editorFor(doc); return active; },
+    onDidChangeVisibleTextEditors: () => ({ dispose() {} }),
+    onDidChangeTextEditorSelection: (f) => { listeners.sel.push(f); return { dispose() {} }; },
+    createWebviewPanel: () => ({ webview: { cspSource: '', html: '', postMessage() {}, onDidReceiveMessage() {} }, onDidDispose() {}, reveal() {} }),
+  },
+  workspace: {
+    fs: {
+      stat: async (u) => { if (!fsFiles.has(u.path)) throw new Error('ENOENT'); return {}; },
+      writeFile: async (u, data) => { fsFiles.set(u.path, Buffer.from(data).toString()); },
+      readFile: async (u) => { if (!fsFiles.has(u.path)) throw new Error('ENOENT'); return Buffer.from(fsFiles.get(u.path)); },
+    },
+    get textDocuments() { return [...docs.values()]; },
+    getWorkspaceFolder: () => ({ uri: mkUri(ROOT) }),
+    workspaceFolders: [{ uri: { ...mkUri(ROOT), scheme: 'mock' } }],
+    findFiles: async () => [...fsFiles.keys()].map(mkUri),
+    asRelativePath: (u) => path.relative(ROOT, u.path),
+    getConfiguration: (section) => ({
+      get: (k) => (section === 'ghostCoder' ? config[k] : globalSettings[`${section}.${k}`]),
+      inspect: (k) => ({ globalValue: globalSettings[`${section}.${k}`] }),
+      update: async (k, v) => { globalSettings[`${section}.${k}`] = v; if (section === 'ghostCoder') { config[k] = v; listeners.config.forEach((f) => f({ affectsConfiguration: (n) => n === `ghostCoder.${k}` })); } },
+    }),
+    onDidChangeTextDocument: (f) => { listeners.change.push(f); return { dispose() {} }; },
+    onDidCreateFiles: () => ({ dispose() {} }),
+    onDidChangeConfiguration: (f) => { listeners.config.push(f); return { dispose() {} }; },
+    onDidDeleteFiles: () => ({ dispose() {} }),
+    openTextDocument: async (u) => { if (!fsFiles.has(u.path)) throw new Error('yok: ' + u.path); return openDoc(u.path); },
+  },
+  commands: { registerCommand: (n, f) => { commands[n] = f; return { dispose() {} }; }, executeCommand: async () => {} },
+};
+
+const origLoad = Module._load;
+Module._load = function (req, ...rest) { return req === 'vscode' ? vscodeMock : origLoad.call(this, req, ...rest); };
+
+
+module.exports = {
+  Position, Range, Selection, fsFiles, docs, decorations, messages, commands, listeners, globalSettings, cursorApi,
+  applyEdit, editorFor, openDoc, DECO, config,
+  setInputs: (a) => { inputAnswers = a; },
+  setActive: (e) => { active = e; },
+  getActive: () => active,
+};

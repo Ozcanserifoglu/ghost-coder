@@ -1,0 +1,129 @@
+'use strict';
+// Cursor Agent akışı: extension MCP sunucusunu Cursor'a kaydeder, agent HTTP üzerinden aracı çağırır.
+process.env.MOCK_CURSOR = '1';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const M = require('./mock');
+const { Selection, fsFiles, decorations, messages, cursorApi, editorFor, openDoc, applyEdit, DECO } = M;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const store = new Map();
+const storage = fs.mkdtempSync(require('os').tmpdir() + '/gc-');
+const ext = require('../src/extension');
+const agent = require('../src/agent');
+
+let rpcId = 0;
+async function rpc(method, params) {
+  const s = cursorApi.servers[0];
+  const r = await fetch(s.server.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...s.server.headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
+  });
+  return (await r.json()).result;
+}
+const call = (name, args) => rpc('tools/call', { name, arguments: args });
+
+(async () => {
+  fsFiles.set('/proj/src/app.js', "const items = [3, 1, 2];\nconsole.log(items);\n");
+  M.globalSettings['cursor.cpp.disabledLanguages'] = ['go']; // kullanıcının önceden kendi ayarı
+  const app = openDoc('/proj/src/app.js');
+  M.setActive(editorFor(app));
+
+  ext.activate({
+    globalStorageUri: { fsPath: storage },
+    subscriptions: [],
+    secrets: { get: async () => undefined, store: async () => {} },
+    globalState: { get: (k) => store.get(k), update: async (k, v) => { if (v === undefined) store.delete(k); else store.set(k, v); } },
+  });
+  Object.assign(DECO, { region: 1, ghost: 2, error: 3, hint: 4, del: 5 });
+  await agent._test.whenIdle();
+
+  // Kayıt + kural
+  assert.strictEqual(cursorApi.servers.length, 1, 'MCP sunucusu Cursor\'a kaydedilmeli');
+  const reg = cursorApi.servers[0];
+  assert.strictEqual(reg.name, 'ghostcoder');
+  assert.ok(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/[0-9a-f]{48}$/.test(reg.server.url), reg.server.url);
+  assert.strictEqual(reg.server.headers, undefined, 'header kullanılmamalı');
+  assert.strictEqual(cursorApi.paths.length, 1, 'kural klasörü kaydedilmeli');
+  const rule = fs.readFileSync(path.join(cursorApi.paths[0], 'rules', 'ghost-coder.mdc'), 'utf8');
+  assert.ok(rule.includes('alwaysApply: true') && rule.includes('ghost_coder_start'));
+
+  const init = await rpc('initialize', { protocolVersion: '2025-06-18' });
+  assert.strictEqual(init.serverInfo.name, 'ghostcoder');
+  const list = await rpc('tools/list', {});
+  assert.deepStrictEqual(list.tools.map((t) => t.name), ['ghost_coder_start', 'ghost_coder_status']);
+
+  // Hatalı plan -> agent'a geri döner, oturum başlamaz
+  let r = await call('ghost_coder_start', {
+    project_root: '/proj',
+    summary: 's',
+    steps: [
+      { kind: 'delete_code', file: 'src/app.js', title: 'x', code: 'const yok = 1;' },
+      { kind: 'type', file: 'src/app.js', title: 'y', anchor: 'olmayan satır', code: 'a();' },
+      { kind: 'type', file: 'src/new.js', title: 'z', code: 'b();' },
+    ],
+  });
+  assert.strictEqual(r.isError, true);
+  const errText = r.content[0].text;
+  assert.ok(/NOT started/.test(errText));
+  assert.ok(/not found in the file/.test(errText), errText);
+  assert.ok(/anchor line not found/.test(errText), errText);
+  assert.ok(/Add a create_file step/.test(errText), errText);
+  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'idle');
+
+  // Doğru plan -> kullanıcıya yazdırılır
+  r = await call('ghost_coder_start', {
+    project_root: '/proj',
+    task: 'diziyi sıralı yazdır',
+    summary: 'sort ile sıralayıp yazdıracağız',
+    steps: [
+      { kind: 'delete_code', file: 'src/app.js', title: 'Eski log', explanation: '', code: 'console.log(items);' },
+      { kind: 'type', file: 'src/app.js', title: 'Sıralı log', explanation: '', anchor: '', code: 'console.log([...items].sort((a, b) => a - b));' },
+    ],
+  });
+  assert.strictEqual(r.isError, false, r.content[0].text);
+  assert.ok(/Do NOT edit/.test(r.content[0].text));
+  await sleep(100);
+
+  assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go', 'javascript'], 'oturumda Cursor Tab bu dilde kapalı olmalı');
+  assert.deepStrictEqual(M.globalSettings['editor.quickSuggestions'], { other: 'off', comments: 'off', strings: 'off' });
+  const del = decorations.get(`/proj/src/app.js#${DECO.del}`) || [];
+  assert.strictEqual(app.getText(del[0].range), 'console.log(items);\n', 'silinecek satır işaretlenmeli');
+  let st = JSON.parse((await call('ghost_coder_status', {})).content[0].text);
+  assert.strictEqual(st.state, 'in_progress');
+  assert.strictEqual(st.step, 1);
+
+  const ln = app.text.indexOf('console.log');
+  applyEdit(app, ln, app.text.length, ''); // kullanıcı satırı sildi
+  await sleep(600);
+  const ed = M.getActive();
+  let off = app.offsetAt(ed.selection.active);
+  for (const ch of 'console.log([...items].sort((a, b) => a - b));') { applyEdit(app, off, off, ch); off++; }
+  await sleep(600);
+  assert.strictEqual(app.text, 'const items = [3, 1, 2];\nconsole.log([...items].sort((a, b) => a - b));');
+
+  st = JSON.parse((await call('ghost_coder_status', {})).content[0].text);
+  assert.strictEqual(st.state, 'finished', JSON.stringify(st));
+  assert.ok(messages.some((m) => /tamamlandı/.test(m)));
+  assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go'], 'bitince kullanıcının listesi aynen geri gelmeli');
+  assert.strictEqual(M.globalSettings['editor.quickSuggestions'], undefined);
+
+  // Agent modunu kapat -> kayıtlar kalkar
+  const url = cursorApi.servers[0].server.url;
+  await M.commands['ghostCoder.toggleAgentMode']();
+  await agent._test.whenIdle();
+  assert.strictEqual(cursorApi.servers.length, 0, 'kapatınca MCP kaydı kalkmalı');
+  assert.strictEqual(cursorApi.paths.length, 0, 'kapatınca kural kalkmalı');
+  await assert.rejects(fetch(url, { method: 'POST', body: '{}' }), 'sunucu kapanmalı');
+
+  // Tekrar aç
+  await M.commands['ghostCoder.toggleAgentMode']();
+  await agent._test.whenIdle();
+  assert.strictEqual(cursorApi.servers.length, 1);
+  await agent.teardown();
+  void Selection;
+  console.log('Agent (MCP) testi geçti ✓');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
