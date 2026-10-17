@@ -2,7 +2,7 @@
   "name": "ghost-coder",
   "displayName": "Ghost Coder",
   "description": "AI finds the solution, you do the work: type the code yourself with ghost-text guidance, and create/delete files and delete code yourself too. Works with Cursor Agent.",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "ozcan",
   "license": "MIT",
   "repository": {

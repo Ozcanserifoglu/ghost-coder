@@ -102,6 +102,7 @@ Plain left-to-right typing is always accepted too. To have the ghost suggest lef
 npm test                      # unit + end-to-end tests (no dependencies needed)
 npx @vscode/vsce package      # builds ghost-coder-<version>.vsix
 ```
+Releases: pushes to `main` with conventional commits (`fix:`, `feat:`, or a breaking change) bump the version, build the VSIX, and publish a GitHub Release. Other commits (chore, docs, etc.) do not create a release.
 
 | File | What it does |
 |---|---|
