@@ -351,7 +351,7 @@ async function skipStep() {
   if (cur.kind === 'type') {
     if (cur.start == null) return;
     const editor = await openEditor(cur.uri);
-    const res = session.result || match('', step.code);
+    const res = session.result || match('', step.code, step._pairs, matchOpts(step));
     const doc = editor.document;
     markSkipped(step);
     if (res.holes && res.holes.length) {
@@ -778,7 +778,7 @@ function evaluateType(doc) {
   const step = currentStep();
   const typed = doc.getText(new vscode.Range(doc.positionAt(cur.start), doc.positionAt(cur.end)));
   if (!step._pairs) step._pairs = bracketPairs(step.code);
-  const res = match(typed, step.code, step._pairs);
+  const res = match(typed, step.code, step._pairs, matchOpts(step));
   cur.typed = typed;
   if (res.error && session.lastErrorAt !== cur.start + res.errorAt) {
     session.stats.errors++;
@@ -808,9 +808,22 @@ function evaluateDelete(doc) {
 /* Rendering                                                            */
 /* ------------------------------------------------------------------ */
 
+function indentSensitiveFile(file) {
+  return /\.ya?ml$/i.test(file || '');
+}
+
+function matchOpts(step) {
+  return { indentSensitive: indentSensitiveFile(step.file) };
+}
+
 function previewOpts(step, res) {
   const nested = vscode.workspace.getConfiguration('ghostCoder').get('bracketOrder') !== 'linear';
-  return { nested, pairs: step._pairs, limit: res.holeClose != null ? res.holeClose : undefined };
+  return {
+    nested,
+    pairs: step._pairs,
+    limit: res.holeClose != null ? res.holeClose : undefined,
+    indentSensitive: indentSensitiveFile(step.file),
+  };
 }
 
 function clearDecorations() {

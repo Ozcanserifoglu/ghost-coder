@@ -2,7 +2,8 @@
 
 // Compares what the user typed (typed) with the target code (target).
 // Rules:
-//  - Whitespace/indentation/line-ending differences don't matter (the editor may auto-indent).
+//  - Whitespace/indentation/line-ending differences don't matter by default (the editor may auto-indent).
+//  - opts.indentSensitive: for YAML etc., newlines and relative indent levels must match.
 //  - But a space between two word characters is required: "returnx" != "return x".
 //  - A space inside a word is also an error: "ret urn" != "return".
 //  - Every non-whitespace character must match exactly.
@@ -74,8 +75,28 @@ function holePosition(typed, from, to) {
   return from;
 }
 
+/** Leading indent width of the line that contains index (spaces=1, tabs=1 each). */
+function lineIndentAt(s, index) {
+  let i = index;
+  while (i > 0 && s[i - 1] !== '\n' && s[i - 1] !== '\r') i--;
+  let n = 0;
+  while (i < index) {
+    if (s[i] === ' ' || s[i] === '\t') n++;
+    else break;
+    i++;
+  }
+  return n;
+}
+
+function indentSign(prev, curr) {
+  if (curr > prev) return 1;
+  if (curr < prev) return -1;
+  return 0;
+}
+
 /**
  * @param pairs bracketPairs(target) — when given, outside-in typing is accepted.
+ * @param opts.indentSensitive when true, newlines and relative indent levels must match (YAML).
  * @returns {{
  *   error: boolean,         // was something wrong typed
  *   errorAt: number,        // index in typed where the error starts (typed.length if none)
@@ -87,10 +108,13 @@ function holePosition(typed, from, to) {
  *   reason: string|null     // short human-readable error reason
  * }}
  */
-function match(typed, target, pairs = null) {
+function match(typed, target, pairs = null, opts = {}) {
+  const indentSensitive = !!opts.indentSensitive;
   let i = 0;
   let j = 0;
   const holes = [];
+  let prevTIndent = null;
+  let prevYIndent = null;
   const fail = (errorAt, tj, reason) => {
     const h = holes[0];
     let why = reason;
@@ -108,14 +132,36 @@ function match(typed, target, pairs = null) {
     while (tj < target.length && isWs(target[tj])) tj++;
     const typedWs = ti > i;
     const targetWs = tj > j;
+    const typedHadNl = typed.slice(i, ti).includes('\n');
+    const targetHadNl = target.slice(j, tj).includes('\n');
+
+    if (indentSensitive && ti < typed.length && tj < target.length && (targetHadNl || typedHadNl || j === 0)) {
+      if (j > 0 && targetHadNl && !typedHadNl) {
+        return fail(ti, tj, 'New line needed here (indentation matters in this file)');
+      }
+      if (j > 0 && typedHadNl && !targetHadNl) {
+        return fail(i, tj, 'Unexpected new line');
+      }
+      if (targetHadNl || j === 0) {
+        const tIndent = lineIndentAt(target, tj);
+        const yIndent = lineIndentAt(typed, ti);
+        if (prevTIndent != null && indentSign(prevTIndent, tIndent) !== indentSign(prevYIndent, yIndent)) {
+          return fail(ti, tj, 'Wrong indentation level');
+        }
+        prevTIndent = tIndent;
+        prevYIndent = yIndent;
+      }
+    }
 
     if (ti >= typed.length) {
       if (holes.length) {
         const h = holes[0];
         return { error: false, errorAt: typed.length, targetIndex: h.targetAt, holeAt: h.typedAt, holeClose: h.close, holes, done: false, reason: null };
       }
+      // Indent-sensitive: keep targetIndex on remaining whitespace so ghost can show indent.
+      const nextIdx = indentSensitive ? j : (typedWs ? tj : j);
       return {
-        error: false, errorAt: typed.length, targetIndex: typedWs ? tj : j, holeAt: typed.length,
+        error: false, errorAt: typed.length, targetIndex: nextIdx, holeAt: typed.length,
         holeClose: null, holes, done: tj >= target.length, reason: null,
       };
     }
@@ -152,6 +198,7 @@ function match(typed, target, pairs = null) {
  */
 function ghostPreview(target, k, typedEndsWithWsOrEmpty, mode = 'line', maxLen = 120, opts = {}) {
   const limit = opts.limit != null ? opts.limit : target.length;
+  const indentSensitive = !!opts.indentSensitive;
   const rest = target.slice(k, limit);
   if (!rest.trim()) return '';
   const nl = rest.indexOf('\n');
@@ -160,12 +207,20 @@ function ghostPreview(target, k, typedEndsWithWsOrEmpty, mode = 'line', maxLen =
   let prefix = '';
   if (lineRest.trim()) {
     const lead = lineRest.match(/^\s*/)[0].length;
-    start = k + lead;
-    if (lead && !typedEndsWithWsOrEmpty) prefix = ' ';
+    if (indentSensitive) {
+      // Keep leading indent so YAML nesting is visible and typed.
+      start = k;
+      if (lead && !typedEndsWithWsOrEmpty && !/^\s/.test(lineRest)) prefix = ' ';
+    } else {
+      start = k + lead;
+      if (lead && !typedEndsWithWsOrEmpty) prefix = ' ';
+    }
   } else {
     start = k + nl + 1;
-    while (start < limit && isWs(target[start])) start++;
-    prefix = '⏎ ';
+    if (!indentSensitive) {
+      while (start < limit && isWs(target[start])) start++;
+    }
+    prefix = indentSensitive ? '⏎' : '⏎ ';
   }
   let text = '';
   let i = start;
@@ -182,11 +237,15 @@ function ghostPreview(target, k, typedEndsWithWsOrEmpty, mode = 'line', maxLen =
   }
   text = text.replace(/\s+$/, '');
   if (mode === 'word') {
-    const m = text.match(/^([A-Za-z0-9_$]+|[([{][)\]}]|\S)/);
+    const m = indentSensitive
+      ? text.match(/^([ \t]+|[A-Za-z0-9_$]+|[([{][)\]}]|\S)/)
+      : text.match(/^([A-Za-z0-9_$]+|[([{][)\]}]|\S)/);
     text = m ? m[0] : text;
   }
   text = text.replace(/\t/g, '  ');
   if (text.length > maxLen) text = text.slice(0, maxLen) + '…';
+  // After ⏎, keep a gap only when the next chars aren't already indent spaces.
+  if (prefix === '⏎' && text && !/^[ \t]/.test(text)) prefix = '⏎ ';
   return prefix + text;
 }
 

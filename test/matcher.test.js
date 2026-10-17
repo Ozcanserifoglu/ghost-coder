@@ -141,3 +141,43 @@ assert.strictEqual(match('await foo(bar(x), y) {}', T, P).done, false);
 
 console.log('Outside-in tests passed ✓');
 
+// ---------- Indent-sensitive (YAML) ----------
+const yamlOpts = { indentSensitive: true };
+const yamlTarget = 'on:\n  push:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n';
+
+r = match(yamlTarget, yamlTarget, null, yamlOpts);
+assert.strictEqual(r.done, true, 'exact YAML should pass');
+
+// Same relative nesting with wider indents is OK
+r = match('on:\n    push:\n    pull_request:\njobs:\n    test:\n        runs-on: ubuntu-latest\n', yamlTarget, null, yamlOpts);
+assert.strictEqual(r.done, true, 'proportional YAML indent should pass');
+
+// Flat (no nesting) must fail — this is the CI workflow bug
+r = match('on:\npush:\npull_request:\njobs:\ntest:\nruns-on: ubuntu-latest\n', yamlTarget, null, yamlOpts);
+assert.strictEqual(r.error, true, 'flat YAML must not pass indent-sensitive match');
+assert.ok(/indentation/i.test(r.reason || ''), r.reason);
+
+// Missing newline before nested key
+r = match('on: push:\n', 'on:\n  push:\n', null, yamlOpts);
+assert.strictEqual(r.error, true);
+assert.ok(/New line/i.test(r.reason || ''), r.reason);
+
+// Ghost preview keeps leading indent in indent-sensitive mode
+r = match('on:', yamlTarget, null, yamlOpts);
+assert.strictEqual(
+  ghostPreview(yamlTarget, r.targetIndex, false, 'line', 120, yamlOpts),
+  '⏎  push:',
+  'ghost should show indent spaces after newline'
+);
+assert.strictEqual(
+  ghostPreview(yamlTarget, r.targetIndex, false, 'word', 120, yamlOpts),
+  '⏎  ',
+  'word mode should offer indent spaces first'
+);
+
+// Default mode still ignores indent differences
+r = match('on:\npush:\n', 'on:\n  push:\n');
+assert.strictEqual(r.done, true, 'non-YAML mode still ignores indent');
+
+console.log('Indent-sensitive tests passed ✓');
+
