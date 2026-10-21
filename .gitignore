@@ -2,3 +2,10 @@ node_modules/
 *.vsix
 .DS_Store
 .cursor/rules
+
+# Visual Studio extension (visualstudio/)
+.vs/
+bin/
+obj/
+TestResults/
+*.user
