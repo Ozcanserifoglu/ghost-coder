@@ -120,6 +120,7 @@ Plain left-to-right typing is always accepted too. To have the ghost suggest lef
 
 - **Cursor Tab and the suggestion widget are turned off automatically during a session.** Cursor Tab is disabled for the language you're typing in (via the `cursor.cpp.disabledLanguages` setting) and the editor's IntelliSense popup is hidden. Everything goes back exactly as it was when the session ends or is stopped.
 - Auto-closing brackets/quotes and inline suggestions are also paused during a session and restored afterwards (turn this off with `ghostCoder.disableConflictingFeatures`). If the editor crashes mid-session, settings are restored on the next start.
+- **Antigravity:** at the start of a step, while the cursor is on an empty line, Antigravity's own `Ctrl+L for Agent` hint can cover the ghost text. It goes away as soon as you type the first character, and the step's code is always in the panel too. (Antigravity hides that hint only for its own suggestions and has no setting for it.)
 - Creating/deleting files needs a project folder open in Cursor. With a single file open, that file's folder is used as the root.
 - Renaming a file isn't a separate step: if needed it's planned as "create new file + type + delete old file".
 - Step explanations are in English by default; change `ghostCoder.explanationLanguage` (e.g. `Turkish`) to get them in another language.
