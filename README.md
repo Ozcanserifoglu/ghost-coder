@@ -83,6 +83,16 @@ Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in t
 
 **Recall mode** (panel settings → Editor, off by default): start a recent plan again with **Again** and the hints fade with every run (the next word, then only mistakes), so you end up writing it from memory. It never shows more than the hint mode you picked, and the step explanation hides behind **Why this step?** during those runs.
 
+## In the editor
+
+In VS Code, Cursor and Antigravity Ghost Coder also guides you from the editor itself (turn each part off with `ghostCoder.editorGuide` and `ghostCoder.statusBar`):
+
+- **Status bar**: "Ghost 2/5 ▰▰▱▱▱ · 43%" and the entry turns red on a mistake. Hover it for the step and its explanation, with **Skip**, **Hint**, **Stop** links. Between sessions it is your way into the panel.
+- **Lens above the step**: the step title, **Why?**, **Skip** and the hint mode, right where you type. A small ghost sits in the gutter, and hovering the step's code tells its story.
+- **Floating window**: the button in the panel title (or **Ghost Coder: Open the panel as a floating window**) opens the panel as a tab and moves it to a window of its own, a widget next to your editor.
+- **Match editor** (panel settings → Look): the panel follows your editor's light or dark colours. Pick any other theme and it stays, whatever the editor does.
+- A wide, short view (the bottom panel) lays the panel out in two columns, and a finished plan ends with a small summary card.
+
 ## Step types: you do all of them
 
 | Step | What you see | What you do |

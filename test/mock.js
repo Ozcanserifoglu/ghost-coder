@@ -74,11 +74,14 @@ const cursorApi = { servers: [], paths: [] };
 const executed = []; // built-in commands the extension ran
 const viewProviders = {}; // side bar views: id -> provider
 const views = {}; // id -> the resolved view (its webview's messages are recorded)
+const floatingViews = []; // panels opened as editor tabs (createWebviewPanel)
+const lensProviders = []; // CodeLens providers
+const statusItems = []; // status bar items
 function makeView() {
   const view = {
     visible: true, shown: 0, posted: [],
     webview: { cspSource: '', html: '', options: {}, postMessage(m) { view.posted.push(m); }, onDidReceiveMessage(f) { view.receive = f; } },
-    show() { view.shown++; }, onDidDispose() {}, onDidChangeVisibility() {},
+    show() { view.shown++; }, reveal() { view.shown++; }, onDidDispose() {}, onDidChangeVisibility() {}, onDidChangeViewState() {},
   };
   return view;
 }
@@ -86,7 +89,9 @@ let lastRequest = null;
 
 const vscodeMock = {
   Position, Range, Selection,
-  ThemeColor: class {}, MarkdownString: class { constructor(s) { this.value = s; } },
+  ThemeColor: class { constructor(id) { this.id = id; } }, MarkdownString: class { constructor(s) { this.value = s; } },
+  CodeLens: class { constructor(range, command) { this.range = range; this.command = command; } },
+  EventEmitter: class { constructor() { this.event = () => ({ dispose() {} }); } fire() { this.fired = (this.fired || 0) + 1; } dispose() {} },
   RelativePattern: class { constructor(b, p) { this.base = b; this.pattern = p; } },
   DecorationRangeBehavior: {}, OverviewRulerLane: {}, StatusBarAlignment: {}, ViewColumn: { Beside: 2 },
   ProgressLocation: {}, ConfigurationTarget: { Global: 1 }, TextEditorRevealType: {},
@@ -103,7 +108,7 @@ const vscodeMock = {
     get activeTextEditor() { return active; },
     get visibleTextEditors() { return active ? [active] : []; },
     createTextEditorDecorationType: () => ({ id: ++decoId, dispose() {} }),
-    createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
+    createStatusBarItem: () => { const i = { shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} }; statusItems.push(i); return i; },
     createOutputChannel: () => ({ appendLine: (l) => { if (process.env.MOCK_LOG) console.log('  log:', l); }, dispose() {} }),
     showInputBox: async () => inputAnswers.shift(),
     showInformationMessage: async (m, ...items) => { messages.push(m); return infoAnswer ? infoAnswer(m, items) : undefined; },
@@ -117,7 +122,10 @@ const vscodeMock = {
     onDidChangeWindowState: (f) => { listeners.win.push(f); return { dispose() {} }; },
     onDidChangeTextEditorSelection: (f) => { listeners.sel.push(f); return { dispose() {} }; },
     registerWebviewViewProvider: (id, p) => { viewProviders[id] = p; return { dispose() {} }; },
-    createWebviewPanel: () => ({ webview: { cspSource: '', html: '', postMessage() {}, onDidReceiveMessage() {} }, onDidDispose() {}, onDidChangeViewState() {}, reveal() {} }),
+    createWebviewPanel: () => { const v = makeView(); floatingViews.push(v); return v; },
+  },
+  languages: {
+    registerCodeLensProvider: (_sel, p) => { lensProviders.push(p); return { dispose() {} }; },
   },
   workspace: {
     fs: {
@@ -158,7 +166,7 @@ Module._load = function (req, ...rest) { return req === 'vscode' ? vscodeMock : 
 
 
 module.exports = {
-  Position, Range, Selection, fsFiles, docs, decorations, messages, commands, listeners, globalSettings, cursorApi, executed, views,
+  Position, Range, Selection, fsFiles, docs, decorations, messages, commands, listeners, globalSettings, cursorApi, executed, views, floatingViews, lensProviders, statusItems,
   applyEdit, editorFor, openDoc, DECO, config,
   setInputs: (a) => { inputAnswers = a; },
   setInfoAnswer: (f) => { infoAnswer = f; },

@@ -90,7 +90,7 @@ Ghost's skins: the built-in ones (`shared/skins`, the default `classic` first) a
 }
 ```
 `theme` is the panel's colour theme from the same file (`"theme"`), or null for the default. The host only checks it is
-a valid id; the panel knows the themes (`oled` default, `cyberpunk`, `light`, `voltage`, `paper`, `aurora`, `sakura`, `lofi`) and falls back to the default for any
+a valid id; the panel knows the themes (`oled` default, `cyberpunk`, `light`, `voltage`, `paper`, `aurora`, `sakura`, `lofi`, and `auto` "Match editor", which only a panel inside VS Code can honour: it follows the webview's `vscode-light` / `vscode-dark` body class, and elsewhere the chip is hidden and the panel shows the default) and falls back to the default for any
 other value.
 
 ### `agents` — after `ready`, when the panel becomes visible again, and after every `connectAgent` / `disconnectAgent`

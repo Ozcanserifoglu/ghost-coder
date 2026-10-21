@@ -39,7 +39,11 @@ let ctx;
 let session = null;
 let deco;
 let statusItem;
-let panel = null;
+let panel = null; // some panel is open (the side bar view and/or the floating one)
+let sideView = null; // the side bar view (PanelViewProvider)
+let floating = null; // the panel opened as an editor tab that can be moved to its own window (openFloating)
+let lens = null; // fires when the CodeLens above the step has to be asked for again
+let lensSig = '';
 let checking = false;
 let lastOutcome = null; // summary of the last finished/stopped session (for agent status)
 let lastPanelState = null; // what the panel shows after a session ended (finished / stopped)
@@ -148,15 +152,30 @@ function activate(context) {
       after: { color: new vscode.ThemeColor('editorInfo.foreground'), margin: '0 0 0 0.6em', fontWeight: 'bold' },
       rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
     }),
+    // The ghost in the gutter, next to the first line of the step (ghostCoder.editorGuide).
+    guide: vscode.window.createTextEditorDecorationType({
+      gutterIconSize: 'contain',
+      ...(ctx.asAbsolutePath ? {
+        light: { gutterIconPath: ctx.asAbsolutePath('media/ghost-dark.svg') },
+        dark: { gutterIconPath: ctx.asAbsolutePath('media/ghost.svg') },
+      } : {}),
+    }),
   };
 
   lastEditor = vscode.window.activeTextEditor || null;
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusItem.command = 'ghostCoder.showPanel';
+  lens = new vscode.EventEmitter();
+  idleStatus();
 
   context.subscriptions.push(
     ...Object.values(deco),
     statusItem,
+    lens,
+    vscode.languages.registerCodeLensProvider({ scheme: 'file' }, { onDidChangeCodeLenses: lens.event, provideCodeLenses: provideStepLenses }),
+    vscode.workspace.onDidChangeConfiguration(onConfigChange),
+    vscode.commands.registerCommand('ghostCoder.explainStep', explainStep),
+    vscode.commands.registerCommand('ghostCoder.openFloating', openFloating),
     vscode.commands.registerCommand('ghostCoder.start', startCommand),
     vscode.commands.registerCommand('ghostCoder.skipStep', skipStep),
     vscode.commands.registerCommand('ghostCoder.checkStep', () => checkFileStep(true)),
@@ -748,7 +767,8 @@ async function completeStep() {
   session = null;
   await restoreOverrides();
   updatePanel();
-  setTimeout(() => { if (!session) statusItem.hide(); }, 8000);
+  statusItem.backgroundColor = undefined;
+  setTimeout(() => { if (!session) idleStatus(); }, 8000);
 }
 
 let statsWrite = Promise.resolve();
@@ -838,7 +858,7 @@ async function stopSession(message) {
   lastPanelState = Object.assign(panelState(), { phase: 'stopped' });
   session = null;
   clearDecorations();
-  statusItem.hide();
+  idleStatus();
   updatePanel();
   await restoreOverrides();
   if (message) vscode.window.setStatusBarMessage(`Ghost Coder: ${message}`, 3000);
@@ -979,18 +999,48 @@ function clearDecorations() {
   for (const ed of vscode.window.visibleTextEditors) {
     for (const d of Object.values(deco)) ed.setDecorations(d, []);
   }
+  lensSig = '';
+  if (lens) lens.fire();
+}
+
+/** The status bar entry when no session runs: the way into the panel (ghostCoder.statusBar turns it off). */
+function idleStatus() {
+  if (!statusItem) return;
+  statusItem.backgroundColor = undefined;
+  if (vscode.workspace.getConfiguration('ghostCoder').get('statusBar') === false) {
+    statusItem.hide();
+    return;
+  }
+  statusItem.text = '👻 Ghost Coder';
+  statusItem.tooltip = 'Open the Ghost Coder panel';
+  statusItem.show();
+}
+
+const mdEscape = (s) => String(s || '').replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
+
+/** What the step is about, for the status bar tooltip and the hover over the step's code (not the explanation in recall mode). */
+function stepText(step) {
+  const n = `${session.stepIdx + 1}/${session.plan.steps.length}`;
+  const why = session.recall > 0 || !step.explanation ? '' : `\n\n${step.explanation}`;
+  return `**👻 Step ${n}: ${mdEscape(step.title)}**${why}`;
 }
 
 function setStatus() {
   const step = currentStep();
   const cur = session.cur;
-  const n = `${session.stepIdx + 1}/${session.plan.steps.length}`;
+  const total = session.plan.steps.length;
+  const n = `${session.stepIdx + 1}/${total}`;
   if (!cur) return;
+  // One block per step (not for a long plan): the finished ones are filled.
+  const bar = total <= 12 ? ` ${'▰'.repeat(session.stepIdx)}${'▱'.repeat(total - session.stepIdx)}` : '';
+  const res0 = session.result;
+  statusItem.backgroundColor = cur.wrongPlace ? new vscode.ThemeColor('statusBarItem.warningBackground')
+    : res0 && cur.kind === 'type' && res0.error ? new vscode.ThemeColor('statusBarItem.errorBackground') : undefined;
   if (cur.kind === 'type' && session.result) {
     const res = session.result;
     const good = stripWs((cur.typed || '').slice(0, res.error ? res.errorAt : undefined)).length;
     const pct = Math.min(100, Math.round((good / Math.max(1, stripWs(step.code).length)) * 100));
-    statusItem.text = `${res.error ? '$(error)' : '$(edit)'} Ghost ${n} · ${pct}%`;
+    statusItem.text = `${res.error ? '$(error)' : '$(edit)'} Ghost ${n}${bar} · ${pct}%`;
   } else if (cur.kind === 'delete_code') {
     statusItem.text = `${cur.wrongPlace ? '$(warning)' : '$(trash)'} Ghost ${n} · delete the red code`;
   } else if (cur.kind === 'create_file') {
@@ -998,8 +1048,56 @@ function setStatus() {
   } else if (cur.kind === 'delete_file') {
     statusItem.text = `$(trash) Ghost ${n} · delete: ${relOf(cur.uri)}`;
   }
-  statusItem.tooltip = `${step.title}\n\nClick to open the panel`;
+  const tip = new vscode.MarkdownString(`${stepText(step)}\n\n[Skip](command:ghostCoder.skipStep) · [Hint: ${session.ghostMode}](command:ghostCoder.cycleGhostMode) · [Stop](command:ghostCoder.stop) · [Open the panel](command:ghostCoder.showPanel)`);
+  tip.isTrusted = { enabledCommands: ['ghostCoder.skipStep', 'ghostCoder.cycleGhostMode', 'ghostCoder.stop', 'ghostCoder.showPanel'] }; // the links run our own commands
+  statusItem.tooltip = tip;
   statusItem.show();
+}
+
+/** ghostCoder.editorGuide: a lens above the step, the ghost in the gutter, the step's story on hover. */
+const editorGuide = () => vscode.workspace.getConfiguration('ghostCoder').get('editorGuide') !== false;
+
+function provideStepLenses(doc) {
+  const cur = session && session.cur;
+  if (!cur || cur.start == null || !isEditStep(cur.kind) || !editorGuide() || keyOf(doc.uri) !== cur.key) return [];
+  const step = currentStep();
+  const at = doc.positionAt(cur.start);
+  const range = new vscode.Range(at, at);
+  const title = step.title.length > 60 ? `${step.title.slice(0, 57)}...` : step.title;
+  return [
+    new vscode.CodeLens(range, { title: `👻 Step ${session.stepIdx + 1}/${session.plan.steps.length}: ${title}`, command: 'ghostCoder.showPanel', tooltip: 'Open the Ghost Coder panel' }),
+    new vscode.CodeLens(range, { title: 'Why?', command: 'ghostCoder.explainStep', tooltip: 'What this step does' }),
+    new vscode.CodeLens(range, { title: 'Skip', command: 'ghostCoder.skipStep', tooltip: 'Skip this step / do it for me' }),
+    new vscode.CodeLens(range, { title: `Hint: ${session.ghostMode}`, command: 'ghostCoder.cycleGhostMode', tooltip: 'Cycle the hint mode' }),
+  ];
+}
+
+/** The lens only changes with the step, the hint mode or where the step starts: ask for it again just then. */
+function refreshLens() {
+  const cur = session && session.cur;
+  const sig = cur && cur.start != null ? `${session.stepIdx}|${session.ghostMode}|${cur.key}|${cur.start}` : '';
+  if (sig === lensSig) return;
+  lensSig = sig;
+  lens.fire();
+}
+
+/** "Why?" on the lens: the step's explanation, in a notification (also in recall mode: the user asked). */
+function explainStep() {
+  const step = session && session.cur ? currentStep() : null;
+  if (!step) {
+    vscode.window.setStatusBarMessage('Ghost Coder: no step is running', 2500);
+    return;
+  }
+  vscode.window.showInformationMessage(`Ghost Coder · step ${session.stepIdx + 1}/${session.plan.steps.length}: ${step.title}${step.explanation ? ` — ${step.explanation}` : ''}`);
+}
+
+function onConfigChange(e) {
+  if (e.affectsConfiguration('ghostCoder.statusBar') && !session) idleStatus();
+  if (e.affectsConfiguration('ghostCoder.editorGuide')) {
+    lensSig = '';
+    lens.fire();
+    if (session) render();
+  }
 }
 
 function render() {
@@ -1008,6 +1106,8 @@ function render() {
   const cur = session.cur;
   if (cur.start == null) return;
   const step = currentStep();
+  const guide = editorGuide();
+  refreshLens();
   const editors = vscode.window.visibleTextEditors.filter((e) => keyOf(e.document.uri) === cur.key);
   for (const ed of editors) {
     const doc = ed.document;
@@ -1025,12 +1125,14 @@ function render() {
         ? '⚠ Something outside the red area changed — undo with Ctrl+Z'
         : (hasLeft ? '🗑 Delete this' : '');
       ed.setDecorations(deco.hint, text ? [{ range: new vscode.Range(lineEnd, lineEnd), renderOptions: { after: { contentText: text } } }] : []);
+      ed.setDecorations(deco.guide, guide ? [new vscode.Range(p(cur.start), p(cur.start))] : []);
       continue;
     }
 
+    ed.setDecorations(deco.guide, guide ? [new vscode.Range(p(cur.start), p(cur.start))] : []);
     const res = session.result;
     if (!res) continue;
-    ed.setDecorations(deco.region, [new vscode.Range(p(cur.start), endPos)]);
+    ed.setDecorations(deco.region, [{ range: new vscode.Range(p(cur.start), endPos), hoverMessage: guide ? new vscode.MarkdownString(stepText(step)) : undefined }]);
     if (res.error) {
       const errRange = new vscode.Range(p(cur.start + res.errorAt), endPos);
       const expected = ghostPreview(step.code, res.targetIndex, true, 'word', 40, previewOpts(step, res)) || '(step is done, delete the extra)';
@@ -1079,16 +1181,56 @@ const VIEW_ID = 'ghostCoder.panel';
  */
 class PanelViewProvider {
   resolveWebviewView(view) {
-    panel = view;
-    view.webview.options = { enableScripts: true };
-    view.webview.html = panelHtml(view.webview);
-    let unwatch = () => {};
-    skins.ensureUserFolder().then(() => { if (panel === view) unwatch = watchSkins(); }, (err) => console.error(`Ghost Coder: ${err.message}`));
-    const usageTimer = setInterval(() => { if (view.visible) postUsage(false); }, USAGE_EVERY_MS);
-    usageTimer.unref(); // like the skin watchers: never keeps the process alive
-    view.onDidDispose(() => { if (panel === view) panel = null; unwatch(); clearInterval(usageTimer); });
-    view.onDidChangeVisibility(() => { if (view.visible) { postStats(); postSkins(); postAgents(); postUsage(false); postHistory(); } });
-    view.webview.onDidReceiveMessage(onPanelMessage);
+    sideView = view;
+    attachPanel(view);
+  }
+}
+
+/** Wires up a panel: the side bar view, or the one opened as an editor tab (openFloating). */
+function attachPanel(view) {
+  panel = view;
+  view.webview.options = { enableScripts: true };
+  view.webview.html = panelHtml(view.webview);
+  let unwatch = () => {};
+  skins.ensureUserFolder().then(() => { if (panel) unwatch = watchSkins(); }, (err) => console.error(`Ghost Coder: ${err.message}`));
+  const usageTimer = setInterval(() => { if (view.visible) postUsage(false); }, USAGE_EVERY_MS);
+  usageTimer.unref(); // like the skin watchers: never keeps the process alive
+  view.onDidDispose(() => {
+    if (sideView === view) sideView = null;
+    if (floating === view) floating = null;
+    panel = sideView || floating;
+    unwatch();
+    clearInterval(usageTimer);
+  });
+  const shown = () => { if (view.visible) { postStats(); postSkins(); postAgents(); postUsage(false); postHistory(); } };
+  if (view.onDidChangeVisibility) view.onDidChangeVisibility(shown);
+  else view.onDidChangeViewState(shown);
+  view.webview.onDidReceiveMessage(onPanelMessage);
+}
+
+function showView(view, preserveFocus) {
+  if (view.show) view.show(preserveFocus);
+  else view.reveal(undefined, preserveFocus);
+}
+
+/**
+ * "Open as a floating window": the panel as an editor tab, moved to a window of its own (VS Code 1.85+) that can sit
+ * beside the editor like a widget. Closing it brings the side bar view back as the only panel.
+ */
+async function openFloating() {
+  if (floating) {
+    showView(floating, false);
+    return;
+  }
+  floating = vscode.window.createWebviewPanel('ghostCoder.floating', 'Ghost Coder', { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
+    { enableScripts: true, retainContextWhenHidden: true });
+  if (ctx.asAbsolutePath) floating.iconPath = vscode.Uri.file(ctx.asAbsolutePath('media/ghost.svg'));
+  attachPanel(floating);
+  try {
+    await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't move the panel to its own window: ${err.message || err}`);
+    vscode.window.showInformationMessage('Ghost Coder: the panel is open as an editor tab; drag it out of the editor area to float it.');
   }
 }
 
@@ -1118,7 +1260,8 @@ async function placePanelOnce() {
 /** Shows the panel: `reveal` = the user asked for it (it takes the focus); otherwise the editor keeps the focus. */
 async function ensurePanel(reveal) {
   if (panel) {
-    if (reveal || !panel.visible) panel.show(!reveal);
+    const view = floating || sideView;
+    if (reveal || !view.visible) showView(view, !reveal);
     updatePanel();
     return;
   }
@@ -1132,7 +1275,7 @@ async function ensurePanel(reveal) {
   }
 }
 
-const postPanel = (m) => { if (panel) panel.webview.postMessage(m); };
+const postPanel = (m) => { for (const view of [sideView, floating]) if (view) view.webview.postMessage(m); };
 
 async function onPanelMessage(m) {
   if (!m || typeof m.type !== 'string') return;

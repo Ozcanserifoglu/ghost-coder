@@ -76,6 +76,17 @@
         "category": "Ghost Coder"
       },
       {
+        "command": "ghostCoder.openFloating",
+        "title": "Open the panel as a floating window",
+        "category": "Ghost Coder",
+        "icon": "$(multiple-windows)"
+      },
+      {
+        "command": "ghostCoder.explainStep",
+        "title": "Why this step?",
+        "category": "Ghost Coder"
+      },
+      {
         "command": "ghostCoder.stop",
         "title": "Stop",
         "category": "Ghost Coder"
@@ -91,6 +102,15 @@
         "category": "Ghost Coder"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "ghostCoder.openFloating",
+          "when": "view == ghostCoder.panel",
+          "group": "navigation"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "ghostCoder.start",
@@ -171,6 +191,16 @@
           "default": false,
           "description": "Recall mode: when you start a recent plan again, the hints fade with every run (the next word, then only mistakes), so you practise it from memory. Never stronger than the hint mode you chose."
         },
+        "ghostCoder.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Ghost Coder in the status bar: the step, a progress bar and the way into the panel."
+        },
+        "ghostCoder.editorGuide": {
+          "type": "boolean",
+          "default": true,
+          "description": "Guide you in the editor: a lens above the step (title, Why?, Skip, hint mode), the ghost in the gutter and the step's story when you hover its code."
+        },
         "ghostCoder.openOnStartup": {
           "type": "boolean",
           "default": true,
@@ -185,6 +215,6 @@
     }
   },
   "scripts": {
-    "test": "node test/matcher.test.js && node test/shared.test.js && node test/stats.test.js && node test/ghost.test.js && node test/skins.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js && node test/agents.test.js && node test/external.test.js"
+    "test": "node test/matcher.test.js && node test/shared.test.js && node test/stats.test.js && node test/ghost.test.js && node test/skins.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js && node test/agents.test.js && node test/external.test.js && node test/guide.test.js"
   }
 }

@@ -9,7 +9,7 @@ const STRINGS = {
   back: 'Back',
   tabs: { look: 'Look', agents: 'Agents', editor: 'Editor' },
   themeSection: 'THEME',
-  themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk' },
+  themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk', auto: 'Match editor' },
   settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
   close: 'Close',
   details: 'Details',
@@ -27,7 +27,10 @@ const STRINGS = {
     finished: 'All steps finished. Nice work!',
     stopped: 'Session stopped',
   },
-  result: (r) => `${fmtDuration(r.secs)} · ${r.errors} mistake${r.errors === 1 ? '' : 's'}` + (r.skipped ? ` · ${r.skipped} skipped` : ''),
+  doneTitle: 'Plan complete',
+  doneTime: 'time',
+  doneMistakes: 'mistakes',
+  doneSteps: 'typed',
   typeHelp: 'Type the code shown below into the editor.',
   deleteHelp: 'Delete the code marked in red in the editor.',
   createHelp: 'Create this empty file (missing folders are created when you type the full path):',
@@ -222,6 +225,7 @@ const THEMES = [
   { id: 'aurora', dot: '#34d399' },
   { id: 'sakura', dot: '#f9a8d4' },
   { id: 'lofi', dot: '#c4b5fd' },
+  { id: 'auto', dot: 'linear-gradient(135deg, #18181b 50%, #f4f4f5 50%)' },
 ];
 // A light theme gives every ghost a thin outline (its white body would disappear on the page).
 const OUTLINES = { light: '#a1a1aa', paper: '#b9b2a2' };
@@ -321,17 +325,27 @@ ghostCanvas.addEventListener('click', () => { if (ghost) ghost.poke(); });
 // the panel's own state too, so a reopened panel starts in it instead of flashing the default.
 let theme = 'oled';
 
+// "Match editor" follows the editor's light or dark colours (VS Code puts vscode-light / vscode-dark on the body, other
+// hosts don't: the chip is hidden there). Any other theme stays as picked, whatever the editor does.
+const editorColors = () => ['vscode-light', 'vscode-dark', 'vscode-high-contrast', 'vscode-high-contrast-light']
+  .find((c) => document.body.classList.contains(c)) || null;
+const resolveTheme = (id) => (id === 'auto' ? (/light/.test(editorColors() || '') ? 'light' : 'oled') : id);
+if (typeof MutationObserver === 'function') {
+  new MutationObserver(() => { if (theme === 'auto') applyTheme('auto'); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+}
+
 function applyTheme(id) {
   theme = THEMES.some((t) => t.id === id) ? id : 'oled';
-  document.documentElement.dataset.theme = theme;
-  if (scene) scene.setTheme(theme);
-  if (typeof Ghost !== 'undefined') Ghost.setOutline(OUTLINES[theme] || null);
+  const shown = resolveTheme(theme);
+  document.documentElement.dataset.theme = shown;
+  if (scene) scene.setTheme(shown);
+  if (typeof Ghost !== 'undefined') Ghost.setOutline(OUTLINES[shown] || null);
   if (ui.theme !== theme) { ui.theme = theme; saveUi(); }
   renderThemes();
 }
 
 function renderThemes() {
-  $('themes').innerHTML = THEMES.map((t) => `<button class="chip${t.id === theme ? ' on' : ''}" data-a="theme" data-id="${t.id}">
+  $('themes').innerHTML = THEMES.filter((t) => t.id !== 'auto' || editorColors()).map((t) => `<button class="chip${t.id === theme ? ' on' : ''}" data-a="theme" data-id="${t.id}">
     <i style="background:${t.dot}"></i>${esc(STRINGS.themeNames[t.id])}</button>`).join('');
 }
 
@@ -448,7 +462,6 @@ function agentName(agent) {
 function lineText(cur) {
   const s = state;
   if (s.phase === 'in_progress' && cur) return STRINGS.stepOf(s.stepIdx + 1, s.steps.length, STRINGS.kind[cur.kind] || cur.kind);
-  if (s.phase === 'finished' && s.result) return `${STRINGS.phase.finished} ${STRINGS.result(s.result)}`;
   return STRINGS.phase[s.phase] || '';
 }
 
@@ -463,6 +476,29 @@ function explanationHtml(cur) {
   const long = text.length > 90;
   return `<div class="explanation${long && !open ? ' clamp' : ''}">${esc(text)}</div>`
     + (recall || long ? `<button class="link why" data-a="why">${esc(open ? STRINGS.whyLess : STRINGS.whyMore)}</button>` : '');
+}
+
+const CONFETTI = ['#fcee0c', '#03d8f3', '#ff3b5c', '#a78bfa', '#4ade80', '#fb923c'];
+let celebrated = ''; // the finished plan whose confetti already fell
+
+/** The card when a plan is done: the numbers, confetti once, and "Again" for the plan that was just finished. */
+function doneCard(s) {
+  const r = s.result;
+  const total = s.steps.length;
+  const first = historyMsg && Array.isArray(historyMsg.plans) ? historyMsg.plans[0] : null;
+  const again = first && first.here && first.outcome === 'finished' && first.summary === (s.summary || '') && first.steps === total;
+  const key = `${s.summary || ''}:${r.secs}:${r.errors}`;
+  const burst = celebrated !== key;
+  celebrated = key;
+  const streak = stats ? Math.max(0, Math.floor(stats.streak || 0)) : 0;
+  const tile = (value, label) => `<div class="tile"><b>${esc(value)}</b><small>${esc(label)}</small></div>`;
+  return '<div class="done-card">'
+    + (burst ? CONFETTI.concat(CONFETTI, CONFETTI).map((c, i) => `<i class="confetti" style="--x:${(i * 37) % 100}%;--d:${(i % 6) * 0.12}s;--c:${c};--r:${(i * 53) % 360}deg"></i>`).join('') : '')
+    + `<div class="done-title">${esc(STRINGS.doneTitle)}</div>`
+    + `<div class="tiles">${tile(fmtDuration(r.secs), STRINGS.doneTime)}${tile(r.errors, STRINGS.doneMistakes)}${tile(`${total - (r.skipped || 0)}/${total}`, STRINGS.doneSteps)}</div>`
+    + (streak ? `<div class="done-streak">${esc(STRINGS.streak(streak))}</div>` : '')
+    + (again ? `<button class="link strong" data-a="replay" data-id="${esc(first.id)}" title="${esc(STRINGS.againHelp)}">${esc(STRINGS.again)}</button>` : '')
+    + '</div>';
 }
 
 function renderSession() {
@@ -486,6 +522,8 @@ function renderSession() {
     h += stepBody(cur);
     if (cur.kind === 'delete_code' && s.wrongPlace) h += `<div class="warn">⚠ ${esc(STRINGS.wrongPlace)}</div>`;
   }
+
+  if (s.phase === 'finished' && s.result) h += doneCard(s);
 
   // Status row (the dot is the phase): what is being prepared, the plan's summary, who sent the plan.
   const statusText = s.phase === 'preparing' ? (s.prompt ? `“${s.prompt}”` : '')
