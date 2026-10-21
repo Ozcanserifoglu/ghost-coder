@@ -84,9 +84,10 @@ function startBridge(entry) {
   assert.deepStrictEqual(list.result.tools.map((t) => t.name), ['ghost_coder_start', 'ghost_coder_status']);
 
   // A second Cursor window with another project
+  let otherClient;
   const other = await startMcpServer({
     token: 't2', name: 'x', version: '1', tools: [],
-    handlers: { ghost_coder_start: async () => ({ text: 'handled by the other window' }) },
+    handlers: { ghost_coder_start: async (a, call) => { otherClient = call.client; return { text: 'handled by the other window' }; } },
   });
   fs.writeFileSync(path.join(HOME, 'windows', 'other.json'), JSON.stringify({ pid: process.pid, port: other.port, token: 't2', folders: ['/other'], updatedAt: 1 }));
   // A window that crashed (dead pid)
@@ -104,17 +105,18 @@ function startBridge(entry) {
   // Routed to the other window by project_root
   r = await b.rpc('tools/call', { name: 'ghost_coder_start', arguments: { project_root: '/other/sub', summary: 's', steps: [] } });
   assert.strictEqual(r.result.content[0].text, 'handled by the other window');
+  assert.strictEqual(otherClient, 'cursor', 'the agent name from initialize is forwarded (X-Ghost-Client)');
 
   // Dead window and unknown project: clear error, no crash
   r = await b.rpc('tools/call', { name: 'ghost_coder_start', arguments: { project_root: '/dead', summary: 's', steps: [] } });
   assert.strictEqual(r.result.isError, true);
-  assert.ok(/No Cursor window/.test(r.result.content[0].text), r.result.content[0].text);
+  assert.ok(/No editor window/.test(r.result.content[0].text), r.result.content[0].text);
 
   // Window closes: its registry entry is removed
   await agent.teardown();
   assert.ok(!fs.readdirSync(path.join(HOME, 'windows')).some((f) => /-\d+\.json$/.test(f) && !f.startsWith('other') && !f.startsWith('dead')), 'registry removed on close');
   r = await b.rpc('tools/call', { name: 'ghost_coder_start', arguments: { project_root: '/proj', summary: 's', steps: [] } });
-  assert.ok(/No Cursor window/.test(r.result.content[0].text));
+  assert.ok(/No editor window/.test(r.result.content[0].text));
 
   b.child.kill();
   await other.close();

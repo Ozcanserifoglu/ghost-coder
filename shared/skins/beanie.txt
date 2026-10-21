@@ -1,0 +1,11 @@
+---
+name: Beanie
+top: -1
+w: #f4f4f5
+b: #2dd4bf
+d: #0f766e
+---
+.......ww.......
+.....bbbbbb.....
+...bbbbbbbbbb...
+..dddddddddddd..

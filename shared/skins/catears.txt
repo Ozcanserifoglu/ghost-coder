@@ -1,0 +1,9 @@
+---
+name: Cat ears
+top: -2
+w: #ececf1
+p: #f9a8d4
+---
+...w........w...
+...ww......ww...
+...wpw....wpw...

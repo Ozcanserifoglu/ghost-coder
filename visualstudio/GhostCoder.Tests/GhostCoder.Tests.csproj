@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" Version="4.2.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared with the VS Code extension's tests (test/shared.test.js). -->
+    <None Include="..\..\shared\testcases\*.json" Link="shared\testcases\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\shared\tools.json" Link="shared\tools.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\shared\skins\*" Link="shared\skins\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GhostCoder.Core\GhostCoder.Core.csproj" />
+    <!-- Built only: BridgeTests runs the exe as a separate process, the way an agent launches it. -->
+    <ProjectReference Include="..\GhostCoder.Bridge\GhostCoder.Bridge.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+</Project>

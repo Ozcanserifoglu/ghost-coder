@@ -1,0 +1,101 @@
+{
+  "validate": [
+    { "name": "valid plan using every kind",
+      "files": { "src/app.js": "const x = 1;\nfunction run() {\n  return x;\n}\n", "src/old.js": "module.exports = {};\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "create_file", "file": "src/new.js", "title": "Create new" },
+        { "kind": "type", "file": "src/new.js", "title": "Write new", "code": "export const y = 2;" },
+        { "kind": "delete_code", "file": "src/app.js", "title": "Delete x", "code": "const x = 1;" },
+        { "kind": "type", "file": "src/app.js", "title": "Type in app", "anchor": "function run() {", "code": "  return 2;" },
+        { "kind": "delete_file", "file": "src/old.js", "title": "Delete old" }
+      ] },
+      "errors": [] },
+
+    { "name": "later steps see the code typed by earlier steps",
+      "files": { "src/app.js": "a();\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "type", "file": "src/app.js", "title": "t1", "code": "function go() {\n  b();\n}" },
+        { "kind": "type", "file": "src/app.js", "title": "t2", "anchor": "function go() {", "code": "  c();" },
+        { "kind": "delete_code", "file": "src/app.js", "title": "t3", "code": "  b();" }
+      ] },
+      "errors": [] },
+
+    { "name": "matching ignores whitespace and CRLF",
+      "files": { "src/app.js": "const  x = 1 ;\r\nfunction run()  {\r\n  return x;\r\n}\r\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "delete_code", "file": "src/app.js", "title": "t1", "code": "const x = 1;" },
+        { "kind": "type", "file": "src/app.js", "title": "t2", "anchor": "function run() {", "code": "  x();" }
+      ] },
+      "errors": [] },
+
+    { "name": "Windows-style relative path",
+      "files": { "src/app.js": "a();\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "type", "file": "src\\app.js", "title": "t", "code": "b();" }
+      ] },
+      "errors": [] },
+
+    { "name": "create_file on an existing file",
+      "files": { "src/app.js": "a();\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "create_file", "file": "src/app.js", "title": "Duplicate create" }
+      ] },
+      "errors": [ "Step 1 (create_file src/app.js): file already exists. Use \"type\" steps to add to it instead of create_file." ] },
+
+    { "name": "delete_file on a missing file",
+      "files": {},
+      "plan": { "summary": "s", "steps": [
+        { "kind": "delete_file", "file": "src/gone.js", "title": "Delete" }
+      ] },
+      "errors": [ "Step 1 (delete_file src/gone.js): file does not exist." ] },
+
+    { "name": "code to delete is not in the file",
+      "files": { "src/app.js": "a();\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "delete_code", "file": "src/app.js", "title": "Delete missing", "code": "\n  say(\"hi\");\n  other();" }
+      ] },
+      "errors": [ "Step 1 (delete_code src/app.js): code to delete was not found in the file (copy it verbatim from the current content). First line: \"say(\\\"hi\\\");\"" ] },
+
+    { "name": "anchor line is not in the file",
+      "files": { "src/app.js": "a();\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "type", "file": "src/app.js", "title": "Bad anchor", "anchor": "  void Missing(\"x\") {", "code": "x();" }
+      ] },
+      "errors": [ "Step 1 (type src/app.js): anchor line not found: \"void Missing(\\\"x\\\") {\". Copy one complete existing line exactly, or use null." ] },
+
+    { "name": "typing into a file that does not exist yet",
+      "files": {},
+      "plan": { "summary": "s", "steps": [
+        { "kind": "type", "file": "src/new.js", "title": "t", "code": "b();" }
+      ] },
+      "errors": [ "Step 1 (type src/new.js): file does not exist. Add a create_file step before it." ] },
+
+    { "name": "a deleted file cannot be edited afterwards",
+      "files": { "src/old.js": "a();\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "delete_file", "file": "src/old.js", "title": "Delete" },
+        { "kind": "delete_code", "file": "src/old.js", "title": "Edit", "code": "a();" }
+      ] },
+      "errors": [ "Step 2 (delete_code src/old.js): file does not exist. Add a create_file step before it." ] },
+
+    { "name": "a step without a file needs an open file",
+      "files": { "src/app.js": "a();\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "type", "title": "t", "code": "b();" }
+      ] },
+      "errors": [ "Step 1 (type): \"file\" is required (and project_root must be an absolute path)." ] },
+
+    { "name": "every problem is reported, in step order",
+      "files": { "src/app.js": "const items = [3, 1, 2];\nconsole.log(items);\n" },
+      "plan": { "summary": "s", "steps": [
+        { "kind": "delete_code", "file": "src/app.js", "title": "x", "code": "const missing = 1;" },
+        { "kind": "type", "file": "src/app.js", "title": "y", "anchor": "missing line", "code": "a();" },
+        { "kind": "type", "file": "src/new.js", "title": "z", "code": "b();" }
+      ] },
+      "errors": [
+        "Step 1 (delete_code src/app.js): code to delete was not found in the file (copy it verbatim from the current content). First line: \"const missing = 1;\"",
+        "Step 2 (type src/app.js): anchor line not found: \"missing line\". Copy one complete existing line exactly, or use null.",
+        "Step 3 (type src/new.js): file does not exist. Add a create_file step before it."
+      ] }
+  ]
+}

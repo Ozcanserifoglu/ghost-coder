@@ -1,0 +1,7 @@
+---
+name: Neon
+body: #67e8f9
+shade: #22d3ee
+eyes: #0c0b16
+mouth: #ff2a6d
+---

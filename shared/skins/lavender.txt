@@ -1,0 +1,6 @@
+---
+name: Lavender
+body: #c4b5fd
+shade: #a78bfa
+eyes: #1e1b4b
+---

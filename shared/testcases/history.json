@@ -1,0 +1,65 @@
+{
+  "_comment": "Recent plans (~/.ghost-coder/history.json). Both editors run these (test/shared.test.js, SharedCaseTests.cs). Each editor also checks that only the newest 30 are kept.",
+  "parse": [
+    {
+      "name": "bad entries are dropped, fields are cleaned",
+      "text": "{\"version\":1,\"plans\":[{\"id\":\"a\",\"at\":5,\"root\":\"C:\\\\p\",\"task\":\"t\",\"summary\":\"s\",\"agent\":\"Claude Code\",\"outcome\":\"finished\",\"done\":9,\"steps\":[{\"kind\":\"type\",\"file\":\"a.js\",\"title\":\"T\",\"code\":\"x();\",\"extra\":1},{\"kind\":\"bogus\",\"file\":\"b.js\"}]},{\"id\":\"\",\"steps\":[{\"kind\":\"type\",\"file\":\"a.js\"}]},{\"id\":\"c\",\"steps\":[]},\"nope\",{\"id\":\"d\",\"outcome\":\"weird\",\"steps\":[{\"kind\":\"delete_file\",\"file\":\"old.js\"}]}]}",
+      "expect": {
+        "version": 1,
+        "plans": [
+          { "id": "a", "at": 5, "root": "C:\\p", "task": "t", "summary": "s", "agent": "Claude Code", "outcome": "finished", "done": 1,
+            "steps": [{ "kind": "type", "file": "a.js", "title": "T", "explanation": "", "anchor": "", "code": "x();" }] },
+          { "id": "d", "at": 0, "root": "", "task": "", "summary": "", "agent": "api", "outcome": "stopped", "done": 0,
+            "steps": [{ "kind": "delete_file", "file": "old.js", "title": "", "explanation": "", "anchor": "", "code": "" }] }
+        ]
+      }
+    },
+    { "name": "not JSON: an empty history", "text": "{oops", "expect": { "version": 1, "plans": [] } }
+  ],
+  "add": [
+    {
+      "name": "newest on top; the same id replaces the old entry",
+      "plans": [
+        { "id": "a", "at": 1, "root": "/p", "task": "", "summary": "old", "agent": "api", "outcome": "stopped", "done": 0, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "" }] },
+        { "id": "b", "at": 2, "root": "/p", "task": "", "summary": "b", "agent": "api", "outcome": "finished", "done": 1, "steps": [{ "kind": "type", "file": "b.js", "title": "", "explanation": "", "anchor": "", "code": "" }] }
+      ],
+      "add": { "id": "a", "at": 3, "root": "/p", "task": "again", "summary": "new", "agent": "codex-mcp-client", "outcome": "finished", "done": 1, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "y();" }] },
+      "expect": ["a", "b"],
+      "expectFirstSummary": "new"
+    },
+    {
+      "name": "a plan without steps is not kept",
+      "plans": [],
+      "add": { "id": "z", "steps": [] },
+      "expect": []
+    }
+  ],
+  "message": [
+    {
+      "name": "project name, and whether this window can start it again (case-insensitive paths)",
+      "caseInsensitive": true,
+      "openRoots": ["C:\\Users\\me\\Proj"],
+      "plans": [
+        { "id": "a", "at": 7, "root": "c:\\users\\me\\proj\\", "task": "sort", "summary": "s", "agent": "Claude Code", "outcome": "finished", "done": 2, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "" }, { "kind": "type", "file": "b.js", "title": "", "explanation": "", "anchor": "", "code": "" }] },
+        { "id": "b", "at": 6, "root": "C:\\Users\\me\\Proj\\sub", "task": "", "summary": "x", "agent": "api", "outcome": "stopped", "done": 0, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "" }] },
+        { "id": "c", "at": 5, "root": "C:\\Users\\me\\Project2", "task": "", "summary": "y", "agent": "api", "outcome": "finished", "done": 1, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "" }] }
+      ],
+      "expect": [
+        { "id": "a", "at": 7, "task": "sort", "summary": "s", "agent": "Claude Code", "outcome": "finished", "steps": 2, "done": 2, "project": "proj", "here": true },
+        { "id": "b", "at": 6, "task": "", "summary": "x", "agent": "api", "outcome": "stopped", "steps": 1, "done": 0, "project": "sub", "here": true },
+        { "id": "c", "at": 5, "task": "", "summary": "y", "agent": "api", "outcome": "finished", "steps": 1, "done": 1, "project": "Project2", "here": false }
+      ]
+    },
+    {
+      "name": "case-sensitive paths",
+      "caseInsensitive": false,
+      "openRoots": ["/home/me/proj"],
+      "plans": [
+        { "id": "a", "at": 1, "root": "/home/me/Proj", "task": "", "summary": "", "agent": "api", "outcome": "finished", "done": 1, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "" }] }
+      ],
+      "expect": [
+        { "id": "a", "at": 1, "task": "", "summary": "", "agent": "api", "outcome": "finished", "steps": 1, "done": 1, "project": "Proj", "here": false }
+      ]
+    }
+  ]
+}

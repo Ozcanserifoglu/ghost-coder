@@ -1,0 +1,107 @@
+{
+  "_comment": "Agent plan limits (the panel's usage message). claude: the text of `claude -p /usage`; codex: lines of a Codex session log, read at `now` (seconds); agy: the output of `agy -p /usage --output-format json`, read at `nowMs`. Both hosts run these (test/shared.test.js, SharedCaseTests.cs).",
+  "claude": [
+    {
+      "name": "subscription: session and week",
+      "text": "You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 49% used · resets Oct 21, 6:10pm (Europe/Istanbul)\nCurrent week (all models): 33% used · resets Oct 27, 8pm (Europe/Istanbul)\n\nWhat's contributing to your limits usage?\nLast 24h · 860 requests · 4 sessions\n  92%  Start fresh when you switch tasks · run /clear\n",
+      "expect": { "session": { "used": 49, "resets": "Oct 21, 6:10pm" }, "week": { "used": 33, "resets": "Oct 27, 8pm" } }
+    },
+    {
+      "name": "CRLF, decimals, no reset time, a per-model week line is not the week",
+      "text": "Current session: 12.5% used\r\nCurrent week (Sonnet only): 80% used · resets Oct 27, 8pm\r\nCurrent week (all models): 0% used · resets Oct 27, 8pm\r\n",
+      "expect": { "session": { "used": 12.5, "resets": null }, "week": { "used": 0, "resets": "Oct 27, 8pm" } }
+    },
+    {
+      "name": "over 100 is shown as 100",
+      "text": "Current session: 104% used · resets Oct 21, 6:10pm\n",
+      "expect": { "session": { "used": 100, "resets": "Oct 21, 6:10pm" }, "week": null }
+    },
+    {
+      "name": "an API key has no plan limits",
+      "text": "You are currently using an API key. Usage limits do not apply.\n",
+      "expect": null
+    },
+    {
+      "name": "not the /usage screen at all",
+      "text": "I can't run /usage from here; type it in an interactive session.\n",
+      "expect": null
+    }
+  ],
+  "codex": [
+    {
+      "name": "weekly window only (primary is the week)",
+      "now": 1786000000,
+      "lines": [
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":13.0,\"window_minutes\":10080,\"resets_at\":1786183973},\"secondary\":null}}}"
+      ],
+      "expect": { "session": null, "week": { "used": 13, "resetsAt": 1786183973000 } }
+    },
+    {
+      "name": "5-hour and weekly windows; the last event wins; null rate_limits are skipped",
+      "now": 1786000000,
+      "lines": [
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":5,\"window_minutes\":300,\"resets_at\":1786010000},\"secondary\":{\"used_percent\":1,\"window_minutes\":10080,\"resets_at\":1786500000}}}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\"}}",
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":40.5,\"window_minutes\":300,\"resets_at\":1786010000},\"secondary\":{\"used_percent\":20,\"window_minutes\":10080,\"resets_at\":1786500000}}}}",
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":null}}",
+        "not json at all"
+      ],
+      "expect": { "session": { "used": 40.5, "resetsAt": 1786010000000 }, "week": { "used": 20, "resetsAt": 1786500000000 } }
+    },
+    {
+      "name": "a window whose reset time has passed is empty again",
+      "now": 1786020000,
+      "lines": [
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":40,\"window_minutes\":300,\"resets_at\":1786010000},\"secondary\":{\"used_percent\":20,\"window_minutes\":10080,\"resets_at\":1786500000}}}}"
+      ],
+      "expect": { "session": { "used": 0, "resetsAt": null }, "week": { "used": 20, "resetsAt": 1786500000000 } }
+    },
+    {
+      "name": "no limits in the log",
+      "now": 1786000000,
+      "lines": [
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"x\"}}"
+      ],
+      "expect": null
+    }
+  ],
+  "agy": [
+    {
+      "name": "two model groups, both used up (real output, shortened)",
+      "nowMs": 1792584000000,
+      "text": "{\"conversation_id\":\"\",\"status\":\"SUCCESS\",\"response\":\"Gemini Models\\tWeekly Limit Remaining\\t0%\\n\",\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"description\":\"Within each group, models share a weekly limit.\",\"groups\":[{\"name\":\"Gemini Models\",\"description\":\"Models within this group: Gemini Flash, Gemini Pro\",\"buckets\":[{\"id\":\"gemini-weekly\",\"name\":\"Weekly Limit Remaining\",\"window\":\"weekly\",\"remaining_fraction\":0,\"reset_time\":\"2026-10-26T18:56:22Z\"}]},{\"name\":\"Claude and GPT models\",\"buckets\":[{\"id\":\"3p-weekly\",\"name\":\"Weekly Limit Remaining\",\"window\":\"weekly\",\"remaining_fraction\":0,\"reset_time\":\"2026-10-26T19:51:44Z\"}]}]}}}\n",
+      "expect": { "session": null, "week": null, "groups": [
+        { "name": "Gemini Models", "session": null, "week": { "used": 100, "resetsAt": 1793040982000 } },
+        { "name": "Claude and GPT models", "session": null, "week": { "used": 100, "resetsAt": 1793044304000 } }
+      ] }
+    },
+    {
+      "name": "a line before the JSON, a shorter window is the session, one decimal, a passed reset is empty, bad buckets skipped",
+      "nowMs": 1792584000000,
+      "text": "Checking for updates...\r\n{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"5h\",\"remaining_fraction\":0.675,\"reset_time\":\"2026-10-21T20:00:00Z\"},{\"window\":\"weekly\",\"remaining_fraction\":0.123,\"reset_time\":\"2026-10-21T08:00:00Z\"},{\"window\":\"weekly\",\"remaining_fraction\":\"half\"}]},{\"name\":\"Empty\",\"buckets\":[]}]}}}\r\n",
+      "expect": { "session": null, "week": null, "groups": [
+        { "name": "Gemini Models", "session": { "used": 32.5, "resetsAt": 1792612800000 }, "week": { "used": 0, "resetsAt": null } }
+      ] }
+    },
+    {
+      "name": "no reset time, more than all remaining is 0 %",
+      "nowMs": 1792584000000,
+      "text": "{\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"G\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":1.5}]}]}}}",
+      "expect": { "session": null, "week": null, "groups": [
+        { "name": "G", "session": null, "week": { "used": 0, "resetsAt": null } }
+      ] }
+    },
+    {
+      "name": "no groups (e.g. an API key)",
+      "nowMs": 1792584000000,
+      "text": "{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[]}}}",
+      "expect": null
+    },
+    {
+      "name": "not the usage command, or not JSON",
+      "nowMs": 1792584000000,
+      "text": "{\"status\":\"SUCCESS\",\"response\":\"Hello\",\"command\":null}\nError: not signed in\n",
+      "expect": null
+    }
+  ]
+}

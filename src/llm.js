@@ -1,42 +1,27 @@
 'use strict';
 
-// Plan rules: used by both the direct API mode and the Cursor Agent mode.
-const planRules = (language, agent) => `Every step has "kind", "file", "title" and "explanation", plus kind-specific fields:
-- {"kind": "type",        "file": ..., "anchor": null or "existing line", "code": "code the user types"}
-- {"kind": "delete_code", "file": ..., "code": "existing code the user deletes, copied verbatim"}
-- {"kind": "create_file", "file": "path/of/new/file"}   (the user creates an EMPTY file; its content comes in following "type" steps)
-- {"kind": "delete_file", "file": "path/of/file"}
+const fs = require('fs');
+const path = require('path');
 
-Fields:
-- "file": ${agent
-    ? 'path relative to project_root (or an absolute path). Always set it.'
-    : 'path relative to the project root, written exactly like the paths in the project file list; null means the currently open file.'}
-- "title": very short step title (in ${language}).
-- "explanation": 1-3 sentences: what this step does and why; teach the concept (in ${language}).
+// Prompt templates are shared with the Visual Studio extension (shared/prompts). {{name}} placeholders are
+// filled in one pass, so a value (e.g. the language setting) is never expanded again.
+const PROMPTS = path.join(__dirname, '..', 'shared', 'prompts');
+const readPrompt = (f) => fs.readFileSync(path.join(PROMPTS, f), 'utf8').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+const RULES = readPrompt('plan-rules.md');
+const SYSTEM = readPrompt('system.md');
+const VARIANTS = JSON.parse(readPrompt('variants.json'));
 
-Rules:
-- Order steps the way an experienced developer would actually work, not top-to-bottom. E.g. create and write a new module before importing it; imports first, then a skeleton/signature with its closing brace, then the body, then usages.
-- "type" steps are small: 1-12 lines. Prefer more, smaller steps.
-- To MODIFY existing code: a "delete_code" step for the old lines, immediately followed by a "type" step with "anchor": null in the same file. That code is typed exactly where the deleted code was.
-- "delete_code": delete whole lines or whole blocks, never a fragment inside a line. Copy the lines verbatim from the current file content; choose text that is unique in the file. Keep deletions minimal: never delete and retype lines that stay the same.
-- "anchor" decides where a "type" step goes:
-  - null: if it is the first edit in that file, ${agent ? 'at the end of the file' : "at the user's cursor (open file) or at the end of the file (any other file, including newly created ones)"}; otherwise right after the previous step's code in that file (or where code was just deleted).
-  - otherwise: copy one COMPLETE existing line exactly (from the file, or a line typed in an earlier step). The code is typed on a new line right after that line. Pick a unique line.
-- Use "create_file" / "delete_file" only when the task really needs it. A "type" step must never target a file that does not exist yet and was not created by an earlier "create_file" step.
-- "code" must be syntactically correct, follow the file's existing style, use ABSOLUTE indentation (include the leading spaces the line will have in the file), and must not repeat the anchor line.
-- Do not put comments in "code" that merely restate the explanation.`;
-
-const SYSTEM_PROMPT = (language) => `You are a coding tutor embedded in a code editor. The user describes a task.
-You find the correct solution, but you DO NOT apply it. Instead you produce a step-by-step plan that the USER carries out by hand:
-they type every line themselves (your code is shown to them as ghost text), and they also create files, delete files and delete code themselves.
-
-Respond with ONLY a JSON object, no markdown fences, in this shape:
-{
-  "summary": "short explanation of the approach and why (in ${language})",
-  "steps": [ ...steps... ]
+function renderPrompt(template, vars) {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, k) => {
+    if (!Object.prototype.hasOwnProperty.call(vars, k)) throw new Error(`Unknown prompt placeholder: {{${k}}}`);
+    return String(vars[k]);
+  });
 }
 
-${planRules(language, false)}`;
+// Plan rules: used by both the direct API mode and the Cursor Agent mode.
+const planRules = (language, agent) => renderPrompt(RULES, { language, ...VARIANTS[agent ? 'agent' : 'editor'] });
+
+const SYSTEM_PROMPT = (language) => renderPrompt(SYSTEM, { language, planRules: planRules(language, false) });
 
 function buildUserMessage({ fileName, languageId, text, cursorLine, selection, prompt, projectFiles = [], otherFiles = [] }) {
   const MAX = 120000;
@@ -131,4 +116,4 @@ function normalizePlan(input) {
   return plan;
 }
 
-module.exports = { SYSTEM_PROMPT, planRules, buildUserMessage, callClaude, parsePlan, normalizePlan };
+module.exports = { SYSTEM_PROMPT, planRules, renderPrompt, buildUserMessage, callClaude, parsePlan, normalizePlan };

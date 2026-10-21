@@ -149,7 +149,7 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   // A plan for another window's project is rejected with a pointer
   r = await call('ghost_coder_start', { project_root: '/other-project', summary: 's', steps: [{ kind: 'type', file: 'a.js', title: 't', code: 'x();' }] });
   assert.strictEqual(r.isError, true);
-  assert.ok(/another Cursor window/.test(r.content[0].text), r.content[0].text);
+  assert.ok(/another editor window/.test(r.content[0].text), r.content[0].text);
 
   // Window focus re-registers (self-heal), and still exactly one registration
   cursorApi.servers.length = 0; // Cursor "forgot" us

@@ -1,9 +1,11 @@
 'use strict';
 
-// Cursor Agent integration:
+// Agent integration:
 //  - Starts a small local MCP server and connects it to Cursor (via the mcp.json bridge, see bridge.js).
 //  - Adds a rule telling the agent "don't edit files yourself, send the plan to the ghost_coder_start tool".
 //  - Validates incoming plans against the real files; on problems it returns them to the agent to fix.
+//  - Outside Cursor (opt-in, ghostCoder.externalAgents): only the server, the window registry and the bridge
+//    files; other agents (Claude Code, Codex, ...) reach it through the bridge (see agents.js). No rules, no mcp.json.
 
 const vscode = require('vscode');
 const fs = require('fs');
@@ -49,49 +51,15 @@ const preferredPort = () => 40000 + (parseInt(workspaceHash().slice(0, 6), 16) %
 
 const isCursor = () => !!vscode.cursor || /cursor/i.test(vscode.env.appName || '');
 const cfg = () => vscode.workspace.getConfiguration('ghostCoder');
+// Cursor keeps its own switch (on by default); everywhere else the agent server is opt-in.
+const MODE_SETTING = () => (isCursor() ? 'agentMode' : 'externalAgents');
 
 /* ------------------------------------------------------------------ */
 /* Tools                                                                */
 /* ------------------------------------------------------------------ */
 
-const STEP_SCHEMA = {
-  type: 'object',
-  properties: {
-    kind: { type: 'string', enum: ['type', 'delete_code', 'create_file', 'delete_file'] },
-    file: { type: 'string', description: 'Path relative to project_root (or absolute).' },
-    title: { type: 'string', description: 'Very short step title.' },
-    explanation: { type: 'string', description: '1-3 sentences: what this step does and why.' },
-    anchor: { type: 'string', description: 'type steps only: a complete existing line; the code is typed on a new line after it. Omit or leave empty for null.' },
-    code: { type: 'string', description: 'type: code the user types. delete_code: existing lines to delete, verbatim.' },
-  },
-  required: ['kind', 'file', 'title'],
-};
-
-const TOOLS = [
-  {
-    name: 'ghost_coder_start',
-    description:
-      'Ghost Coder: hand your solution to the user so they carry it out BY HAND in the editor. '
-      + 'The user types every line themselves (shown as ghost text, mistakes are highlighted), and they also delete code and create/delete files themselves. '
-      + 'Use this INSTEAD of editing files whenever the task needs code changes. Investigate first (read/search files), then send the full solution as ordered steps. '
-      + 'The plan is validated against the current files; if errors come back, fix the plan and call again. After a successful call do NOT edit any files.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        project_root: { type: 'string', description: 'Absolute path of the project root; step file paths are relative to it.' },
-        task: { type: 'string', description: "The user's request, in their words." },
-        summary: { type: 'string', description: 'Short explanation of the approach and why.' },
-        steps: { type: 'array', items: STEP_SCHEMA, minItems: 1 },
-      },
-      required: ['project_root', 'summary', 'steps'],
-    },
-  },
-  {
-    name: 'ghost_coder_status',
-    description: 'Ghost Coder: progress of the plan the user is typing (in_progress / finished / stopped_by_user / idle). Call it when the user says they are done, before verifying their work.',
-    inputSchema: { type: 'object', properties: { project_root: { type: 'string', description: 'Absolute path of the project root (optional).' } } },
-  },
-];
+// Tool definitions (including the plan step schema) are shared with the Visual Studio extension.
+const TOOLS = require('../shared/tools.json');
 
 async function readVirtual(uri) {
   const key = api.keyOf(uri);
@@ -161,7 +129,7 @@ async function validatePlan(plan, root, originUri) {
   return errors;
 }
 
-async function onStart(args) {
+async function onStart(args, call) {
   log(`ghost_coder_start: ${Array.isArray(args.steps) ? args.steps.length : 0} steps`);
   let plan;
   try {
@@ -175,7 +143,7 @@ async function onStart(args) {
     const mine = folders.some((f) => want === norm(f.uri.fsPath) || want.startsWith(norm(f.uri.fsPath) + path.sep));
     if (!mine) {
       return {
-        text: `This Ghost Coder server ("${SERVER_NAME}") belongs to another Cursor window (${folders.map((f) => f.uri.fsPath).join(', ')}). `
+        text: `This Ghost Coder server ("${SERVER_NAME}") belongs to another editor window (${folders.map((f) => f.uri.fsPath).join(', ')}). `
           + `Call ghost_coder_start on the Ghost Coder server of the window that has ${args.project_root} open.`,
         isError: true,
       };
@@ -204,6 +172,7 @@ async function onStart(args) {
     originUri: originUri || (firstFile ? api.resolveIn(root, firstFile) : null),
     viewColumn: active ? active.viewColumn : undefined,
     lastEnd: {},
+    agentName: (call && call.client) || 'mcp', // the agent's own name when it came through the bridge
   }).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: ${err.message || err}`));
 
   return {
@@ -315,7 +284,15 @@ const serverUrl = () => `http://127.0.0.1:${server.port}/mcp/${token}`;
 const workspaceFolderPaths = () => (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath).filter(Boolean);
 
 /** Tells the bridge where this window's server is. Rewritten on focus and folder changes. */
-async function writeRegistry() {
+let registryWrites = Promise.resolve();
+function writeRegistry() {
+  // One at a time: overlapping renames onto the same file can fail with EPERM on Windows.
+  const next = registryWrites.then(writeRegistryNow, writeRegistryNow);
+  registryWrites = next.catch(() => {});
+  return next;
+}
+
+async function writeRegistryNow() {
   if (!server) return;
   registryFile = path.join(GC_HOME(), 'windows', `${workspaceHash().slice(0, 12)}-${process.pid}.json`);
   const data = { pid: process.pid, port: server.port, token, folders: workspaceFolderPaths(), name: SERVER_NAME, updatedAt: Date.now() };
@@ -330,18 +307,41 @@ function removeRegistry() {
   registryFile = null;
 }
 
+// Every editor with Ghost Coder shares ~/.ghost-coder/bridge.js: an older version must not replace a newer one.
+const newerVersion = (a, b) => {
+  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+
+/** Copies the bridge and the tool definitions to ~/.ghost-coder (unless a newer Ghost Coder already did); returns the bridge path. */
+async function installBridgeFiles() {
+  const home = GC_HOME();
+  const bridgePath = path.join(home, 'bridge.js');
+  const versionFile = path.join(home, 'bridge.version');
+  const mine = ctx.extension ? ctx.extension.packageJSON.version : '0';
+  let installed = null;
+  try { installed = (await fs.promises.readFile(versionFile, 'utf8')).trim(); } catch (_) { /* first install */ }
+  if (installed && newerVersion(installed, mine) && fs.existsSync(bridgePath)) {
+    log(`Bridge ${installed} is newer than this extension (${mine}); keeping it`);
+    return bridgePath;
+  }
+  await writeFileAsync(bridgePath, await fs.promises.readFile(path.join(__dirname, 'bridge.js'), 'utf8'));
+  await writeFileAsync(path.join(home, 'tools.json'), JSON.stringify(TOOLS));
+  await writeFileAsync(versionFile, mine);
+  return bridgePath;
+}
+
+/** How an agent starts the bridge: this editor's own Electron binary runs it as plain Node, no separate Node install. */
+const bridgeEntry = (bridgePath) => ({ command: nodeBinary(), args: [bridgePath], env: { ELECTRON_RUN_AS_NODE: '1' } });
+
 /**
  * Installs the bridge and makes sure ~/.cursor/mcp.json points at it.
  * @param ask  whether we may ask the user (first time); returns true if the bridge entry is in place.
  */
 async function ensureBridge(ask) {
-  const home = GC_HOME();
-  const bridgePath = path.join(home, 'bridge.js');
-  await writeFileAsync(bridgePath, await fs.promises.readFile(path.join(__dirname, 'bridge.js'), 'utf8'));
-  await writeFileAsync(path.join(home, 'tools.json'), JSON.stringify(TOOLS));
-
-  // Cursor's own Electron binary runs the bridge as plain Node, so no separate Node install is needed.
-  const entry = { command: nodeBinary(), args: [bridgePath], env: { ELECTRON_RUN_AS_NODE: '1' } };
+  const entry = bridgeEntry(await installBridgeFiles());
   const file = MCP_JSON();
   let json = { mcpServers: {} };
   try {
@@ -387,14 +387,31 @@ async function ensureBridge(ask) {
 function nodeBinary() {
   try {
     if (process.platform === 'darwin' && vscode.env.appRoot) {
-      const macos = path.resolve(vscode.env.appRoot, '..', '..', 'MacOS');
-      const named = path.join(macos, vscode.env.appName || 'Cursor');
-      if (fs.existsSync(named)) return named;
-      const first = fs.readdirSync(macos).find((f) => !f.startsWith('.'));
-      if (first) return path.join(macos, first);
+      const found = macAppBinary(path.resolve(vscode.env.appRoot, '..', '..'), vscode.env.appName);
+      if (found) return found;
     }
   } catch (_) { /* fall back */ }
   return process.execPath;
+}
+
+/**
+ * The main binary of a macOS app from its Contents folder: Info.plist's CFBundleExecutable (VS Code's is "Code",
+ * not its app name), else the app name, else the first file in MacOS/. Null if there is none.
+ */
+function macAppBinary(contents, appName) {
+  const macos = path.join(contents, 'MacOS');
+  try {
+    const plist = fs.readFileSync(path.join(contents, 'Info.plist'), 'utf8');
+    const m = /<key>CFBundleExecutable<\/key>\s*<string>([^</]+)<\/string>/.exec(plist);
+    if (m && fs.existsSync(path.join(macos, m[1]))) return path.join(macos, m[1]);
+  } catch (_) { /* no (readable) plist */ }
+  const named = path.join(macos, appName || 'Cursor');
+  if (fs.existsSync(named)) return named;
+  try {
+    const first = fs.readdirSync(macos).find((f) => !f.startsWith('.'));
+    if (first) return path.join(macos, first);
+  } catch (_) { /* no MacOS folder */ }
+  return null;
 }
 
 function unregisterExtensionServers() {
@@ -452,6 +469,17 @@ async function enable(askForBridge = false) {
     log(`Local server listening on 127.0.0.1:${server.port}`);
   }
   await writeRegistry();
+  if (!isCursor()) {
+    // Other agents are connected from the panel (agents.js); here only the files their bridge runs.
+    try {
+      await installBridgeFiles();
+    } catch (err) {
+      log(`Bridge setup failed: ${err.message}`);
+    }
+    enabled = true;
+    notifyChange();
+    return;
+  }
   try {
     bridged = await ensureBridge(askForBridge);
   } catch (err) {
@@ -471,6 +499,7 @@ async function enable(askForBridge = false) {
   }
   await installRule();
   enabled = true;
+  notifyChange();
   updateStatus();
 }
 
@@ -491,9 +520,15 @@ async function disable() {
     await api.stopSession('agent mode turned off, session stopped.');
   }
   await closeServer();
-  await removeRules();
+  if (isCursor()) await removeRules();
   enabled = false;
+  notifyChange();
   updateStatus();
+}
+
+// The panel shows whether the agent server runs (its "host" message): tell the extension when that changes.
+function notifyChange() {
+  if (api && api.onAgentChange) api.onAgentChange();
 }
 
 function updateStatus() {
@@ -512,7 +547,6 @@ const serial = (fn) => { busy = busy.then(fn, fn); return busy; };
 function setup(context, extApi) {
   ctx = context;
   api = extApi;
-  if (!isCursor()) return;
 
   SERVER_NAME = `${SERVER_BASE}-${workspaceHash().slice(0, 6)}`;
   token = context.globalState.get(TOKEN_KEY);
@@ -523,21 +557,32 @@ function setup(context, extApi) {
 
   out = vscode.window.createOutputChannel('Ghost Coder');
   context.subscriptions.push(out);
-  statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  statusItem.command = 'ghostCoder.toggleAgentMode';
+  if (isCursor()) {
+    statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    statusItem.command = 'ghostCoder.toggleAgentMode';
+    context.subscriptions.push(statusItem);
+  }
 
   context.subscriptions.push(
-    statusItem,
     vscode.commands.registerCommand('ghostCoder.toggleAgentMode', async () => {
-      await cfg().update('agentMode', !cfg().get('agentMode'), vscode.ConfigurationTarget.Global);
+      const on = !cfg().get(MODE_SETTING());
+      await cfg().update(MODE_SETTING(), on, vscode.ConfigurationTarget.Global);
+      // Cursor shows it in the status bar; elsewhere there is no other sign that anything happened.
+      if (!isCursor()) {
+        vscode.window.showInformationMessage(on
+          ? 'Ghost Coder: agent mode ON. Connected agents (Claude Code, Codex, ...) can now send plans to this window; connect them in the panel\'s settings (Agents tab).'
+          : 'Ghost Coder: agent mode OFF.');
+      }
     }),
     vscode.commands.registerCommand('ghostCoder.reconnectAgent', () => serial(async () => {
       log('Reconnect requested');
       await closeServer();
       await enable(true);
-      vscode.window.showInformationMessage(bridged
-        ? 'Ghost Coder: agent connection restarted (via ~/.cursor/mcp.json). Tell the agent to continue.'
-        : `Ghost Coder: agent connection restarted ("${SERVER_NAME}"). Tell the agent to continue.`);
+      vscode.window.showInformationMessage(!isCursor()
+        ? 'Ghost Coder: agent connection restarted. Tell the agent to continue.'
+        : bridged
+          ? 'Ghost Coder: agent connection restarted (via ~/.cursor/mcp.json). Tell the agent to continue.'
+          : `Ghost Coder: agent connection restarted ("${SERVER_NAME}"). Tell the agent to continue.`);
     })),
     // Coming back to the window: refresh our registry entry (and the fallback registration).
     vscode.window.onDidChangeWindowState((st) => {
@@ -547,16 +592,20 @@ function setup(context, extApi) {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => { if (enabled) writeRegistry().catch(() => {}); }),
     vscode.commands.registerCommand('ghostCoder.writeProjectRule', async () => {
+      if (!isCursor()) {
+        vscode.window.showInformationMessage('Ghost Coder: the project rule is for Cursor Agent only.');
+        return;
+      }
       await writeProjectRules();
       vscode.window.showInformationMessage('Ghost Coder: rule written to the project as .cursor/rules/ghost-coder.mdc.');
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('ghostCoder.agentMode')) serial(() => (cfg().get('agentMode') ? enable(true) : disable()));
-      else if (e.affectsConfiguration('ghostCoder.explanationLanguage') && enabled) serial(installRule);
+      if (e.affectsConfiguration(`ghostCoder.${MODE_SETTING()}`)) serial(() => (cfg().get(MODE_SETTING()) ? enable(true) : disable()));
+      else if (e.affectsConfiguration('ghostCoder.explanationLanguage') && enabled && isCursor()) serial(installRule);
     }),
   );
 
-  if (cfg().get('agentMode')) serial(() => enable(true));
+  if (cfg().get(MODE_SETTING())) serial(() => enable(true));
   else updateStatus();
 }
 
@@ -565,7 +614,21 @@ async function teardown() {
   await closeServer();
 }
 
+/** "127.0.0.1:<port>" while agent mode is on and the server listens, otherwise null (shown in the panel). */
+const endpoint = () => (enabled && server ? `127.0.0.1:${server.port}` : null);
+
+/** For the panel's "Connect agents": installs the bridge files and returns how an agent runs the bridge. */
+async function bridgeCommand() {
+  return bridgeEntry(await installBridgeFiles());
+}
+
+/** Outside Cursor, connecting an agent turns the agent server on (ghostCoder.externalAgents) and waits for it. */
+async function enableExternal() {
+  if (!isCursor() && !cfg().get('externalAgents')) await cfg().update('externalAgents', true, vscode.ConfigurationTarget.Global);
+  await busy;
+}
+
 module.exports = {
-  setup, teardown, validatePlan,
-  _test: { onStart, onStatus, ruleContent, getServer: () => server, whenIdle: () => busy, isBridged: () => bridged },
+  setup, teardown, validatePlan, endpoint, bridgeCommand, enableExternal, nodeBinary,
+  _test: { onStart, onStatus, ruleContent, getServer: () => server, whenIdle: () => busy, isBridged: () => bridged, macAppBinary, newerVersion },
 };

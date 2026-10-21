@@ -1,0 +1,100 @@
+{
+  "normalize": [
+    { "name": "missing steps", "input": { "summary": "s" }, "error": "The plan has no steps." },
+    { "name": "empty steps", "input": { "summary": "s", "steps": [] }, "error": "The plan has no steps." },
+    { "name": "only steps without content", "input": { "summary": "s", "steps": [
+        { "kind": "type", "file": "a.js", "title": "t", "code": "  \n " },
+        { "kind": "create_file", "title": "no file" },
+        null
+      ] }, "error": "The plan has no valid steps." },
+
+    { "name": "all four kinds", "input": { "summary": "Approach", "steps": [
+        { "kind": "create_file", "file": "src/new.js", "title": "Create", "explanation": "Make the module." },
+        { "kind": "type", "file": "src/new.js", "title": "Write", "explanation": "e", "anchor": null, "code": "export const y = 2;" },
+        { "kind": "delete_code", "file": "src/app.js", "title": "Remove", "code": "const x = 1;" },
+        { "kind": "delete_file", "file": "src/old.js", "title": "Delete old" }
+      ] },
+      "expect": { "summary": "Approach", "steps": [
+        { "kind": "create_file", "file": "src/new.js", "title": "Create", "explanation": "Make the module.", "anchor": null, "code": "" },
+        { "kind": "type", "file": "src/new.js", "title": "Write", "explanation": "e", "anchor": null, "code": "export const y = 2;" },
+        { "kind": "delete_code", "file": "src/app.js", "title": "Remove", "explanation": "", "anchor": null, "code": "const x = 1;" },
+        { "kind": "delete_file", "file": "src/old.js", "title": "Delete old", "explanation": "", "anchor": null, "code": "" }
+      ] } },
+
+    { "name": "code: CRLF to LF, leading blank lines and trailing whitespace removed, indentation kept", "input": { "steps": [
+        { "kind": "type", "file": "a.js", "title": "t", "code": "\r\n\n  a();\r\n  b();  \n\n" }
+      ] },
+      "expect": { "summary": "", "steps": [
+        { "kind": "type", "file": "a.js", "title": "t", "explanation": "", "anchor": null, "code": "  a();\n  b();" }
+      ] } },
+
+    { "name": "unknown or differently cased kind becomes type", "input": { "summary": "s", "steps": [
+        { "kind": "write", "file": "a.js", "title": "t1", "code": "a();" },
+        { "kind": "DELETE_CODE", "file": "a.js", "title": "t2", "code": "b();" },
+        { "file": "a.js", "title": "t3", "code": "c();" }
+      ] },
+      "expect": { "summary": "s", "steps": [
+        { "kind": "type", "file": "a.js", "title": "t1", "explanation": "", "anchor": null, "code": "a();" },
+        { "kind": "type", "file": "a.js", "title": "t2", "explanation": "", "anchor": null, "code": "b();" },
+        { "kind": "type", "file": "a.js", "title": "t3", "explanation": "", "anchor": null, "code": "c();" }
+      ] } },
+
+    { "name": "missing titles are numbered by the step's original position", "input": { "summary": "s", "steps": [
+        { "kind": "type", "file": "a.js", "code": "" },
+        { "kind": "type", "file": "a.js", "code": "x();" },
+        { "kind": "type", "file": "a.js", "title": "", "code": "y();" }
+      ] },
+      "expect": { "summary": "s", "steps": [
+        { "kind": "type", "file": "a.js", "title": "Step 2", "explanation": "", "anchor": null, "code": "x();" },
+        { "kind": "type", "file": "a.js", "title": "Step 3", "explanation": "", "anchor": null, "code": "y();" }
+      ] } },
+
+    { "name": "non-object steps are skipped; an array counts as an (empty) step", "input": { "summary": "s", "steps": [
+        null, "text", 5, [],
+        { "kind": "type", "file": "a.js", "code": "x();" }
+      ] },
+      "expect": { "summary": "s", "steps": [
+        { "kind": "type", "file": "a.js", "title": "Step 2", "explanation": "", "anchor": null, "code": "x();" }
+      ] } },
+
+    { "name": "file is trimmed; empty file means the open file", "input": { "summary": "s", "steps": [
+        { "kind": "type", "file": "  src/a.js  ", "title": "t1", "code": "a();" },
+        { "kind": "type", "file": "   ", "title": "t2", "code": "b();" },
+        { "kind": "type", "title": "t3", "code": "c();" }
+      ] },
+      "expect": { "summary": "s", "steps": [
+        { "kind": "type", "file": "src/a.js", "title": "t1", "explanation": "", "anchor": null, "code": "a();" },
+        { "kind": "type", "file": null, "title": "t2", "explanation": "", "anchor": null, "code": "b();" },
+        { "kind": "type", "file": null, "title": "t3", "explanation": "", "anchor": null, "code": "c();" }
+      ] } },
+
+    { "name": "file steps without a file are dropped", "input": { "summary": "s", "steps": [
+        { "kind": "create_file", "file": "", "title": "c" },
+        { "kind": "delete_file", "title": "d" },
+        { "kind": "create_file", "file": "b.js", "title": "kept" }
+      ] },
+      "expect": { "summary": "s", "steps": [
+        { "kind": "create_file", "file": "b.js", "title": "kept", "explanation": "", "anchor": null, "code": "" }
+      ] } },
+
+    { "name": "anchor: kept verbatim on type steps, blank means null, ignored on other kinds", "input": { "summary": "s", "steps": [
+        { "kind": "type", "file": "a.js", "title": "t1", "anchor": "  function run() {  ", "code": "a();" },
+        { "kind": "type", "file": "a.js", "title": "t2", "anchor": "   ", "code": "b();" },
+        { "kind": "type", "file": "a.js", "title": "t3", "anchor": "", "code": "c();" },
+        { "kind": "delete_code", "file": "a.js", "title": "t4", "anchor": "function run() {", "code": "d();" }
+      ] },
+      "expect": { "summary": "s", "steps": [
+        { "kind": "type", "file": "a.js", "title": "t1", "explanation": "", "anchor": "  function run() {  ", "code": "a();" },
+        { "kind": "type", "file": "a.js", "title": "t2", "explanation": "", "anchor": null, "code": "b();" },
+        { "kind": "type", "file": "a.js", "title": "t3", "explanation": "", "anchor": null, "code": "c();" },
+        { "kind": "delete_code", "file": "a.js", "title": "t4", "explanation": "", "anchor": null, "code": "d();" }
+      ] } },
+
+    { "name": "title and explanation are kept as written", "input": { "summary": "  s  ", "steps": [
+        { "kind": "type", "file": "a.js", "title": "  Add a call  ", "explanation": " Calls a. ", "code": "a();" }
+      ] },
+      "expect": { "summary": "  s  ", "steps": [
+        { "kind": "type", "file": "a.js", "title": "  Add a call  ", "explanation": " Calls a. ", "anchor": null, "code": "a();" }
+      ] } }
+  ]
+}

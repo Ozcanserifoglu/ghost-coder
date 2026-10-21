@@ -1,0 +1,10 @@
+{
+  "agent": {
+    "file": "path relative to project_root (or an absolute path). Always set it.",
+    "firstEdit": "at the end of the file"
+  },
+  "editor": {
+    "file": "path relative to the project root, written exactly like the paths in the project file list; null means the currently open file.",
+    "firstEdit": "at the user's cursor (open file) or at the end of the file (any other file, including newly created ones)"
+  }
+}

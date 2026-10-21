@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { startMcpServer } = require('../src/mcp');
+const { startMcpServer, clientFromHeader } = require('../src/mcp');
 
 (async () => {
   const calls = [];
@@ -55,6 +55,30 @@ const { startMcpServer } = require('../src/mcp');
 
   r = await fetch(url);
   assert.strictEqual(r.status, 405);
+
+  // The bridge names the agent in X-Ghost-Client; handlers get it as call.client.
+  const seen = [];
+  const named = await startMcpServer({
+    token: 't', name: 'n', version: '1', tools: [],
+    handlers: { who: async (a, call) => { seen.push(call.client); return { text: 'ok' }; } },
+  });
+  const callWho = (headers) => fetch(`http://127.0.0.1:${named.port}/mcp/t`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'who' } }),
+  });
+  await callWho({ 'x-ghost-client': encodeURIComponent('Claude Code çğ') });
+  await callWho({});
+  assert.deepStrictEqual(seen, ['Claude Code çğ', null]);
+  await named.close();
+
+  assert.strictEqual(clientFromHeader(undefined), null);
+  assert.strictEqual(clientFromHeader('  '), null);
+  assert.strictEqual(clientFromHeader('%0A%09'), null);
+  assert.strictEqual(clientFromHeader('Gemini%20CLI'), 'Gemini CLI');
+  assert.strictEqual(clientFromHeader('a%00%1Bb'), 'ab');
+  assert.strictEqual(clientFromHeader('100%'), '100%', 'not percent-encoding: kept as is');
+  assert.strictEqual(clientFromHeader('x'.repeat(500)).length, 64);
 
   await srv.close();
   console.log('MCP tests passed ✓');

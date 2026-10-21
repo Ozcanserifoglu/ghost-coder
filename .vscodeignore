@@ -2,3 +2,5 @@ test/**
 .vscode/**
 *.vsix
 .gitignore
+visualstudio/**
+shared/testcases/**

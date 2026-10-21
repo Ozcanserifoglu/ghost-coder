@@ -1,0 +1,144 @@
+{
+  "session": [
+    { "name": "finished session with a skipped step and an idle pause",
+      "events": [
+        { "type": "start", "at": 0, "agent": "api" },
+        { "type": "input", "at": 1000 },
+        { "type": "input", "at": 2000 },
+        { "type": "mistake" },
+        { "type": "input", "at": 3000 },
+        { "type": "step", "skipped": false, "chars": 10, "lines": 2 },
+        { "type": "input", "at": 40000 },
+        { "type": "input", "at": 41000 },
+        { "type": "step", "skipped": true, "chars": 3, "lines": 0 },
+        { "type": "end", "at": 45000, "outcome": "finished" }
+      ],
+      "expect": { "agent": "api", "outcome": "finished", "steps": 2, "skippedSteps": 1, "chars": 13, "lines": 2, "mistakes": 1, "activeSeconds": 3, "seconds": 45 } },
+
+    { "name": "stopped before typing anything",
+      "events": [
+        { "type": "start", "at": 1000, "agent": "mcp" },
+        { "type": "end", "at": 6000, "outcome": "stopped" }
+      ],
+      "expect": { "agent": "mcp", "outcome": "stopped", "steps": 0, "skippedSteps": 0, "chars": 0, "lines": 0, "mistakes": 0, "activeSeconds": 0, "seconds": 5 } },
+
+    { "name": "a pause of exactly 30 seconds still counts as active",
+      "events": [
+        { "type": "start", "at": 0, "agent": "api" },
+        { "type": "input", "at": 0 },
+        { "type": "input", "at": 30000 },
+        { "type": "input", "at": 60001 },
+        { "type": "end", "at": 61000, "outcome": "stopped" }
+      ],
+      "expect": { "agent": "api", "outcome": "stopped", "steps": 0, "skippedSteps": 0, "chars": 0, "lines": 0, "mistakes": 0, "activeSeconds": 30, "seconds": 61 } },
+
+    { "name": "seconds are rounded down",
+      "events": [
+        { "type": "start", "at": 0, "agent": "api" },
+        { "type": "input", "at": 0 },
+        { "type": "input", "at": 2500 },
+        { "type": "end", "at": 2999, "outcome": "finished" }
+      ],
+      "expect": { "agent": "api", "outcome": "finished", "steps": 0, "skippedSteps": 0, "chars": 0, "lines": 0, "mistakes": 0, "activeSeconds": 2, "seconds": 2 } },
+
+    { "name": "events after the end are ignored",
+      "events": [
+        { "type": "start", "at": 0, "agent": "api" },
+        { "type": "step", "skipped": false, "chars": 4, "lines": 1 },
+        { "type": "end", "at": 1000, "outcome": "finished" },
+        { "type": "input", "at": 1500 },
+        { "type": "mistake" },
+        { "type": "step", "skipped": false, "chars": 9, "lines": 9 },
+        { "type": "end", "at": 9000, "outcome": "stopped" }
+      ],
+      "expect": { "agent": "api", "outcome": "finished", "steps": 1, "skippedSteps": 0, "chars": 4, "lines": 1, "mistakes": 0, "activeSeconds": 0, "seconds": 1 } }
+  ],
+
+  "stepCredit": [
+    { "name": "typed step: every non-whitespace character and non-blank line", "kind": "type", "code": "  a = 1;\n\n  b();", "typed": "  a = 1;\n\n  b();", "errorAt": null, "skipped": false, "expect": { "chars": 8, "lines": 2 } },
+    { "name": "skipped step: what was typed so far", "kind": "type", "code": "foo(bar);", "typed": "foo(b", "errorAt": null, "skipped": true, "expect": { "chars": 5, "lines": 0 } },
+    { "name": "skipped step: only up to the first mistake", "kind": "type", "code": "foo(bar);", "typed": "foo(x", "errorAt": 4, "skipped": true, "expect": { "chars": 4, "lines": 0 } },
+    { "name": "skipped step: whitespace is not counted", "kind": "type", "code": "let x = 1;", "typed": "let x =", "errorAt": null, "skipped": true, "expect": { "chars": 5, "lines": 0 } },
+    { "name": "skipped before typing", "kind": "type", "code": "foo();", "typed": null, "errorAt": null, "skipped": true, "expect": { "chars": 0, "lines": 0 } },
+    { "name": "delete_code earns nothing", "kind": "delete_code", "code": "old();", "typed": null, "errorAt": null, "skipped": false, "expect": { "chars": 0, "lines": 0 } },
+    { "name": "create_file earns nothing", "kind": "create_file", "code": "", "typed": null, "errorAt": null, "skipped": false, "expect": { "chars": 0, "lines": 0 } }
+  ],
+
+  "addSession": [
+    { "name": "first session of the day",
+      "days": {},
+      "day": "2026-10-21",
+      "summary": { "agent": "api", "outcome": "finished", "steps": 3, "skippedSteps": 1, "chars": 120, "lines": 6, "mistakes": 4, "activeSeconds": 90, "seconds": 300 },
+      "expect": { "2026-10-21": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 3, "skippedSteps": 1, "chars": 120, "lines": 6, "mistakes": 4, "activeSeconds": 90, "agents": { "api": 1 } } } },
+    { "name": "added to an existing day, other days untouched",
+      "days": {
+        "2026-10-20": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 1, "skippedSteps": 0, "chars": 5, "lines": 1, "mistakes": 0, "activeSeconds": 4, "agents": { "api": 1 } },
+        "2026-10-21": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 3, "skippedSteps": 1, "chars": 120, "lines": 6, "mistakes": 4, "activeSeconds": 90, "agents": { "api": 1 } }
+      },
+      "day": "2026-10-21",
+      "summary": { "agent": "mcp", "outcome": "stopped", "steps": 1, "skippedSteps": 0, "chars": 30, "lines": 2, "mistakes": 1, "activeSeconds": 20, "seconds": 60 },
+      "expect": {
+        "2026-10-20": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 1, "skippedSteps": 0, "chars": 5, "lines": 1, "mistakes": 0, "activeSeconds": 4, "agents": { "api": 1 } },
+        "2026-10-21": { "sessions": 2, "finished": 1, "stopped": 1, "steps": 4, "skippedSteps": 1, "chars": 150, "lines": 8, "mistakes": 5, "activeSeconds": 110, "agents": { "api": 1, "mcp": 1 } }
+      } }
+  ],
+
+  "prune": [
+    { "name": "keeps the last N days including today", "today": "2026-10-21", "keepDays": 7,
+      "days": ["2026-10-14", "2026-10-15", "2026-10-21", "2025-01-01"],
+      "expect": ["2026-10-15", "2026-10-21"] },
+    { "name": "across a month end (not a leap year)", "today": "2026-03-02", "keepDays": 3,
+      "days": ["2026-02-27", "2026-02-28", "2026-03-01", "2026-03-02"],
+      "expect": ["2026-02-28", "2026-03-01", "2026-03-02"] },
+    { "name": "future days (clock changes) are kept", "today": "2026-10-21", "keepDays": 2,
+      "days": ["2026-10-19", "2026-10-22"],
+      "expect": ["2026-10-22"] }
+  ],
+
+  "streak": [
+    { "name": "today and yesterday", "today": "2026-10-21", "activeDays": ["2026-10-21", "2026-10-20", "2026-10-18"], "expect": 2 },
+    { "name": "nothing yet today: the streak from yesterday is still alive", "today": "2026-10-21", "activeDays": ["2026-10-20", "2026-10-19"], "expect": 2 },
+    { "name": "broken streak", "today": "2026-10-21", "activeDays": ["2026-10-19"], "expect": 0 },
+    { "name": "across a month and a year end", "today": "2027-01-01", "activeDays": ["2027-01-01", "2026-12-31", "2026-12-30"], "expect": 3 },
+    { "name": "a day with sessions but nothing typed does not count", "today": "2026-10-21", "activeDays": ["2026-10-21"], "idleDays": ["2026-10-20"], "expect": 1 },
+    { "name": "no days", "today": "2026-10-21", "activeDays": [], "expect": 0 }
+  ],
+
+  "totals": [
+    { "name": "last 7 days, older days left out",
+      "today": "2026-10-21", "span": 7,
+      "days": {
+        "2026-10-14": { "sessions": 9, "finished": 9, "stopped": 0, "steps": 9, "skippedSteps": 0, "chars": 900, "lines": 90, "mistakes": 9, "activeSeconds": 900, "agents": { "api": 9 } },
+        "2026-10-15": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 2, "skippedSteps": 0, "chars": 95, "lines": 5, "mistakes": 5, "activeSeconds": 60, "agents": { "api": 1 } },
+        "2026-10-21": { "sessions": 2, "finished": 1, "stopped": 1, "steps": 4, "skippedSteps": 1, "chars": 285, "lines": 8, "mistakes": 15, "activeSeconds": 110, "agents": { "api": 1, "mcp": 1 } }
+      },
+      "expect": { "sessions": 3, "finished": 2, "stopped": 1, "steps": 6, "skippedSteps": 1, "chars": 380, "lines": 13, "mistakes": 20, "activeSeconds": 170, "agents": { "api": 2, "mcp": 1 }, "accuracy": 95 } },
+    { "name": "today only, nothing recorded", "today": "2026-10-21", "span": 1, "days": {},
+      "expect": { "sessions": 0, "finished": 0, "stopped": 0, "steps": 0, "skippedSteps": 0, "chars": 0, "lines": 0, "mistakes": 0, "activeSeconds": 0, "agents": {}, "accuracy": null } },
+    { "name": "accuracy is rounded half up (12.5% -> 13%)", "today": "2026-10-21", "span": 1,
+      "days": { "2026-10-21": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 1, "skippedSteps": 0, "chars": 1, "lines": 1, "mistakes": 7, "activeSeconds": 1, "agents": { "api": 1 } } },
+      "expect": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 1, "skippedSteps": 0, "chars": 1, "lines": 1, "mistakes": 7, "activeSeconds": 1, "agents": { "api": 1 }, "accuracy": 13 } }
+  ],
+
+  "message": [
+    { "name": "the panel's stats message: today, the last 7 days and the streak", "today": "2026-10-21",
+      "days": {
+        "2026-10-13": { "sessions": 5, "finished": 5, "stopped": 0, "steps": 5, "skippedSteps": 0, "chars": 500, "lines": 50, "mistakes": 0, "activeSeconds": 500, "agents": { "api": 5 } },
+        "2026-10-20": { "sessions": 1, "finished": 1, "stopped": 0, "steps": 2, "skippedSteps": 0, "chars": 60, "lines": 4, "mistakes": 4, "activeSeconds": 30, "agents": { "mcp": 1 } },
+        "2026-10-21": { "sessions": 2, "finished": 1, "stopped": 1, "steps": 3, "skippedSteps": 1, "chars": 40, "lines": 2, "mistakes": 0, "activeSeconds": 25, "agents": { "api": 2 } }
+      },
+      "expect": { "type": "stats",
+        "today": { "sessions": 2, "finished": 1, "stopped": 1, "steps": 3, "skippedSteps": 1, "chars": 40, "lines": 2, "mistakes": 0, "activeSeconds": 25, "agents": { "api": 2 }, "accuracy": 100 },
+        "week": { "sessions": 3, "finished": 2, "stopped": 1, "steps": 5, "skippedSteps": 1, "chars": 100, "lines": 6, "mistakes": 4, "activeSeconds": 55, "agents": { "api": 2, "mcp": 1 }, "accuracy": 96 },
+        "streak": 2 } }
+  ],
+  "parse": [
+    { "name": "empty object", "text": "{}", "expect": { "version": 1, "days": {} } },
+    { "name": "bad values are cleaned up, unknown fields dropped",
+      "text": "{\"version\":1,\"days\":{\"2026-10-21\":{\"sessions\":2,\"chars\":-5,\"lines\":\"x\",\"mistakes\":1.7,\"extra\":true,\"agents\":{\"api\":2,\"bad\":\"y\"}},\"not-a-day\":{\"sessions\":1}}}",
+      "expect": { "version": 1, "days": { "2026-10-21": { "sessions": 2, "finished": 0, "stopped": 0, "steps": 0, "skippedSteps": 0, "chars": 0, "lines": 0, "mistakes": 1, "activeSeconds": 0, "agents": { "api": 2 } } } } },
+    { "name": "not JSON", "text": "{\"version\":1,\"days\":", "error": "The stats file is not valid." },
+    { "name": "not an object", "text": "[1,2]", "error": "The stats file is not valid." },
+    { "name": "written by a newer version", "text": "{\"version\":2,\"days\":{}}", "error": "The stats file was written by a newer version of Ghost Coder." }
+  ]
+}

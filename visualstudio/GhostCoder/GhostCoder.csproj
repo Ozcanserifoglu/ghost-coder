@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>14</LangVersion>
+
+    <!-- VSIX settings -->
+    <VSSDKBuildToolsAutoSetup>true</VSSDKBuildToolsAutoSetup>
+    <GeneratePkgDefFile>true</GeneratePkgDefFile>
+    <UseWpf>true</UseWpf>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectCapability Include="CreateVsixContainer" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.9.820" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <!-- Compile-time only: devenv.exe redirects every WebView2 version to its own copy in PrivateAssemblies
+         (with WebView2Loader.dll next to it), so nothing of this package is shipped in the VSIX. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" ExcludeAssets="runtime;native;build;buildTransitive" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The shared web panel (also used by the VS Code extension), shipped as panel\ next to GhostCoder.dll. -->
+    <Content Include="..\..\shared\panel\panel.html;..\..\shared\panel\panel.css;..\..\shared\panel\panel.js;..\..\shared\panel\ghost.js">
+      <Link>panel\%(Filename)%(Extension)</Link>
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Ghost's built-in skins (shared/skins), shipped as skins\. -->
+    <Content Include="..\..\shared\skins\*.txt;..\..\shared\skins\README.md">
+      <Link>skins\%(Filename)%(Extension)</Link>
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GhostCoder.Core\GhostCoder.Core.csproj">
+      <IncludeOutputGroupsInVSIX>BuiltProjectOutputGroup;BuiltProjectOutputGroupDependencies</IncludeOutputGroupsInVSIX>
+    </ProjectReference>
+    <!-- Built first, not referenced: its files are shipped below. -->
+    <ProjectReference Include="..\GhostCoder.Bridge\GhostCoder.Bridge.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The agent bridge, shipped as bridge\; GhostCoderPackage copies it to ~/.ghost-coder/bridge/ for agent configs.
+         Listed by hand: the VSIX output groups drop Newtonsoft.Json (VS has its own, but a separate exe can't use it). -->
+    <Content Include="..\GhostCoder.Bridge\bin\$(Configuration)\net472\GhostCoder.Bridge.exe;..\GhostCoder.Bridge\bin\$(Configuration)\net472\GhostCoder.Bridge.exe.config;..\GhostCoder.Bridge\bin\$(Configuration)\net472\Newtonsoft.Json.dll">
+      <Link>bridge\%(Filename)%(Extension)</Link>
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <VSCTCompile Include="GhostCoderPackage.vsct">
+      <ResourceName>Menus.ctmenu</ResourceName>
+    </VSCTCompile>
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Design" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+</Project>

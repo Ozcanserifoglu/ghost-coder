@@ -1,0 +1,313 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using GhostCoder.Core.Models;
+using GhostCoder.Core.Session;
+
+namespace GhostCoder.Tests
+{
+    public class MockEditorHost : IGhostEditorHost
+    {
+        public Dictionary<string, string> Files = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
+        public List<string> Messages = new List<string>();
+        public string? ActiveFile;
+        public int CursorOffset;
+
+        public Task<bool> FileExistsAsync(string filePath) =>
+            Task.FromResult(Files.ContainsKey(filePath));
+
+        public Task<string?> GetDocumentTextAsync(string filePath) =>
+            Task.FromResult(Files.TryGetValue(filePath, out string? t) ? t : null);
+
+        public Task OpenFileAsync(string filePath, int? viewColumn = null)
+        {
+            ActiveFile = filePath;
+            if (!Files.ContainsKey(filePath)) Files[filePath] = "";
+            return Task.CompletedTask;
+        }
+
+        public Task SetSelectionAsync(string filePath, int offset, int length)
+        {
+            CursorOffset = offset;
+            return Task.CompletedTask;
+        }
+
+        public Task RevealRangeAsync(string filePath, int offset, int length) => Task.CompletedTask;
+
+        public virtual Task InsertTextAsync(string filePath, int offset, string text)
+        {
+            string current = Files.TryGetValue(filePath, out var c) ? c : "";
+            int safeOffset = System.Math.Min(offset, current.Length);
+            Files[filePath] = current.Substring(0, safeOffset) + text + current.Substring(safeOffset);
+            return Task.CompletedTask;
+        }
+
+        public virtual Task DeleteTextAsync(string filePath, int offset, int length)
+        {
+            string current = Files.TryGetValue(filePath, out var c) ? c : "";
+            if (offset < current.Length)
+            {
+                int safeLen = System.Math.Min(length, current.Length - offset);
+                Files[filePath] = current.Substring(0, offset) + current.Substring(offset + safeLen);
+            }
+            return Task.CompletedTask;
+        }
+
+        public virtual Task ReplaceTextAsync(string filePath, int offset, int length, string text)
+        {
+            string current = Files.TryGetValue(filePath, out var c) ? c : "";
+            int safeOffset = System.Math.Min(offset, current.Length);
+            int safeLen = System.Math.Min(length, current.Length - safeOffset);
+            Files[filePath] = current.Substring(0, safeOffset) + text + current.Substring(safeOffset + safeLen);
+            return Task.CompletedTask;
+        }
+
+        public Task ShowMessageAsync(string message, string level = "info")
+        {
+            Messages.Add(message);
+            return Task.CompletedTask;
+        }
+
+        public Task SetStatusBarMessageAsync(string message, int timeoutMs = 3000) => Task.CompletedTask;
+
+        public void RefreshDecorations() { }
+    }
+
+    /// <summary>
+    /// Behaves like the Visual Studio editor: every edit raises the document-changed
+    /// notification synchronously, from inside the edit call.
+    /// </summary>
+    public class ReentrantEditorHost : MockEditorHost
+    {
+        public GhostSession? Session;
+
+        public override async Task InsertTextAsync(string filePath, int offset, string text)
+        {
+            await base.InsertTextAsync(filePath, offset, text);
+            if (Session != null) await Session.OnDocumentChangedAsync(filePath, offset, 0, text);
+        }
+
+        public override async Task DeleteTextAsync(string filePath, int offset, int length)
+        {
+            await base.DeleteTextAsync(filePath, offset, length);
+            if (Session != null) await Session.OnDocumentChangedAsync(filePath, offset, length, "");
+        }
+
+        public override async Task ReplaceTextAsync(string filePath, int offset, int length, string text)
+        {
+            await base.ReplaceTextAsync(filePath, offset, length, text);
+            if (Session != null) await Session.OnDocumentChangedAsync(filePath, offset, length, text);
+        }
+    }
+
+    [TestClass]
+    public class SessionTests
+    {
+        [TestMethod]
+        public async Task TestSessionFlowAndAdvancement()
+        {
+            var host = new MockEditorHost();
+            string appFile = @"C:\Proj\app.js";
+            host.Files[appFile] = "const old = 1;\n";
+
+            var session = new GhostSession(host);
+
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.DeleteCode, File = "app.js", Title = "Delete old", Code = "const old = 1;" },
+                    new PlanStep { Kind = StepKind.Type, File = "app.js", Title = "Type new", Code = "const newCode = 2;" }
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj", appFile);
+            Assert.AreEqual(SessionState.InProgress, session.State);
+            Assert.AreEqual(0, session.CurrentStepIndex);
+
+            // 1. Delete code step: simulate user deleting it in editor
+            await host.DeleteTextAsync(appFile, 0, "const old = 1;\n".Length);
+            await session.OnDocumentChangedAsync(appFile, 0, "const old = 1;\n".Length, "");
+            Assert.AreEqual(1, session.CurrentStepIndex, "Should advance to step 2 after code deleted");
+
+            // 2. Type step: simulate user typing correctly
+            string codeToType = "const newCode = 2;";
+            int start = session.CurrentStepState!.Start;
+            await host.InsertTextAsync(appFile, start, codeToType);
+            await session.OnDocumentChangedAsync(appFile, start, 0, codeToType);
+
+            Assert.AreEqual(SessionState.Finished, session.State, "Session should be finished after typing last step");
+        }
+
+        [TestMethod]
+        public async Task DeleteCode_ChangeOutsideTheMarkedCode_IsOneMistakeUntilUndone()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\app.js";
+            string original = "const keep = 1;\nconst old = 2;\n";
+            host.Files[file] = original;
+            var session = new GhostSession(host);
+            await session.StartAsync(new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep> { new PlanStep { Kind = StepKind.DeleteCode, File = "app.js", Title = "Delete old", Code = "const old = 2;" } },
+            }, @"C:\Proj", file);
+            var cur = session.CurrentStepState!;
+
+            async Task Edit(int offset, int length, string text)
+            {
+                await host.ReplaceTextAsync(file, offset, length, text);
+                await session.OnDocumentChangedAsync(file, offset, length, text);
+            }
+
+            await Edit(0, 0, "  "); // whitespace outside: fine
+            Assert.IsFalse(cur.WrongPlaceWarning);
+            await Edit(2, 0, "x"); // "  xconst keep": a real change outside
+            Assert.IsTrue(cur.WrongPlaceWarning);
+            Assert.AreEqual(1, session.Stats.Errors);
+            await Edit(2, 1, "y");
+            Assert.AreEqual(1, session.Stats.Errors, "one mistake until it is undone");
+            await Edit(2, 1, ""); // back to what it was before the first wrong change
+            Assert.IsFalse(cur.WrongPlaceWarning, "undone");
+
+            await Edit(2, 0, "z");
+            int start = host.Files[file].IndexOf("const old", System.StringComparison.Ordinal);
+            await Edit(start, "const old = 2;\n".Length, "");
+            Assert.AreEqual(SessionState.Finished, session.State);
+            Assert.AreEqual(2, session.Stats.Errors);
+            Assert.IsTrue(host.Messages.Any(m => m.Contains("outside the red area")), "told when the step ends");
+        }
+
+        [TestMethod]
+        public async Task TestSkipStepSafety()
+        {
+            var host = new MockEditorHost();
+            string mathFile = @"C:\Proj\math.js";
+            host.Files[mathFile] = "exports.old = 1;\n";
+
+            var session = new GhostSession(host);
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.DeleteFile, File = "math.js", Title = "Delete math" }
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj");
+            Assert.AreEqual(0, session.CurrentStepIndex);
+
+            // Skip step on delete_file: MUST NOT delete the file on disk!
+            await session.SkipCurrentStepAsync();
+
+            Assert.IsTrue(host.Files.ContainsKey(mathFile), "Skip MUST NOT delete the file automatically");
+            Assert.AreEqual(SessionState.Finished, session.State);
+            Assert.AreEqual(1, session.Stats.Skipped);
+        }
+
+        [TestMethod]
+        public async Task SkipTypeStep_WithSynchronousEditorEvents_AdvancesExactlyOneStep()
+        {
+            var host = new ReentrantEditorHost();
+            string file = @"C:\Proj\app.js";
+            host.Files[file] = "";
+            var session = new GhostSession(host);
+            host.Session = session;
+
+            var plan = new Plan
+            {
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = file, Title = "a", Code = "const a = 1;" },
+                    new PlanStep { Kind = StepKind.Type, File = file, Title = "b", Code = "const b = 2;" }
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj");
+            await session.SkipCurrentStepAsync();
+
+            Assert.AreEqual(SessionState.InProgress, session.State, "Skipping step 1 must not also finish step 2");
+            Assert.AreEqual(1, session.CurrentStepIndex);
+            Assert.AreEqual(0, session.Stats.Errors, "The session's own edits must not be graded as typing");
+            StringAssert.StartsWith(host.Files[file], "const a = 1;\n");
+        }
+
+        [TestMethod]
+        public async Task SkipTypeStep_NextStepContinuesAfterSkippedCode()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\app.js";
+            host.Files[file] = "// top\n// bottom\n";
+            var session = new GhostSession(host);
+
+            var plan = new Plan
+            {
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = file, Title = "a", Anchor = "// top", Code = "const a = 1;" },
+                    new PlanStep { Kind = StepKind.Type, File = file, Title = "b", Code = "const b = 2;" }
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj");
+            await session.SkipCurrentStepAsync();
+            await session.SkipCurrentStepAsync();
+
+            Assert.AreEqual("// top\nconst a = 1;\nconst b = 2;\n// bottom\n", host.Files[file]);
+        }
+
+        [TestMethod]
+        public async Task TypeStep_InCrlfFile_UsesCrlfAndCorrectOffsets()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\A.cs";
+            host.Files[file] = "class A\r\n{\r\n}\r\n";
+            var session = new GhostSession(host);
+
+            var plan = new Plan
+            {
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = file, Title = "x", Anchor = "{", Code = "    int x;\n    int y;" }
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj");
+
+            Assert.AreEqual("class A\r\n{\r\n    \r\n}\r\n", host.Files[file]);
+            Assert.AreEqual("class A\r\n{\r\n    ".Length, session.CurrentStepState!.Start);
+
+            await session.SkipCurrentStepAsync();
+
+            Assert.AreEqual("class A\r\n{\r\n    int x;\r\n    int y;\r\n}\r\n", host.Files[file]);
+            Assert.AreEqual(SessionState.Finished, session.State);
+        }
+
+        [TestMethod]
+        public async Task Start_WithOriginCursor_FirstStepStartsAtCursor_AndStateIsResetBetweenSessions()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\app.js";
+            host.Files[file] = "line1\nline2\nline3\n";
+            var session = new GhostSession(host);
+
+            Plan MakePlan() => new Plan
+            {
+                Steps = new List<PlanStep> { new PlanStep { Kind = StepKind.Type, File = file, Title = "x", Code = "mid();" } }
+            };
+
+            await session.StartAsync(MakePlan(), @"C:\Proj", file, originCursorOffset: "line1".Length);
+            Assert.AreEqual("line1\n\nline2\nline3\n", host.Files[file]);
+            await session.StopAsync();
+
+            // A new session without a cursor must not reuse the previous session's position.
+            host.Files[file] = "line1\nline2\nline3\n";
+            await session.StartAsync(MakePlan(), @"C:\Proj", file);
+            Assert.AreEqual("line1\nline2\nline3\n", host.Files[file]);
+            Assert.AreEqual(host.Files[file].Length, session.CurrentStepState!.Start);
+        }
+    }
+}

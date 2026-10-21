@@ -1,0 +1,188 @@
+# Panel ⇄ editor protocol
+
+Messages are plain JSON objects with a `type` field. Unknown types and unknown fields are ignored on both
+sides, so a host may send more than this document lists and an older panel keeps working.
+
+Everything the panel displays that came from a plan (titles, explanations, code, paths, the prompt) is
+untrusted text from a model or an agent: the panel always escapes it and never interprets it as HTML.
+
+## Editor → panel
+
+### `host` — once after `ready`, and again whenever a setting changes
+```json
+{
+  "type": "host",
+  "name": "vscode",                 // "vscode" | "visualstudio"
+  "mcp": "127.0.0.1:52814",         // agent endpoint, or null when not running
+  "hasApiKey": true,                // an Anthropic API key is stored (direct mode)
+  "disableConflicting": true,       // IntelliSense / inline suggestions / auto brackets off during a session
+  "features": { "reveal": true },   // optional actions this host supports
+  "version": "0.7.0"                // optional: the extension's version, shown on the settings page
+}
+```
+`features.window: true` — the panel is the host's own small borderless window (Visual Studio), not a docked view: the
+panel draws its own card, a close button, lets the header drag the window and reports its height
+(`resizeWindow` / `dragWindow` / `closeWindow` below). Hosts without it never receive those messages.
+`features.compact: true` — the same compact, widget-like look in a docked view (the VS Code family's side bar), without
+the window behaviour. `features.window` implies it.
+
+### `state` — after `ready` and on every change of the session
+```json
+{
+  "type": "state",
+  "phase": "in_progress",           // "idle" | "preparing" | "in_progress" | "finished" | "stopped"
+  "prompt": "add a divide method",  // the user's task, may be empty (agent plans)
+  "summary": "…",                   // the plan's summary
+  "agent": "Claude Code",           // who made the plan: "api" (in the editor), the agent's clientInfo title/name
+                                    // passed on by the bridge, or "mcp" (an agent that did not name itself)
+  "stepIdx": 3,                     // index of the current step
+  "ghostMode": "line",              // "line" | "word" | "off"
+  "steps": [
+    { "kind": "type", "file": "src/calc.cs", "title": "…", "explanation": "…", "code": "…",
+      "done": false, "skipped": false }
+  ],
+  "progress": 12,                   // current "type" step: characters of `code` already typed correctly
+  "error": false,                   // current "type" step: the last typed character is wrong
+  "wrongPlace": false,              // current "delete_code" step: something outside the marked code changed
+  "result": { "secs": 412, "errors": 3, "skipped": 1 }   // only when phase is "finished"
+}
+```
+`kind` is one of `type`, `delete_code`, `create_file`, `delete_file`.
+
+### `stats` — after `ready`, after every session is saved, and when the panel becomes visible again
+The user's own typing from `~/.ghost-coder/stats.json` (shared by all editors; see `shared/README.md`).
+`today` and `week` (the last 7 days, today included) have the same fields:
+```json
+{
+  "type": "stats",
+  "today": { "sessions": 2, "finished": 1, "stopped": 1, "steps": 3, "skippedSteps": 1,
+             "chars": 40, "lines": 2, "mistakes": 0, "activeSeconds": 25,
+             "agents": { "api": 2 },      // sessions per plan source
+             "accuracy": 100 },            // % of chars / (chars + mistakes); null when nothing typed
+  "week": { "…": "…" },
+  "streak": 2                              // days in a row with typed code (today may still be empty)
+}
+```
+`chars` excludes whitespace and what a skip filled in. The panel shows nothing until the first `stats`.
+
+### `skins` — after `ready`, when the panel becomes visible again, and when a skin file or the setting changes
+Ghost's skins: the built-in ones (`shared/skins`, the default `classic` first) and the user's own
+(`~/.ghost-coder/skins`, one with a built-in id replaces it). The host only lists the files; the panel parses
+`text` with `Ghost.parseSkin` (format: `shared/skins/README.md`) and shows a broken file as a disabled card.
+`selected` comes from `~/.ghost-coder/settings.json` (`"skin"`), shared by all editors.
+```json
+{
+  "type": "skins",
+  "skins": [
+    { "id": "classic", "text": "---\nname: Classic\n---\n", "user": false },
+    { "id": "mine", "error": "larger than 8192 bytes", "user": true }
+  ],
+  "selected": "classic",
+  "theme": "cyberpunk"
+}
+```
+`theme` is the panel's colour theme from the same file (`"theme"`), or null for the default. The host only checks it is
+a valid id; the panel knows the themes (`oled` default, `cyberpunk`, `light`) and falls back to the default for any
+other value.
+
+### `agents` — after `ready`, when the panel becomes visible again, and after every `connectAgent` / `disconnectAgent`
+Which coding agents have Ghost Coder's bridge as their `ghost-coder` MCP server. Optional: a host that can't
+change agent configs never sends it, and the panel then hides the section. Visual Studio and the VS Code family
+send it (in Cursor, Cursor Agent itself keeps its own `~/.cursor/mcp.json` entry and is not in the list). Outside
+Cursor, `connectAgent` also turns the editor's agent server on (`ghostCoder.externalAgents`).
+```json
+{
+  "type": "agents",
+  "agents": [
+    { "id": "claude", "name": "Claude Code", "state": "connected", "file": "C:\\Users\\me\\.claude.json" },
+    { "id": "codex", "name": "Codex", "state": "off", "file": "…\\.codex\\config.toml",
+      "error": "config.toml defines ghost-coder in a form Ghost Coder can't edit safely. Change it by hand." }
+  ],
+  "busy": null                      // id of the agent being changed, or null
+}
+```
+`state`: `connected` (runs our bridge), `off` (no `ghost-coder` server), `different` (a `ghost-coder` server that
+runs something else; Connect replaces it), `missing` (agent not found; no button). `error` is the last problem
+with that agent, to show next to it.
+
+### `usage` — the plan limits of the agents that have a `ghost-coder` server (state `connected` or `different`)
+After `ready`, when the panel becomes visible again and every few minutes while it is. Optional: without it the panel
+shows nothing. The agent whose plan is running comes first.
+```json
+{
+  "type": "usage",
+  "agents": [
+    { "id": "claude", "name": "Claude Code",
+      "session": { "used": 49, "resets": "Oct 21, 6:10pm" },   // the rolling (~5 hour) window, or null
+      "week": { "used": 33, "resets": "Oct 27, 8pm" } },       // the weekly window, or null
+    { "id": "codex", "name": "Codex", "session": null, "week": { "used": 13, "resetsAt": 1786183973000 } },
+    { "id": "agy", "name": "Antigravity CLI", "session": null, "week": null,
+      "groups": [                                               // optional: limits shared by a group of models
+        { "name": "Gemini models", "session": null, "week": { "used": 100, "resetsAt": 1793040982000 } },
+        { "name": "Claude and GPT models", "session": null, "week": { "used": 40, "resetsAt": 1793044304000 } } ] },
+    { "id": "gemini", "name": "Gemini CLI", "unavailable": true }
+  ]
+}
+```
+`used` is a percentage (0–100). A window says when it resets either as `resetsAt` (ms since the epoch; the panel
+formats it) or as `resets` (text as the agent wrote it). `groups`: windows per model group, each shown under its
+name (the panel warns about them like the others). `unavailable`: the agent has no readable limits (Gemini CLI).
+`error`: reading them failed this time.
+Sources (the same in both hosts, `shared/testcases/usage.json`): Claude Code = the output of
+`claude -p /usage --output-format text --no-session-persistence` (no model call); Codex = the last `rate_limits` in
+its newest session log under `~/.codex/sessions` (a window whose reset time has passed counts as 0 %); Antigravity
+CLI and Antigravity = `agy -p /usage --output-format json` (no model call; `command.data.groups[].buckets[]`:
+used = 100 × (1 − `remaining_fraction`), `window` "weekly" is the week and any other the session, `reset_time` in
+ISO 8601; one account, so it runs once for both).
+
+### `history` — recent plans, after `ready`, when the panel becomes visible again and after a session ends
+The plans of ended sessions, newest first, from `~/.ghost-coder/history.json` (shared by both editors, the newest 30;
+rules in `shared/testcases/history.json`).
+```json
+{
+  "type": "history",
+  "plans": [
+    { "id": "9f2c…", "at": 1790000000000, "task": "sort the scores", "summary": "Adds a sort helper.",
+      "agent": "Claude Code", "outcome": "finished", "steps": 3, "done": 3,
+      "project": "gc-deneme",                 // the project folder's name
+      "here": true }                          // its project is open in this window: it can be started again here
+  ]
+}
+```
+
+### `error` — a problem the user should see (e.g. the plan could not be generated)
+```json
+{ "type": "error", "message": "Set your Anthropic API key first." }
+```
+
+### `focusTask` — put the cursor in the task box (Ctrl+Alt+G)
+```json
+{ "type": "focusTask" }
+```
+
+## Panel → editor
+
+| `type` | Extra fields | Meaning |
+|---|---|---|
+| `ready` | | The panel loaded; send `host` and `state`. |
+| `generate` | `task` | Ask the model for a plan for this task and start it. |
+| `cancel` | | Cancel the plan request in progress. |
+| `skip` | | Do the current step for the user (never deletes files). |
+| `stop` | | Stop the session. |
+| `mode` | | Cycle the hint mode (line → word → off). |
+| `check` | | The user says the current file step is done: check the file system now. |
+| `focusEditor` | | Bring the current step's file to the front. |
+| `copyPath` | | Copy the current step's file path. |
+| `reveal` | | Show the current step's file in the file tree (only if `features.reveal`). |
+| `saveApiKey` | `key` | Store the API key (empty string removes it). |
+| `setDisableConflicting` | `value` | Turn the conflicting-features switch on or off. |
+| `setSkin` | `id` | Save the chosen skin in `~/.ghost-coder/settings.json` (the panel already shows it). |
+| `openSkinsFolder` | | Open `~/.ghost-coder/skins` (created with its README if missing) in the file manager. |
+| `connectAgent` | `id` | Add (or replace) the `ghost-coder` server in that agent's config; answer with `agents`. |
+| `disconnectAgent` | `id` | Remove only our `ghost-coder` server from that agent's config; answer with `agents`. |
+| `setTheme` | `id` | Save the chosen theme in `~/.ghost-coder/settings.json` (`"theme"`; the panel already shows it). |
+| `resizeWindow` | `height`, `width` | The content's size in CSS px: size the window to it (only if `features.window`). The settings page asks for a wider window. |
+| `dragWindow` | | The left button went down on the header: start moving the window (only if `features.window`). |
+| `closeWindow` | | Hide the window; it keeps its state (only if `features.window`). |
+| `usageWarning` | `message` | A plan limit reached 90 % (once per window until it resets; the panel shows it as a banner too): show it where the user sees it while the panel is hidden (VS Code: a notification, Visual Studio: the status bar). |
+| `replay` | `id` | Start that recent plan again from the first step (only if `here`). The host checks it against the files as an agent's plan is checked; if it no longer fits (its changes are still there), answer with `error`. |

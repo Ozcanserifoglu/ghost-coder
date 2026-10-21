@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 'use strict';
 
-// Ghost Coder bridge: a stdio MCP server that Cursor launches from ~/.cursor/mcp.json.
+// Ghost Coder bridge: a stdio MCP server that Cursor launches from ~/.cursor/mcp.json (and other
+// agents, e.g. Claude Code or Codex, from their own config once connected in the panel).
 //
 // Why: MCP servers registered by extensions (vscode.cursor.mcp.registerServer) are discovered
 // by Cursor but tool calls can fail with "server not found" (a known Cursor bug). Servers from
 // mcp.json work reliably, so Cursor talks to this bridge, and the bridge forwards each call to
-// the Ghost Coder extension running in the right Cursor window.
+// the Ghost Coder extension running in the right editor window.
 //
 // Each window's extension writes ~/.ghost-coder/windows/<id>.json:
 //   { pid, port, token, folders: [absolute paths], updatedAt }
 // and the tool definitions to ~/.ghost-coder/tools.json.
 //
 // Self-contained on purpose: this file is copied to ~/.ghost-coder/bridge.js and run with
-// Cursor's own Electron binary (ELECTRON_RUN_AS_NODE=1), so it can't require anything local.
+// the editor's own Electron binary (ELECTRON_RUN_AS_NODE=1), so it can't require anything local.
 
 const fs = require('fs');
 const os = require('os');
@@ -23,6 +24,8 @@ const http = require('http');
 const HOME = process.env.GHOST_CODER_HOME || path.join(os.homedir(), '.ghost-coder');
 const WINDOWS_DIR = path.join(HOME, 'windows');
 const TOOLS_FILE = path.join(HOME, 'tools.json');
+// The agent's name from initialize, sent with each forwarded call so the editor can show and count it.
+let clientName = null;
 
 const caseInsensitive = process.platform === 'darwin' || process.platform === 'win32';
 const norm = (p) => {
@@ -56,7 +59,11 @@ function rpcToWindow(w, method, params) {
   return new Promise((resolve, reject) => {
     const req = http.request({
       host: '127.0.0.1', port: w.port, path: `/mcp/${w.token}`, method: 'POST',
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+      headers: {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(body),
+        ...(clientName ? { 'x-ghost-client': encodeURIComponent(clientName) } : {}),
+      },
       timeout: 60000,
     }, (res) => {
       let data = '';
@@ -97,8 +104,9 @@ function windowFor(ws, projectRoot) {
 async function callTool(name, args) {
   const ws = windows();
   if (!ws.length) {
-    return textResult('Ghost Coder is not running in any Cursor window (or its agent mode is off). '
-      + 'Ask the user to turn on "Ghost Agent" in the status bar or run "Ghost Coder: Reconnect agent", then try again. Do not edit files yourself.', true);
+    return textResult('Ghost Coder is not running in any editor window (or its agent mode is off). '
+      + 'Ask the user to open the project in an editor with Ghost Coder and turn agent mode on ("Ghost Agent" in Cursor\'s status bar, '
+      + 'the "ghostCoder.externalAgents" setting in other editors) or run "Ghost Coder: Reconnect agent", then try again. Do not edit files yourself.', true);
   }
   if (name === 'ghost_coder_status') {
     // Prefer a window with a session in progress, else the most recently active one.
@@ -119,8 +127,8 @@ async function callTool(name, args) {
   else if (ws.length === 1) target = ws[0];
   if (!target) {
     return textResult(args && args.project_root
-      ? `No Cursor window with Ghost Coder has ${args.project_root} open. Open windows: ${listFolders(ws)}. Ask the user to open that project (with Ghost Agent on) and try again.`
-      : `Several Cursor windows run Ghost Coder; set "project_root" to the absolute workspace path. Open windows: ${listFolders(ws)}.`, true);
+      ? `No editor window with Ghost Coder has ${args.project_root} open. Open windows: ${listFolders(ws)}. Ask the user to open that project (with agent mode on) and try again.`
+      : `Several editor windows run Ghost Coder; set "project_root" to the absolute workspace path. Open windows: ${listFolders(ws)}.`, true);
   }
   try {
     return await rpcToWindow(target, 'tools/call', { name, arguments: args || {} });
@@ -136,13 +144,19 @@ async function handle(m) {
   const reply = (result) => ({ jsonrpc: '2.0', id: m.id, result });
   const params = m.params || {};
   switch (m.method) {
-    case 'initialize':
+    case 'initialize': {
+      // The display title if the agent gives one (e.g. "Claude Code"), else its id (e.g. "codex-mcp-client").
+      const ci = params.clientInfo || {};
+      const n = [ci.title, ci.name].find((v) => typeof v === 'string' && v.trim()) || '';
+      // eslint-disable-next-line no-control-regex
+      clientName = n.trim().replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64).trim() || null;
       return reply({
         protocolVersion: params.protocolVersion || '2025-03-26',
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'ghost-coder', version: '1' },
         instructions: 'Use ghost_coder_start instead of editing files: the user types the solution themselves.',
       });
+    }
     case 'ping':
       return reply({});
     case 'tools/list':
