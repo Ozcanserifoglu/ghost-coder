@@ -1,0 +1,9 @@
+---
+name: Crown
+y: #fbbf24
+r: #f87171
+b: #60a5fa
+---
+....y..yy..y....
+....yyyyyyyy....
+....yrybbyry....

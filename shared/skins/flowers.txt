@@ -1,0 +1,9 @@
+---
+name: Flower crown
+top: -1
+g: #4ade80
+p: #f472b6
+y: #fde047
+---
+...p..y..p..y...
+..gggggggggggg..

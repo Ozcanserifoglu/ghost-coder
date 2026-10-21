@@ -1,0 +1,67 @@
+{
+  "_comment": "The user message of a plan request (Ctrl+Alt+G / Generate). input.textLines = { count, line }: that many copies of the line, joined by \\n. Both hosts run these (test/shared.test.js, SharedCaseTests.cs).",
+  "cases": [
+    {
+      "name": "project files, other open files, a selection",
+      "input": {
+        "fileName": "src/app.js",
+        "languageId": "javascript",
+        "text": "const a = 1;\nconsole.log(a);",
+        "cursorLine": 1,
+        "selection": "console.log(a);",
+        "prompt": "Print a twice.",
+        "projectFiles": [
+          "src/app.js",
+          "src/util.js"
+        ],
+        "otherFiles": [
+          {
+            "path": "src/util.js",
+            "text": "export const x = 2;"
+          },
+          {
+            "path": "README.md",
+            "text": "# Demo"
+          }
+        ]
+      },
+      "expect": "Project files (relative to project root):\nsrc/app.js\nsrc/util.js\n\n<other_open_file path=\"src/util.js\">\nexport const x = 2;\n</other_open_file>\n<other_open_file path=\"README.md\">\n# Demo\n</other_open_file>\nCurrently open file: src/app.js\nLanguage: javascript\nCursor is at line 2.\nSelected text:\n<selection>\nconsole.log(a);\n</selection>\n\n<file>\nconst a = 1;\nconsole.log(a);\n</file>\n\nTask:\nPrint a twice."
+    },
+    {
+      "name": "no project folder, no selection, CRLF text kept as it is",
+      "input": {
+        "fileName": "C:/tmp/scratch.cs",
+        "languageId": "csharp",
+        "text": "int a = 1;\r\nint b = 2;\r\n",
+        "cursorLine": 0,
+        "selection": "",
+        "prompt": "Add them.",
+        "projectFiles": [],
+        "otherFiles": []
+      },
+      "expect": "No project folder is open: only the current file is available, do not create or delete files.\n\nCurrently open file: C:/tmp/scratch.cs\nLanguage: csharp\nCursor is at line 1.\n\n<file>\nint a = 1;\r\nint b = 2;\r\n\n</file>\n\nTask:\nAdd them."
+    },
+    {
+      "name": "a big file is cut to 800 lines around the cursor",
+      "input": {
+        "fileName": "big.js",
+        "languageId": "javascript",
+        "textLines": {
+          "count": 3000,
+          "line": "const value = compute(input, options); // filler line"
+        },
+        "cursorLine": 2500,
+        "selection": "",
+        "prompt": "Fix it.",
+        "projectFiles": [
+          "big.js"
+        ],
+        "otherFiles": []
+      },
+      "expectContains": [
+        "(File truncated: showing lines 1701-3000 of 3000.)\n\n<file>\n"
+      ],
+      "expectFileLines": 1300
+    }
+  ]
+}

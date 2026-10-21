@@ -1,0 +1,11 @@
+---
+name: Viking
+top: -2
+h: #fef3c7
+g: #9ca3af
+d: #6b7280
+---
+h..............h
+hh...gggggg...hh
+.hh.gggggggg.hh.
+...dddddddddd...

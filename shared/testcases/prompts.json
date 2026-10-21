@@ -1,0 +1,18 @@
+{
+  "render": [
+    { "name": "placeholders are replaced", "template": "Write in {{language}}: {{file}}.", "vars": { "language": "Turkish", "file": "a.js" }, "expect": "Write in Turkish: a.js." },
+    { "name": "the same placeholder twice", "template": "{{x}} and {{x}}", "vars": { "x": "1" }, "expect": "1 and 1" },
+    { "name": "values are not expanded again", "template": "(in {{language}}) {{file}}", "vars": { "language": "{{file}}", "file": "f" }, "expect": "(in {{file}}) f" },
+    { "name": "JSON braces are left alone", "template": "{\n  \"summary\": \"{{s}}\"\n}", "vars": { "s": "ok" }, "expect": "{\n  \"summary\": \"ok\"\n}" },
+    { "name": "unknown placeholder", "template": "Hello {{nope}}", "vars": {}, "error": "Unknown prompt placeholder: {{nope}}" }
+  ],
+
+  "prompts": [
+    { "name": "system prompt (editor API mode)", "prompt": "system", "language": "Turkish",
+      "contains": ["You are a coding tutor", "(in Turkish)", "null means the currently open file", "at the user's cursor (open file)"],
+      "notContains": ["{{", "Always set it."] },
+    { "name": "plan rules for agents", "prompt": "agentRules", "language": "English",
+      "contains": ["Every step has", "(in English)", "path relative to project_root (or an absolute path). Always set it.", "first edit in that file, at the end of the file;"],
+      "notContains": ["{{", "You are a coding tutor", "at the user's cursor"] }
+  ]
+}

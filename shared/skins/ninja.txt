@@ -1,0 +1,9 @@
+---
+name: Ninja
+top: 3
+k: #18181b
+g: #a1a1aa
+---
+.kkkkkggggkkkkkk
+.kkkkkggggkkk.k.
+..............k.

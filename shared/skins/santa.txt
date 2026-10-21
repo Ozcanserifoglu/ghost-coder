@@ -1,0 +1,10 @@
+---
+name: Santa hat
+r: #dc2626
+w: #fafafa
+---
+........rrrr....
+......rrrrrrrr..
+.....rrrrrrrrrww
+....rrrrrrrr..ww
+..wwwwwwwwwwww..

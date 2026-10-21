@@ -1,0 +1,84 @@
+[
+  {
+    "name": "ghost_coder_start",
+    "description": "Ghost Coder: hand your solution to the user so they carry it out BY HAND in the editor. The user types every line themselves (shown as ghost text, mistakes are highlighted), and they also delete code and create/delete files themselves. Use this INSTEAD of editing files whenever the task needs code changes. Investigate first (read/search files), then send the full solution as ordered steps. The plan is validated against the current files; if errors come back, fix the plan and call again. After a successful call do NOT edit any files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_root": {
+          "type": "string",
+          "description": "Absolute path of the project root; step file paths are relative to it."
+        },
+        "task": {
+          "type": "string",
+          "description": "The user's request, in their words."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short explanation of the approach and why."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "type",
+                  "delete_code",
+                  "create_file",
+                  "delete_file"
+                ]
+              },
+              "file": {
+                "type": "string",
+                "description": "Path relative to project_root (or absolute)."
+              },
+              "title": {
+                "type": "string",
+                "description": "Very short step title."
+              },
+              "explanation": {
+                "type": "string",
+                "description": "1-3 sentences: what this step does and why."
+              },
+              "anchor": {
+                "type": "string",
+                "description": "type steps only: a complete existing line; the code is typed on a new line after it. Omit or leave empty for null."
+              },
+              "code": {
+                "type": "string",
+                "description": "type: code the user types. delete_code: existing lines to delete, verbatim."
+              }
+            },
+            "required": [
+              "kind",
+              "file",
+              "title"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "project_root",
+        "summary",
+        "steps"
+      ]
+    }
+  },
+  {
+    "name": "ghost_coder_status",
+    "description": "Ghost Coder: progress of the plan the user is typing (in_progress / finished / stopped_by_user / idle). Call it when the user says they are done, before verifying their work.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_root": {
+          "type": "string",
+          "description": "Absolute path of the project root (optional)."
+        }
+      }
+    }
+  }
+]
