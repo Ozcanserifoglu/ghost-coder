@@ -7,11 +7,26 @@ const http = require('http');
 const crypto = require('crypto');
 
 const MAX_BODY = 5 * 1024 * 1024;
+const CLIENT_HEADER = 'x-ghost-client';
+
+/**
+ * The agent's name (MCP clientInfo.name) that the Ghost Coder bridge sends in the X-Ghost-Client header,
+ * percent-encoded. Untrusted: control characters are dropped and it is cut to 64 characters. Same rules as
+ * McpServer.ClientFromHeader in the Visual Studio extension.
+ */
+function clientFromHeader(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  let s = value.trim();
+  try { s = decodeURIComponent(s); } catch (_) { /* not percent-encoded: keep as is */ }
+  // eslint-disable-next-line no-control-regex
+  s = s.trim().replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, 64).trim();
+  return s || null;
+}
 
 function startMcpServer({ token, port = 0, name, version, tools, handlers, instructions, log = () => {} }) {
   const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-  async function handle(m) {
+  async function handle(m, call) {
     if (!m || typeof m !== 'object' || m.jsonrpc !== '2.0') return rpcError(null, -32600, 'Invalid Request');
     if (m.id === undefined || m.id === null) return null; // notification (e.g. notifications/initialized)
     const params = m.params || {};
@@ -37,7 +52,7 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
         if (!h) return rpcError(m.id, -32602, `Unknown tool: ${params.name}`);
         let out;
         try {
-          out = await h(params.arguments || {});
+          out = await h(params.arguments || {}, call);
         } catch (err) {
           out = { text: `Error: ${err && err.message ? err.message : err}`, isError: true };
         }
@@ -78,10 +93,11 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
       let msg;
       try { msg = JSON.parse(body); } catch (_) { send(res, 400, rpcError(null, -32700, 'Parse error')); return; }
 
+      const call = { client: clientFromHeader(req.headers[CLIENT_HEADER]) };
       const batch = Array.isArray(msg);
       const out = [];
       for (const m of batch ? msg : [msg]) {
-        const r = await handle(m);
+        const r = await handle(m, call);
         if (r) out.push(r);
       }
       if (!out.length) { res.writeHead(202); res.end(); return; }
@@ -100,4 +116,4 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
   });
 }
 
-module.exports = { startMcpServer };
+module.exports = { startMcpServer, clientFromHeader };

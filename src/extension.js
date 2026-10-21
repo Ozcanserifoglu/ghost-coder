@@ -1,9 +1,16 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const vscode = require('vscode');
 const { match, ghostPreview, adjustRegion, stripWs, findLoose, shiftOffset, bracketPairs } = require('./matcher');
-const { SYSTEM_PROMPT, buildUserMessage, callClaude, parsePlan } = require('./llm');
+const { SYSTEM_PROMPT, buildUserMessage, callClaude, parsePlan, normalizePlan } = require('./llm');
 const agent = require('./agent');
+const { StatsTracker, stepCredit, recordSession, loadStats, statsMessage, localDay } = require('./stats');
+const skins = require('./skins');
+const agents = require('./agents');
+const usage = require('./usage');
+const history = require('./history');
 
 const SECRET_KEY = 'ghostCoder.anthropicApiKey';
 const SAVED_SETTINGS_KEY = 'ghostCoder.savedSettings';
@@ -35,6 +42,9 @@ let statusItem;
 let panel = null;
 let checking = false;
 let lastOutcome = null; // summary of the last finished/stopped session (for agent status)
+let lastPanelState = null; // what the panel shows after a session ended (finished / stopped)
+let preparing = null; // { prompt, abort } while a plan is being requested
+let lastEditor = null; // the last focused text editor (the panel takes the focus away from it)
 
 const keyOf = (uri) => (process.platform === 'win32' && uri.scheme === 'file' ? uri.fsPath.toLowerCase() : uri.toString());
 const relOf = (uri) => vscode.workspace.asRelativePath(uri, false);
@@ -140,6 +150,7 @@ function activate(context) {
     }),
   };
 
+  lastEditor = vscode.window.activeTextEditor || null;
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusItem.command = 'ghostCoder.showPanel';
 
@@ -152,16 +163,21 @@ function activate(context) {
     vscode.commands.registerCommand('ghostCoder.stop', () => stopSession('Stopped.')),
     vscode.commands.registerCommand('ghostCoder.cycleGhostMode', cycleGhostMode),
     vscode.commands.registerCommand('ghostCoder.showPanel', () => ensurePanel(true)),
+    vscode.window.registerWebviewViewProvider(VIEW_ID, new PanelViewProvider(), { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.commands.registerCommand('ghostCoder.setApiKey', setApiKey),
     vscode.workspace.onDidChangeTextDocument(onDocChange),
     vscode.workspace.onDidCreateFiles(() => checkFileStep(false)),
     vscode.workspace.onDidDeleteFiles(() => checkFileStep(false)),
     vscode.window.onDidChangeVisibleTextEditors(() => render()),
+    vscode.window.onDidChangeActiveTextEditor((e) => { if (e) lastEditor = e; }),
     vscode.window.onDidChangeTextEditorSelection((e) => { if (session && session.cur && session.cur.kind === 'type') render(); }),
   );
 
   // Cursor Agent bridge (MCP tool + rule).
-  agent.setup(context, { startSession, getStatus, keyOf, resolveIn, stopSession });
+  // A panel left open last time is restored without ensurePanel(): place it here too (once, see placePanelOnce).
+  placePanelOnce();
+
+  agent.setup(context, { startSession, getStatus, keyOf, resolveIn, stopSession, onAgentChange: () => { postHostInfo(); postAgents(); } });
 }
 
 async function deactivate() {
@@ -191,6 +207,11 @@ async function setApiKey() {
     await ctx.secrets.store(SECRET_KEY, key.trim());
     vscode.window.showInformationMessage('Ghost Coder: API key saved.');
   }
+}
+
+/** The saved key (or ANTHROPIC_API_KEY), without asking. */
+async function storedApiKey() {
+  return (await ctx.secrets.get(SECRET_KEY)) || process.env.ANTHROPIC_API_KEY || null;
 }
 
 async function getApiKey() {
@@ -227,10 +248,20 @@ async function collectContext(doc) {
   return { projectFiles, otherFiles, root };
 }
 
-async function startCommand() {
-  const editor = vscode.window.activeTextEditor;
-  if (!editor) {
-    vscode.window.showWarningMessage('Ghost Coder: open a file first.');
+/**
+ * Ctrl+Alt+G asks for the task in an input box; the panel passes it in (taskFromPanel).
+ * Problems are reported where the request came from: a notification, or the panel.
+ */
+async function startCommand(taskFromPanel) {
+  const fromPanel = typeof taskFromPanel === 'string';
+  const fail = (msg) => {
+    if (fromPanel) postPanel({ type: 'error', message: msg });
+    else vscode.window.showWarningMessage(`Ghost Coder: ${msg}`);
+  };
+  // Clicking in the panel takes the focus away from the editor, so fall back to the last one used.
+  const editor = vscode.window.activeTextEditor || lastEditor;
+  if (!editor || editor.document.isClosed) {
+    fail('open a file first.');
     return;
   }
   if (session) {
@@ -238,14 +269,17 @@ async function startCommand() {
     if (ans !== 'Yes') return;
     await stopSession(null);
   }
-  const prompt = await vscode.window.showInputBox({
+  const prompt = fromPanel ? taskFromPanel.trim() : await vscode.window.showInputBox({
     prompt: 'What do you want to do? (AI finds the solution, you type the code)',
     placeHolder: 'e.g. add a function that sorts this list by date',
     ignoreFocusOut: true,
   });
   if (!prompt) return;
-  const apiKey = await getApiKey();
-  if (!apiKey) return;
+  const apiKey = fromPanel ? await storedApiKey() : await getApiKey();
+  if (!apiKey) {
+    if (fromPanel) fail('set your Anthropic API key in the panel settings first.');
+    return;
+  }
 
   const cfg = vscode.workspace.getConfiguration('ghostCoder');
   const doc = editor.document;
@@ -254,12 +288,15 @@ async function startCommand() {
 
   let plan;
   let context;
+  const ac = new AbortController();
+  preparing = { prompt, abort: () => ac.abort() };
+  lastPanelState = null;
+  await ensurePanel(false);
   try {
     context = await collectContext(doc);
     plan = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'Ghost Coder: preparing the solution…', cancellable: true },
       async (_p, token) => {
-        const ac = new AbortController();
         token.onCancellationRequested(() => ac.abort());
         const raw = await callClaude({
           apiKey,
@@ -283,8 +320,12 @@ async function startCommand() {
     );
   } catch (err) {
     if (err && err.name === 'AbortError') return;
-    vscode.window.showErrorMessage(`Ghost Coder: ${err.message || err}`);
+    if (fromPanel) postPanel({ type: 'error', message: String(err.message || err) });
+    else vscode.window.showErrorMessage(`Ghost Coder: ${err.message || err}`);
     return;
+  } finally {
+    preparing = null;
+    updatePanel();
   }
 
   await startSession({
@@ -301,7 +342,7 @@ async function startCommand() {
  * Starts a session with a plan. Used by both the Ctrl+Alt+G (API) path and the Cursor Agent (MCP) path.
  * lastEnd: file key -> offset where the first "type" step starts (end of file if absent).
  */
-async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {} }) {
+async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, agentName = 'api' }) {
   if (session) await stopSession(null);
   session = {
     root,
@@ -319,11 +360,13 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
     ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode'),
     finished: false,
     stats: { errors: 0, skipped: 0, startedAt: Date.now() },
+    tracker: new StatsTracker(agentName, Date.now()), // daily stats (stats.js)
     lastErrorAt: null,
   };
   lastOutcome = null;
+  lastPanelState = null;
   await applyOverrides();
-  ensurePanel(false);
+  await ensurePanel(false);
   await beginStep(0);
 }
 
@@ -385,6 +428,10 @@ async function skipStep() {
 function markSkipped(step) {
   if (!step.skipped) session.stats.skipped++;
   step.skipped = true;
+  // Credit what was typed before skipping (the skip then fills in the rest).
+  const cur = session.cur;
+  const res = cur && cur.kind === 'type' ? session.result : null;
+  step._credit = stepCredit(step.kind, step.code, cur && cur.typed, res && res.error ? res.errorAt : null, true);
 }
 
 function cycleGhostMode() {
@@ -637,6 +684,8 @@ async function completeStep() {
   clearStepTimers();
   const step = currentStep();
   step.done = true;
+  const credit = step.skipped ? step._credit : stepCredit(step.kind, step.code, null, null, false);
+  session.tracker.step({ skipped: !!step.skipped, ...credit });
   const cur = session.cur;
   if (cur && cur.start != null) {
     const doc = vscode.workspace.textDocuments.find((d) => keyOf(d.uri) === cur.key);
@@ -668,8 +717,12 @@ async function completeStep() {
   const secs = Math.round((Date.now() - session.stats.startedAt) / 1000);
   const { errors, skipped } = session.stats;
   clearDecorations();
-  updatePanel();
-  statusItem.text = '$(check) Ghost Coder: bitti';
+  lastPanelState = Object.assign(panelState(), {
+    phase: 'finished',
+    result: { secs, errors, skipped },
+  });
+  lastPanelState.steps.forEach((s) => { s.done = true; });
+  statusItem.text = '$(check) Ghost Coder: done';
   lastOutcome = {
     state: 'finished',
     totalSteps: session.plan.steps.length,
@@ -680,20 +733,102 @@ async function completeStep() {
   vscode.window.showInformationMessage(
     `Ghost Coder: all steps done 🎉 (${secs}s, ${errors} mistakes${skipped ? `, ${skipped} steps skipped` : ''})`,
   );
+  saveStats(session, 'finished');
+  saveHistory(session, 'finished');
   session = null;
   await restoreOverrides();
-  if (panel) panel.webview.postMessage({ type: 'finished', stats: { secs, errors, skipped } });
+  updatePanel();
   setTimeout(() => { if (!session) statusItem.hide(); }, 8000);
+}
+
+let statsWrite = Promise.resolve();
+/** Adds the ended session to the daily stats file (shared with Visual Studio) in the background. */
+function saveStats(s, outcome) {
+  const summary = s.tracker.end(outcome, Date.now());
+  statsWrite = statsWrite.then(() => recordSession(summary)).then(({ movedAside }) => {
+    if (movedAside) vscode.window.showWarningMessage(`Ghost Coder: the stats file couldn't be read, so it was moved to ${movedAside} and a new one was started.`);
+  }, (err) => console.error(`Ghost Coder: couldn't save stats: ${err.message}`)).then(postStats);
+}
+
+let historyWrite = Promise.resolve();
+/** Adds the ended session's plan to the recent plans (history.js, shared with Visual Studio) in the background. */
+function saveHistory(s, outcome) {
+  const entry = {
+    id: history.newPlanId(),
+    at: Date.now(),
+    root: s.root ? s.root.fsPath : '',
+    task: s.prompt || '',
+    summary: s.plan.summary || '',
+    agent: s.tracker ? s.tracker.agent : 'api',
+    outcome,
+    done: outcome === 'finished' ? s.plan.steps.length : s.stepIdx,
+    steps: s.plan.steps,
+  };
+  historyWrite = historyWrite.then(() => history.recordPlan(entry))
+    .then(() => postHistory(), (err) => console.error(`Ghost Coder: couldn't save the plan to the history: ${err.message}`));
+}
+
+/** The panel's recent plans (see shared/panel/PROTOCOL.md, "history"). Other editors write the file too. */
+async function postHistory() {
+  if (!panel) return;
+  try {
+    const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
+    postPanel(history.historyMessage(await history.loadHistory(), folders));
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't read the history: ${err.message}`);
+  }
+}
+
+/** "Again" in the panel: a recent plan from the start, if it still fits the files (the user undid its changes). */
+async function replayPlan(id) {
+  const fail = (message) => postPanel({ type: 'error', message });
+  let entry;
+  try {
+    entry = (await history.loadHistory()).plans.find((p) => p.id === id);
+  } catch (err) {
+    fail(`Couldn't read the history (${err.message}).`);
+    return;
+  }
+  if (!entry || !entry.root) { fail('That plan is not in the history any more.'); return; }
+  const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
+  if (!history.historyMessage({ plans: [entry] }, folders).plans[0].here) { fail('Open the project of that plan in this window to start it again.'); return; }
+  let plan;
+  try {
+    plan = normalizePlan({ summary: entry.summary, steps: entry.steps });
+  } catch (err) {
+    fail(`That plan can't be started: ${err.message}`);
+    return;
+  }
+  const root = vscode.Uri.file(entry.root);
+  const errors = await agent.validatePlan(plan, root, null);
+  if (errors.length) {
+    fail(`This plan doesn't fit the files any more (${errors[0]}). Undo its changes first (e.g. with git) to practise it again.`);
+    return;
+  }
+  await startSession({ plan, prompt: entry.task || entry.summary, root, originUri: resolveIn(root, plan.steps[0].file), lastEnd: {}, agentName: entry.agent });
+}
+
+/** The panel's TODAY / 7 DAYS numbers (see shared/panel/PROTOCOL.md, "stats"). Other editors write the file too. */
+async function postStats() {
+  if (!panel) return;
+  try {
+    postPanel(statsMessage(await loadStats(), localDay()));
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't read stats: ${err.message}`);
+  }
 }
 
 async function stopSession(message) {
   if (!session) return;
   clearStepTimers();
+  saveStats(session, 'stopped');
+  saveHistory(session, 'stopped');
   lastOutcome = { state: 'stopped_by_user', stoppedAtStep: session.stepIdx + 1, totalSteps: session.plan.steps.length };
+  lastPanelState = Object.assign(panelState(), { phase: 'stopped' });
   session = null;
   clearDecorations();
   statusItem.hide();
-  if (panel) panel.webview.postMessage({ type: 'stopped' });
+  updatePanel();
   await restoreOverrides();
   if (message) vscode.window.setStatusBarMessage(`Ghost Coder: ${message}`, 3000);
 }
@@ -740,6 +875,7 @@ function onDocChange(e) {
         cur.wrongPlace = true;
         cur.goodSnapshot = cur.snapshot;
         session.stats.errors++;
+        session.tracker.mistake();
       }
     }
   }
@@ -750,6 +886,7 @@ function onDocChange(e) {
   }
   cur.start = region.start;
   cur.end = region.end;
+  session.tracker.input(Date.now());
 
   if (cur.kind === 'delete_code') {
     const text = e.document.getText();
@@ -782,6 +919,7 @@ function evaluateType(doc) {
   cur.typed = typed;
   if (res.error && session.lastErrorAt !== cur.start + res.errorAt) {
     session.stats.errors++;
+    session.tracker.mistake();
     session.lastErrorAt = cur.start + res.errorAt;
   } else if (!res.error) {
     session.lastErrorAt = null;
@@ -922,45 +1060,231 @@ function render() {
 /* Side panel                                                            */
 /* ------------------------------------------------------------------ */
 
-function ensurePanel(reveal) {
+const VIEW_ID = 'ghostCoder.panel';
+
+/**
+ * The panel is a side bar view (Activity Bar → Ghost Coder; it can be dragged to the other side bar, and the editor
+ * remembers where and how wide). It uses the panel's compact, widget-like look.
+ */
+class PanelViewProvider {
+  resolveWebviewView(view) {
+    panel = view;
+    view.webview.options = { enableScripts: true };
+    view.webview.html = panelHtml(view.webview);
+    let unwatch = () => {};
+    skins.ensureUserFolder().then(() => { if (panel === view) unwatch = watchSkins(); }, (err) => console.error(`Ghost Coder: ${err.message}`));
+    const usageTimer = setInterval(() => { if (view.visible) postUsage(false); }, USAGE_EVERY_MS);
+    view.onDidDispose(() => { if (panel === view) panel = null; unwatch(); clearInterval(usageTimer); });
+    view.onDidChangeVisibility(() => { if (view.visible) { postStats(); postSkins(); postAgents(); postUsage(false); postHistory(); } });
+    view.webview.onDidReceiveMessage(onPanelMessage);
+  }
+}
+
+// The editor's AI chat column on the right (the secondary side bar): Antigravity's Agent, VS Code's Chat. Cursor and
+// others: none we know, the panel stays in the Activity Bar.
+const CHAT_CONTAINERS = [[/antigravity/i, 'antigravity.agentViewContainerId'], [/visual studio code/i, 'workbench.panel.chat']];
+const PLACED_KEY = 'ghostCoder.panelPlaced';
+
+/**
+ * The first time the panel opens: put it on the right, under the editor's AI chat in the same column (both stay
+ * visible, the user drags the split), instead of a separate tab that would hide the chat. Only once: wherever the
+ * user moves it afterwards, the editor remembers and we leave it there.
+ */
+async function placePanelOnce() {
+  if (ctx.globalState.get(PLACED_KEY)) return;
+  await ctx.globalState.update(PLACED_KEY, true);
+  const target = CHAT_CONTAINERS.find(([app]) => app.test(vscode.env.appName || ''));
+  if (!target) return;
+  try {
+    // Does nothing when the container doesn't exist (e.g. chat turned off).
+    await vscode.commands.executeCommand('vscode.moveViews', { viewIds: [VIEW_ID], destinationId: target[1] });
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't move the panel next to the chat: ${err.message || err}`);
+  }
+}
+
+/** Shows the panel: `reveal` = the user asked for it (it takes the focus); otherwise the editor keeps the focus. */
+async function ensurePanel(reveal) {
   if (panel) {
-    if (reveal) panel.reveal(vscode.ViewColumn.Beside, true);
+    if (reveal || !panel.visible) panel.show(!reveal);
     updatePanel();
     return;
   }
-  panel = vscode.window.createWebviewPanel('ghostCoder', 'Ghost Coder', { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, {
-    enableScripts: true,
-    retainContextWhenHidden: true,
-  });
-  panel.webview.html = panelHtml(panel.webview);
-  panel.onDidDispose(() => { panel = null; });
-  panel.webview.onDidReceiveMessage(async (m) => {
-    if (m.type === 'skip') skipStep();
-    else if (m.type === 'stop') stopSession('Stopped.');
-    else if (m.type === 'mode') cycleGhostMode();
-    else if (m.type === 'ready') updatePanel();
-    else if (m.type === 'check') checkFileStep(true);
-    else if (m.type === 'copyPath' && session && session.cur) {
-      await vscode.env.clipboard.writeText(relOf(session.cur.uri));
-      vscode.window.setStatusBarMessage('Ghost Coder: path copied', 2000);
-    } else if (m.type === 'reveal' && session && session.cur) {
-      vscode.commands.executeCommand('revealInExplorer', session.cur.uri);
-    } else if (m.type === 'focusEditor' && session && session.cur && isEditStep(session.cur.kind)) {
-      openEditor(session.cur.uri);
+  // Never shown in this window yet: opening the view resolves it (see PanelViewProvider).
+  try {
+    await placePanelOnce();
+    await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
+    if (!reveal) await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't open the panel: ${err.message}`);
+  }
+}
+
+const postPanel = (m) => { if (panel) panel.webview.postMessage(m); };
+
+async function onPanelMessage(m) {
+  if (!m || typeof m.type !== 'string') return;
+  if (m.type === 'skip') skipStep();
+  else if (m.type === 'stop') {
+    if (preparing) preparing.abort();
+    else stopSession('Stopped.');
+  } else if (m.type === 'cancel') { if (preparing) preparing.abort(); }
+  else if (m.type === 'mode') cycleGhostMode();
+  else if (m.type === 'ready') { await postHostInfo(); updatePanel(); await postStats(); await postSkins(); postAgents(); postUsage(false); postHistory(); }
+  else if (m.type === 'replay' && typeof m.id === 'string') await replayPlan(m.id);
+  else if ((m.type === 'connectAgent' || m.type === 'disconnectAgent') && typeof m.id === 'string') {
+    await changeAgent(m.type === 'connectAgent', m.id);
+  }
+  else if (m.type === 'setSkin' && typeof m.id === 'string' && skins.ID.test(m.id)) {
+    await skins.writeSetting('skin', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the skin (${err.message}).`));
+  } else if (m.type === 'setTheme' && typeof m.id === 'string' && skins.ID.test(m.id)) {
+    await skins.writeSetting('theme', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the theme (${err.message}).`));
+  } else if (m.type === 'openSkinsFolder') {
+    vscode.env.openExternal(vscode.Uri.file(await skins.ensureUserFolder()));
+  }
+  else if (m.type === 'check') checkFileStep(true);
+  else if (m.type === 'generate' && typeof m.task === 'string') startCommand(m.task);
+  else if (m.type === 'saveApiKey' && typeof m.key === 'string') {
+    if (m.key.trim()) await ctx.secrets.store(SECRET_KEY, m.key.trim());
+    else await ctx.secrets.delete(SECRET_KEY);
+    await postHostInfo();
+  } else if (m.type === 'setDisableConflicting' && typeof m.value === 'boolean') {
+    await vscode.workspace.getConfiguration('ghostCoder').update('disableConflictingFeatures', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
+  } else if (m.type === 'copyPath' && session && session.cur) {
+    await vscode.env.clipboard.writeText(relOf(session.cur.uri));
+    vscode.window.setStatusBarMessage('Ghost Coder: path copied', 2000);
+  } else if (m.type === 'reveal' && session && session.cur) {
+    vscode.commands.executeCommand('revealInExplorer', session.cur.uri);
+  } else if (m.type === 'usageWarning' && typeof m.message === 'string') {
+    // A plan limit nearly reached (the panel shows it too): also a notification, seen while the panel is hidden.
+    vscode.window.showWarningMessage(`Ghost Coder: ${m.message.slice(0, 300)}`);
+  } else if (m.type === 'focusEditor' && session && session.cur && isEditStep(session.cur.kind)) {
+    openEditor(session.cur.uri);
+  }
+}
+
+/** Ghost's skins and the selected one (see shared/panel/PROTOCOL.md, "skins"); shared with every editor. */
+async function postSkins() {
+  if (!panel) return;
+  try {
+    const [list, settings] = await Promise.all([skins.listSkins(), skins.readSettings()]);
+    postPanel({ type: 'skins', skins: list, selected: skins.selectedSkin(settings), theme: skins.selectedTheme(settings) });
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't read skins: ${err.message}`);
+  }
+}
+
+// "Connect agents" (see shared/panel/PROTOCOL.md, "agents"): which coding agents run our bridge.
+let connections = null;
+let agentBusy = null; // id of the agent being changed
+const agentErrors = {}; // id -> the last problem, shown next to the agent
+const agentConnections = () => connections
+  || (connections = agents.createConnections({ command: agent.nodeBinary, entry: agent.bridgeCommand }));
+
+function postAgents() {
+  if (!panel) return;
+  let list;
+  try {
+    list = agentConnections().list();
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't read the agents' configs: ${err.message}`);
+    return;
+  }
+  list = list.map((a) => (agentErrors[a.id] && !a.error ? { ...a, error: agentErrors[a.id] } : a));
+  postPanel({ type: 'agents', agents: list, busy: agentBusy });
+}
+
+// Plan limits of the agents with a ghost-coder server (see shared/panel/PROTOCOL.md, "usage"; usage.js). Claude
+// Code's come from its CLI (a few seconds, no model call), so they are asked at most every few minutes, and only
+// while the panel is visible; in between the last answer is shown again.
+const USAGE_EVERY_MS = 5 * 60 * 1000;
+let lastUsage = null; // { at, msg }
+let usageRunning = null;
+
+function postUsage(force) {
+  if (!panel) return;
+  if (lastUsage) postPanel(lastUsage.msg);
+  if (usageRunning || (!force && lastUsage && Date.now() - lastUsage.at < USAGE_EVERY_MS)) return;
+  let list;
+  try {
+    list = agentConnections().list().filter((a) => a.state === 'connected' || a.state === 'different');
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't read the agents' configs: ${err.message}`);
+    return;
+  }
+  const first = session && session.tracker ? session.tracker.agent : null;
+  usageRunning = usage.usageMessage(list, { cli: agents.processCli(require('os').homedir()), first })
+    .then((msg) => { lastUsage = { at: Date.now(), msg }; postPanel(msg); })
+    .catch((err) => console.error(`Ghost Coder: couldn't read the agents' limits: ${err.message}`))
+    .finally(() => { usageRunning = null; });
+}
+
+/** The panel's Connect / Disconnect: only after the user's click, and only our "ghost-coder" entry. */
+async function changeAgent(connect, id) {
+  if (agentBusy) return;
+  agentBusy = id;
+  postAgents();
+  try {
+    if (connect) await agent.enableExternal(); // outside Cursor the agent server is opt-in: connecting turns it on
+    await (connect ? agentConnections().connect(id) : agentConnections().disconnect(id));
+    delete agentErrors[id];
+  } catch (err) {
+    if (!(err instanceof agents.AgentConfigError) && !(err && err.code)) console.error(err);
+    agentErrors[id] = err.message || String(err);
+  } finally {
+    agentBusy = null;
+  }
+  postAgents();
+  postUsage(true);
+  await postHostInfo();
+}
+
+/** Refreshes the panel when another editor picks a skin or the user edits a skin file. */
+function watchSkins() {
+  let timer = null;
+  const changed = () => { clearTimeout(timer); timer = setTimeout(postSkins, 300); };
+  const watchers = [];
+  for (const dir of [skins.home(), skins.userSkinsDir()]) {
+    try {
+      const w = fs.watch(dir, changed);
+      w.on('error', () => {});
+      w.unref();
+      watchers.push(w);
+    } catch (err) {
+      console.error(`Ghost Coder: can't watch ${dir}: ${err.message}`);
     }
+  }
+  return () => { clearTimeout(timer); watchers.forEach((w) => w.close()); };
+}
+
+/** Editor facts the panel shows (see shared/panel/PROTOCOL.md, "host"). */
+async function postHostInfo() {
+  if (!panel) return;
+  postPanel({
+    type: 'host',
+    name: 'vscode',
+    mcp: agent.endpoint(),
+    hasApiKey: !!(await storedApiKey()),
+    disableConflicting: vscode.workspace.getConfiguration('ghostCoder').get('disableConflictingFeatures') !== false,
+    features: { reveal: true, compact: true },
+    version: ctx.extension ? ctx.extension.packageJSON.version : null,
   });
 }
 
-function updatePanel() {
-  if (!panel || !session) return;
+/** The panel's "state" message (see shared/panel/PROTOCOL.md). */
+function panelState() {
+  if (preparing) return { type: 'state', phase: 'preparing', prompt: preparing.prompt, steps: [] };
+  if (!session) return lastPanelState || { type: 'state', phase: 'idle', steps: [] };
   const res = session.result;
   const cur = session.cur;
-  panel.webview.postMessage({
+  return {
     type: 'state',
+    phase: 'in_progress',
     prompt: session.prompt,
     summary: session.plan.summary,
+    agent: session.tracker ? session.tracker.agent : 'api', // who made the plan (panel label)
     stepIdx: session.stepIdx,
-    finished: session.finished,
     ghostMode: session.ghostMode,
     steps: session.plan.steps.map((s) => {
       const uri = resolveUri(s.file);
@@ -977,128 +1301,25 @@ function updatePanel() {
     progress: res && cur && cur.kind === 'type' ? res.targetIndex : 0,
     error: res && cur && cur.kind === 'type' ? res.error : false,
     wrongPlace: !!(cur && cur.wrongPlace),
-  });
+  };
 }
 
+function updatePanel() {
+  postPanel(panelState());
+}
+
+/** The shared panel (shared/panel), inlined so the webview needs no local resource roots. */
 function panelHtml(webview) {
-  const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-  return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<style>
-  body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 12px 14px; line-height: 1.5; }
-  h1 { font-size: 1.05em; margin: 0 0 4px; }
-  .prompt { opacity: .75; font-style: italic; margin-bottom: 10px; }
-  .summary { background: var(--vscode-textBlockQuote-background); border-left: 3px solid var(--vscode-textLink-foreground); padding: 8px 10px; margin-bottom: 12px; white-space: pre-wrap; }
-  .bar, .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
-  .actions { margin: 8px 0 0; }
-  button { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: none; padding: 4px 10px; border-radius: 3px; cursor: pointer; font-size: .92em; }
-  button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-  button:hover { filter: brightness(1.15); }
-  .step { border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; opacity: .55; }
-  .step.current { opacity: 1; border-color: var(--vscode-focusBorder); }
-  .step.done { opacity: .7; }
-  .title { font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-  .num { font-variant-numeric: tabular-nums; opacity: .7; }
-  .file { font-weight: normal; font-family: var(--vscode-editor-font-family); font-size: .85em; opacity: .7; }
-  .badge { font-size: .8em; padding: 0 6px; border-radius: 8px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
-  .expl { margin: 4px 0 6px; }
-  .todo { margin: 4px 0; font-weight: 600; }
-  .warn { color: var(--vscode-errorForeground); margin: 4px 0; }
-  pre { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); background: var(--vscode-textCodeBlock-background); padding: 8px; border-radius: 3px; overflow-x: auto; margin: 0; }
-  pre.del { text-decoration: line-through; color: var(--vscode-errorForeground); }
-  .typed { color: var(--vscode-testing-iconPassed, #3fb950); }
-  .next { background: var(--vscode-editor-selectionBackground); border-radius: 2px; }
-  .next.err { background: rgba(255,60,60,.35); }
-  .rest { opacity: .55; }
-  .hidden pre { filter: blur(5px); }
-  .hidden pre:hover { filter: none; }
-  .done-msg { padding: 10px; border-radius: 4px; background: var(--vscode-textBlockQuote-background); margin-bottom: 12px; }
-  .empty { opacity: .7; }
-</style></head>
-<body>
-<div id="root"><p class="empty">Ask Cursor Agent for a change, or run <b>Ghost Coder: Start</b> from the Command Palette.</p></div>
-<script nonce="${nonce}">
-  const vscode = acquireVsCodeApi();
-  let hideCode = false;
-  let last = null;
-  const ICON = { type: '✍️', delete_code: '✂️', create_file: '📄', delete_file: '🗑️' };
-  const SKIP = { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' };
-  const esc = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  function codeHtml(code, k, err) {
-    let n = k;
-    while (n < code.length && /\\s/.test(code[n])) n++;
-    const next = n < code.length ? '<span class="next' + (err ? ' err' : '') + '">' + esc(code[n]) + '</span>' : '';
-    return '<span class="typed">' + esc(code.slice(0, k)) + '</span>' + esc(code.slice(k, n)) + next + '<span class="rest">' + esc(code.slice(n + 1)) + '</span>';
-  }
-  function body(st, s, cur) {
-    if (st.kind === 'type') {
-      if (cur) return '<pre>' + codeHtml(st.code, s.progress, s.error) + '</pre>';
-      return st.done ? '<pre>' + esc(st.code) + '</pre>' : '';
-    }
-    if (st.kind === 'delete_code') {
-      let h = '';
-      if (cur) h += '<div class="todo">Delete the code marked in red in the editor.</div>';
-      if (cur && s.wrongPlace) h += '<div class="warn">⚠ Something outside the marked area changed — undo with Ctrl+Z.</div>';
-      return (cur || st.done) ? h + '<pre class="del">' + esc(st.code) + '</pre>' : '';
-    }
-    if (!cur) return '';
-    const create = st.kind === 'create_file';
-    return '<div class="todo">' + (create ? 'Create this file in the Explorer (missing folders are created when you type the full path):' : 'Delete this file in the Explorer:') + '</div>'
-      + '<pre>' + esc(st.file) + '</pre>'
-      + '<div class="actions"><button data-a="copyPath">Copy path</button>'
-      + (create ? '' : '<button data-a="reveal">Reveal in Explorer</button>')
-      + '<button class="primary" data-a="check">' + (create ? 'Done, created' : 'Done, deleted') + '</button></div>';
-  }
-  function draw(s, extra) {
-    if (!s) return;
-    const modeLabel = { line: 'Hint: line', word: 'Hint: word', off: 'Hint: off' }[s.ghostMode];
-    const curStep = s.steps[s.stepIdx];
-    let html = '<h1>Ghost Coder</h1><div class="prompt">“' + esc(s.prompt) + '”</div>';
-    if (extra) html += extra;
-    if (s.summary) html += '<div class="summary">' + esc(s.summary) + '</div>';
-    if (!s.finished && !extra && curStep) {
-      const edit = curStep.kind === 'type' || curStep.kind === 'delete_code';
-      html += '<div class="bar">'
-        + (edit ? '<button class="primary" data-a="focusEditor">Back to editor</button>' : '')
-        + (curStep.kind === 'type' ? '<button data-a="mode">' + modeLabel + '</button>' : '')
-        + (curStep.kind === 'type' ? '<button data-a="toggle">' + (hideCode ? 'Show code' : 'Hide code') + '</button>' : '')
-        + '<button data-a="skip">' + SKIP[curStep.kind] + '</button>'
-        + '<button data-a="stop">Durdur</button></div>';
-    }
-    s.steps.forEach((st, i) => {
-      const cur = i === s.stepIdx && !s.finished && !extra;
-      const cls = 'step' + (cur ? ' current' : '') + (st.done ? ' done' : '') + (cur && hideCode && st.kind === 'type' ? ' hidden' : '');
-      const badge = st.skipped ? '<span class="badge">skipped</span>' : st.done ? '<span class="badge">✓</span>' : cur ? '<span class="badge">now</span>' : '';
-      html += '<div class="' + cls + '"><div class="title"><span class="num">' + (i + 1) + '.</span>' + ICON[st.kind] + ' ' + esc(st.title)
-        + ' <span class="file">' + esc(st.file || '') + '</span>' + badge + '</div>';
-      if (st.explanation && (cur || st.done || i < s.stepIdx)) html += '<div class="expl">' + esc(st.explanation) + '</div>';
-      html += body(st, s, cur);
-      html += '</div>';
-    });
-    document.getElementById('root').innerHTML = html;
-  }
-  document.addEventListener('click', (e) => {
-    const a = e.target && e.target.dataset && e.target.dataset.a;
-    if (!a) return;
-    if (a === 'toggle') { hideCode = !hideCode; draw(last); return; }
-    vscode.postMessage({ type: a });
-  });
-  window.addEventListener('message', (ev) => {
-    const m = ev.data;
-    if (m.type === 'state') { last = m; draw(m); }
-    else if (m.type === 'finished' && last) {
-      last.finished = true;
-      last.steps.forEach((s) => s.done = true);
-      draw(last, '<div class="done-msg">🎉 Done — ' + m.stats.secs + 's, ' + m.stats.errors + ' mistakes' + (m.stats.skipped ? ', ' + m.stats.skipped + ' steps skipped' : '') + '</div>');
-    } else if (m.type === 'stopped' && last) {
-      draw(last, '<div class="done-msg">Session stopped.</div>');
-    }
-  });
-  vscode.postMessage({ type: 'ready' });
-</script>
-</body></html>`;
+  const dir = path.join(__dirname, '..', 'shared', 'panel');
+  const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  const nonce = require('crypto').randomBytes(16).toString('hex');
+  // Function replacers: the CSS/JS may contain "$" sequences that a string replacement would interpret.
+  return read('panel.html')
+    .replace(/\{\{CSP_SOURCE\}\}/g, () => webview.cspSource)
+    .replace(/\{\{NONCE\}\}/g, () => nonce)
+    .replace('{{STYLE}}', () => read('panel.css'))
+    .replace('{{GHOST}}', () => read('ghost.js'))
+    .replace('{{SCRIPT}}', () => read('panel.js'));
 }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, _whenStatsSaved: () => statsWrite };

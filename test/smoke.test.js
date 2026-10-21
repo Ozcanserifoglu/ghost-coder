@@ -213,5 +213,17 @@ async function type(str) {
   assert.ok(messages.some((m) => /outside Ghost/.test(m)), 'session should stop: ' + messages.join(' | '));
   assert.strictEqual((decorations.get(`/proj/src/d.js#${DECO.ghost}`) || []).length, 0, 'ghost should be cleared');
   console.log('Scenario 4 (external change) passed ✓');
+
+  /* ---------- Daily stats from the four sessions above ---------- */
+  await ext._whenStatsSaved();
+  const stats = JSON.parse(require('fs').readFileSync(require('path').join(process.env.GHOST_CODER_HOME, 'stats.json'), 'utf8'));
+  const today = require('../src/stats').localDay();
+  if (process.env.MOCK_LOG) console.log(JSON.stringify(stats.days[today]));
+  const rec = stats.days[today];
+  assert.ok(rec, 'today should be recorded');
+  assert.deepStrictEqual([rec.sessions, rec.finished, rec.stopped, rec.agents], [4, 3, 1, { api: 4 }]);
+  assert.ok(rec.chars > 0 && rec.lines > 0 && rec.steps > 0, JSON.stringify(rec));
+  assert.ok(rec.skippedSteps >= 2, 'scenario 2 skipped steps: ' + JSON.stringify(rec));
+  console.log('Stats recorded ✓');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

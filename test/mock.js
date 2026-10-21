@@ -3,6 +3,9 @@
 const Module = require('module');
 const path = require('path').posix;
 
+// Keep the real ~/.ghost-coder (stats.json, registry) untouched.
+if (!process.env.GHOST_CODER_HOME) process.env.GHOST_CODER_HOME = require('fs').mkdtempSync(require('os').tmpdir() + '/gc-home-');
+
 class Position { constructor(l, c) { this.line = l; this.character = c; } }
 class Range { constructor(a, b) { this.start = a; this.end = b; } }
 class Selection extends Range { constructor(a, b) { super(a, b); this.active = b; this.isEmpty = a.line === b.line && a.character === b.character; } }
@@ -68,6 +71,17 @@ const DECO = {}; // name -> id (creation order: region, ghost, error, hint, del,
 const config = { agentMode: true, model: 'm', maxTokens: 10, explanationLanguage: 'Turkish', ghostMode: 'line', disableConflictingFeatures: true };
 const globalSettings = {};
 const cursorApi = { servers: [], paths: [] };
+const executed = []; // built-in commands the extension ran
+const viewProviders = {}; // side bar views: id -> provider
+const views = {}; // id -> the resolved view (its webview's messages are recorded)
+function makeView() {
+  const view = {
+    visible: true, shown: 0, posted: [],
+    webview: { cspSource: '', html: '', options: {}, postMessage(m) { view.posted.push(m); }, onDidReceiveMessage(f) { view.receive = f; } },
+    show() { view.shown++; }, onDidDispose() {}, onDidChangeVisibility() {},
+  };
+  return view;
+}
 let lastRequest = null;
 
 const vscodeMock = {
@@ -99,9 +113,11 @@ const vscodeMock = {
     withProgress: async (_o, fn) => fn({}, { onCancellationRequested() {} }),
     showTextDocument: async (doc) => { active = editorFor(doc); return active; },
     onDidChangeVisibleTextEditors: () => ({ dispose() {} }),
+    onDidChangeActiveTextEditor: () => ({ dispose() {} }),
     onDidChangeWindowState: (f) => { listeners.win.push(f); return { dispose() {} }; },
     onDidChangeTextEditorSelection: (f) => { listeners.sel.push(f); return { dispose() {} }; },
-    createWebviewPanel: () => ({ webview: { cspSource: '', html: '', postMessage() {}, onDidReceiveMessage() {} }, onDidDispose() {}, reveal() {} }),
+    registerWebviewViewProvider: (id, p) => { viewProviders[id] = p; return { dispose() {} }; },
+    createWebviewPanel: () => ({ webview: { cspSource: '', html: '', postMessage() {}, onDidReceiveMessage() {} }, onDidDispose() {}, onDidChangeViewState() {}, reveal() {} }),
   },
   workspace: {
     fs: {
@@ -126,7 +142,15 @@ const vscodeMock = {
     onDidDeleteFiles: () => ({ dispose() {} }),
     openTextDocument: async (u) => { if (!fsFiles.has(u.path)) throw new Error('not found: ' + u.path); return openDoc(u.path); },
   },
-  commands: { registerCommand: (n, f) => { commands[n] = f; return { dispose() {} }; }, executeCommand: async () => {} },
+  commands: {
+    registerCommand: (n, f) => { commands[n] = f; return { dispose() {} }; },
+    executeCommand: async (n) => {
+      executed.push(n);
+      // <view id>.focus opens a view: the editor resolves it the first time.
+      const id = n.replace(/\.focus$/, '');
+      if (id !== n && viewProviders[id] && !views[id]) { views[id] = makeView(); viewProviders[id].resolveWebviewView(views[id]); }
+    },
+  },
 };
 
 const origLoad = Module._load;
@@ -134,7 +158,7 @@ Module._load = function (req, ...rest) { return req === 'vscode' ? vscodeMock : 
 
 
 module.exports = {
-  Position, Range, Selection, fsFiles, docs, decorations, messages, commands, listeners, globalSettings, cursorApi,
+  Position, Range, Selection, fsFiles, docs, decorations, messages, commands, listeners, globalSettings, cursorApi, executed, views,
   applyEdit, editorFor, openDoc, DECO, config,
   setInputs: (a) => { inputAnswers = a; },
   setInfoAnswer: (f) => { infoAnswer = f; },

@@ -21,6 +21,24 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ghostCoder",
+          "title": "Ghost Coder",
+          "icon": "media/ghost.svg"
+        }
+      ]
+    },
+    "views": {
+      "ghostCoder": [
+        {
+          "type": "webview",
+          "id": "ghostCoder.panel",
+          "name": "Ghost Coder"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "ghostCoder.start",
@@ -29,7 +47,7 @@
       },
       {
         "command": "ghostCoder.toggleAgentMode",
-        "title": "Toggle Cursor Agent mode",
+        "title": "Toggle agent mode (Cursor Agent, or other agents outside Cursor)",
         "category": "Ghost Coder"
       },
       {
@@ -100,6 +118,11 @@
           "default": true,
           "description": "Cursor Agent mode: the agent finds the solution but, instead of editing files, sends the plan to Ghost Coder and you type the code."
         },
+        "ghostCoder.externalAgents": {
+          "type": "boolean",
+          "default": false,
+          "description": "Outside Cursor (VS Code, Antigravity, Windsurf...): let coding agents such as Claude Code, Codex or Gemini CLI send plans to this window. Connect them in the panel's settings (Agents tab). Cursor uses \"Agent mode\" instead."
+        },
         "ghostCoder.model": {
           "type": "string",
           "default": "claude-sonnet-5-5",
@@ -152,6 +175,6 @@
     }
   },
   "scripts": {
-    "test": "node test/matcher.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js"
+    "test": "node test/matcher.test.js && node test/shared.test.js && node test/stats.test.js && node test/ghost.test.js && node test/skins.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js && node test/agents.test.js && node test/external.test.js"
   }
 }
