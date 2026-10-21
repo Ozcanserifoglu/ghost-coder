@@ -15,6 +15,8 @@ module.exports = {
       '@semantic-release/exec',
       {
         prepareCmd: 'npx --yes @vscode/vsce package',
+        // Tells the workflow which version was released (the Visual Studio job builds that tag).
+        successCmd: 'echo "version=${nextRelease.version}" >> "$GITHUB_OUTPUT"',
       },
     ],
     [

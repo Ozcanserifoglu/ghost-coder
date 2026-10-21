@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+  # Adds the Visual Studio package to an existing release (e.g. one made before this job existed).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to add the Visual Studio package to (e.g. v0.7.1)"
+        required: true
 
 permissions:
   contents: write
@@ -12,7 +18,7 @@ permissions:
 
 jobs:
   test:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    if: ${{ github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,9 +28,11 @@ jobs:
       - run: npm test
 
   release:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    if: ${{ github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]') }}
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +52,44 @@ jobs:
           @semantic-release/git
           @semantic-release/github
       - name: Release
+        id: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx semantic-release
+
+  # The Visual Studio 2026 extension (visualstudio/) only builds on Windows: it is added to the same release.
+  visualstudio:
+    needs: release
+    if: ${{ always() && (needs.release.outputs.version != '' || github.event_name == 'workflow_dispatch') }}
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || format('v{0}', needs.release.outputs.version) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: microsoft/setup-msbuild@v2
+      - name: Use the release version
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $file = 'visualstudio/GhostCoder/source.extension.vsixmanifest'
+          $text = [IO.File]::ReadAllText($file)
+          $new = [regex]::Replace($text, '(<Identity [^>]*\bVersion=")[^"]*(")', "`${1}$version`${2}")
+          if ($new -eq $text -and $text -notmatch "Version=`"$version`"") { throw 'Version not found in the manifest' }
+          [IO.File]::WriteAllText($file, $new)
+      - name: Test
+        run: dotnet test visualstudio/GhostCoder.Tests/GhostCoder.Tests.csproj
+      - name: Build
+        run: msbuild visualstudio/GhostCoder/GhostCoder.csproj -restore -p:Configuration=Release -v:m
+      - name: Upload to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $vsix = "GhostCoder-VS2026-$($env:TAG.TrimStart('v')).vsix"
+          Copy-Item visualstudio/GhostCoder/bin/Release/net472/GhostCoder.vsix $vsix
+          gh release upload $env:TAG $vsix --clobber

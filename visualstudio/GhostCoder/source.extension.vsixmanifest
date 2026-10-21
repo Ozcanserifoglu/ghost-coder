@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="GhostCoder.47688812-086a-41aa-ba79-78be3899fdaf" Version="0.7.0" Language="en-US" Publisher="GhostCoder" />
+    <Identity Id="GhostCoder.47688812-086a-41aa-ba79-78be3899fdaf" Version="0.7.1" Language="en-US" Publisher="GhostCoder" />
     <DisplayName>Ghost Coder</DisplayName>
     <Description>AI finds the solution, you type the code with ghost-text guidance in Visual Studio 2026. Interactive ghost text, outside-in bracket typing, code deletion highlights, and MCP agent integration.</Description>
     <Tags>ai, ghost-text, pair-programming, mcp, code-assistant, visual-studio-2026</Tags>
