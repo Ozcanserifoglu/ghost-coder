@@ -387,47 +387,100 @@ const Ghost = (() => {
     if (s < 7000) add(Math.round((s / 7000) * (w + 6)) - 3, 10, 1, 1, Math.floor(t / 400) % 2 ? '#93c5fd' : '#f4f4f5', 0.8);
   }
 
-  // Voltage: electric blue and yellow. A striped retro sun, a neon grid, a skyline, lightning now and then.
-  function voltageSky({ add, w, t }) {
-    for (let j = 0; j < FLOOR; j++) add(0, j, w, 1, '#2563eb', 0.22 * (1 - j / FLOOR) + 0.02);
-    const sx = Math.floor(w * 0.66);
-    const horizon = 24;
-    for (let y = -8; y <= 8; y++) {
-      const gy = 17 + y;
-      if (gy >= horizon || (y > 0 && (y + Math.floor(t / 500)) % 3 === 0)) continue;
-      const half = Math.floor(Math.sqrt(64 - y * y));
-      add(sx - half, gy, half * 2 + 1, 1, y < -2 ? '#fcee0a' : y < 3 ? '#fbbf24' : '#fb923c', 0.95);
+  // Voltage: Night City in the colours of the 2077 palette (yellow #fcee0c, cyan #03d8f3, light blue #54c1e6). A hazy sky
+  // and a striped sun, two layers of towers with signs and neon edges, a megatower, flying cars, rain and a wet street.
+  function voltageSky({ add, art, drift, w, t }) {
+    const Y = '#fcee0c', C = '#03d8f3', B = '#54c1e6', NAVY = '#091533', RED = '#ff3b5c';
+    for (let j = 0; j < FLOOR; j++) {
+      const k = j / FLOOR;
+      add(0, j, w, 1, C, 0.02 + 0.16 * k * k);
+      if (j > FLOOR - 10) add(0, j, w, 1, Y, 0.012 * (j - (FLOOR - 10)));
     }
-    add(0, horizon, w, H - horizon, '#0b1b4d', 0.9);
-    add(0, horizon, w, 1, '#38bdf8', 0.9);
-    for (let k = 0; k < 3; k++) {
-      const p = (t / 2400 + k / 3) % 1;
-      add(0, horizon + 1 + Math.floor(p * p * 6), w, 1, '#38bdf8', 0.25 + p * 0.3);
+    // The sun, striped like a retro one, behind the skyline.
+    const sx = Math.floor(w * 0.64);
+    for (let y = -9; y <= 9; y++) {
+      if (y > 0 && (y + Math.floor(t / 600)) % 3 === 0) continue;
+      const half = Math.floor(Math.sqrt(90 - y * y));
+      add(sx - half, 14 + y, half * 2 + 1, 1, y < -3 ? Y : y < 3 ? '#f7c600' : '#ff9d00', 0.92);
     }
-    for (let i = -8; i <= 8; i++) for (let y = horizon + 1; y < H; y++) add(sx + Math.round(i * (y - horizon) * 1.7), y, 1, 1, '#38bdf8', 0.3);
-    for (let x = 0, i = 0; x < w; i++) {
-      const bw = 3 + Math.floor(hash(i, 91) * 4);
-      const bh = 3 + Math.floor(hash(i, 92) * (Math.abs(x - sx) < 10 ? 4 : 11));
-      add(x, horizon - bh, bw, bh, '#101f52', 1);
-      for (let y = horizon - bh + 1; y < horizon - 1; y += 2) {
-        for (let wx = x + 1; wx < x + bw - 1; wx += 2) {
-          const h = hash(i * 40 + wx, y);
-          if (h < 0.3 && !(h < 0.05 && Math.floor(t / (300 + h * 9000)) % 3 === 0)) add(wx, y, 1, 1, h < 0.2 ? '#fcee0a' : '#38bdf8', 0.85);
+    // The far skyline: pale blue towers with a few dim windows and antennas.
+    for (let x = -2, i = 0; x < w; i++) {
+      const bw = 5 + Math.floor(hash(i, 101) * 5);
+      const bh = 7 + Math.floor(hash(i, 102) * 9);
+      add(x, FLOOR - bh, bw, bh, '#0b2352', 0.95);
+      add(x, FLOOR - bh, bw, 1, B, 0.25);
+      if (hash(i, 103) < 0.3) add(x + Math.floor(bw / 2), FLOOR - bh - 3, 1, 3, '#0b2352', 0.95);
+      for (let y = FLOOR - bh + 2; y < FLOOR - 2; y += 3) {
+        for (let wx = x + 1; wx < x + bw - 1; wx += 2) if (hash(i * 50 + wx, y + 200) < 0.22) add(wx, y, 1, 1, C, 0.35);
+      }
+      x += bw - 1;
+    }
+    // The near towers: lit windows, neon edges, signs, rooftops with steps and blinking antennas.
+    const glow = []; // [x, colour] of the neon edges; the wet street gives them back
+    for (let x = 1, i = 0; x < w; i++) {
+      const bw = 6 + Math.floor(hash(i, 111) * 6);
+      const bh = 5 + Math.floor(hash(i, 112) * 10);
+      const top = FLOOR - bh;
+      const kind = Math.floor(hash(i, 113) * 3);
+      add(x, top, bw, bh, NAVY, 1);
+      add(x, top, 1, bh, '#14306a', 1);
+      if (kind === 1) add(x + 1, top - 2, bw - 3, 2, NAVY, 1);
+      if (kind === 2) {
+        add(x + bw - 2, top - 5, 1, 5, NAVY, 1);
+        if (Math.floor(t / 600 + i) % 2) add(x + bw - 2, top - 6, 1, 1, RED, 1);
+      }
+      for (let y = top + 2; y < FLOOR - 1; y += 2) {
+        for (let wx = x + 2; wx < x + bw - 1; wx += 2) {
+          const h = hash(i * 70 + wx, y + 300);
+          if (h >= 0.4 || (h < 0.05 && Math.floor(t / (300 + h * 9000)) % 3 === 0)) continue;
+          add(wx, y, 1, 1, h < 0.14 ? Y : h < 0.28 ? C : B, 0.85);
         }
       }
-      x += bw + (hash(i, 93) < 0.3 ? 1 : 0);
-    }
-    const l = t % 7300;
-    if (l < 260 && (l < 90 || (l > 140 && l < 200))) { // a bolt, twice in quick succession
-      const k = Math.floor(t / 7300);
-      let x = Math.floor(w * (0.1 + 0.5 * hash(k, 95)));
-      add(0, 0, w, horizon, '#fcee0a', 0.08);
-      for (let y = 0; y < horizon - 6; y++) {
-        x += Math.round((hash(k * 40 + y, 96) - 0.5) * 3);
-        add(x, y, 1, 1, '#fcee0a', 1);
-        add(x + 1, y, 1, 1, '#fde047', 0.5);
+      const neon = hash(i, 115) < 0.5 ? Y : C;
+      if (hash(i, 114) < 0.4) {
+        add(x + bw - 1, top + 1, 1, bh - 2, neon, 0.9);
+        glow.push([x + bw - 1, neon]);
       }
+      if (bw >= 8 && bh >= 8 && hash(i, 116) < 0.35) { // a sign on the front, flickering now and then
+        const sc = hash(i, 117) < 0.5 ? Y : C;
+        const on = Math.floor(t / (350 + hash(i, 118) * 500)) % 7 !== 0;
+        add(x + 2, top + 2, bw - 4, 3, sc, on ? 0.95 : 0.3);
+        for (let px = x + 2; px < x + bw - 2; px++) if (hash(i * 30 + px, 119) < 0.5) add(px, top + 3, 1, 1, NAVY, 1);
+      }
+      add(x, FLOOR - 1, bw, 1, neon, 0.3); // the shop fronts
+      x += bw + (hash(i, 120) < 0.3 ? 1 : 0);
     }
+    // The megatower with its logo and a beacon.
+    const tx = Math.floor(w * 0.16);
+    add(tx, 6, 13, FLOOR - 6, '#0a1c44', 1);
+    add(tx + 2, 3, 9, 3, '#0a1c44', 1);
+    add(tx + 5, 0, 3, 3, '#0a1c44', 1);
+    add(tx, 6, 1, FLOOR - 6, B, 0.6);
+    add(tx + 12, 6, 1, FLOOR - 6, C, 0.6);
+    for (let y = 17; y < FLOOR - 1; y += 3) add(tx + 2, y, 9, 1, y % 2 ? C : B, 0.28 + 0.12 * Math.sin(t / 700 + y));
+    add(tx + 3, 8, 7, 6, Y, 0.95);
+    art(['...#...', '..#.#..', '.#...#.', '#######'], tx + 3, 9, '#0a1c44', 1);
+    if (Math.floor(t / 700) % 2) add(tx + 6, 0, 1, 1, Y, 1);
+    glow.push([tx + 12, C]);
+    // Two lanes of flying cars: a headlight, a body and a trail.
+    const car = (x, y, dir, body) => {
+      add(x, y, 6, 1, body, 1);
+      add(x + 1, y - 1, 3, 1, body, 1);
+      add(dir > 0 ? x + 5 : x, y, 1, 1, Y, 1);
+      add(x + 1, y + 1, 4, 1, C, 0.5);
+      for (let k = 1; k <= 8; k++) add(dir > 0 ? x - k : x + 5 + k, y, 1, 1, dir > 0 ? C : Y, 0.6 * (1 - k / 9));
+    };
+    car(drift(45, 14, 0.15), 8, 1, '#c9e8f5');
+    car(w - 6 - drift(70, 14, 0.6), 13, -1, '#e8f6ff');
+    for (let k = 0; k < 14; k++) { // rain
+      const p = (t / (600 + hash(k, 130) * 300) + hash(k, 131)) % 1;
+      add(Math.floor(hash(k, 132) * w) - Math.floor(p * 3), Math.floor(p * (FLOOR + 2)) - 2, 1, 2, B, 0.4);
+    }
+    // The wet street gives the neon back.
+    add(0, FLOOR, w, 3, '#050a1c', 1);
+    add(0, FLOOR, w, 1, C, 0.4);
+    for (const [gx, gc] of glow) add(gx, FLOOR + 1, 1, 2, gc, 0.45);
+    for (let k = 0; k < 6; k++) add(Math.floor(hash(k, 140) * w), FLOOR + 1 + (k % 2), 4, 1, k % 2 ? Y : C, 0.12 + 0.12 * Math.sin(t / 500 + k));
   }
 
   // Paper: warm and calm for the eyes. A peach morning, a low sun, soft hills, clouds, seeds and leaves drifting by.
@@ -526,72 +579,155 @@ const Ghost = (() => {
     for (let i = 0, n = Math.round(w / 5); i < n; i++) add(Math.floor(hash(i, 125) * w), FLOOR + (i % 2), 1, 1, '#f9a8d4', 0.35);
   }
 
-  // Lofi: a night desk. A rainy window, a lamp, a monitor scrolling code, a steaming mug, floating notes.
+  // Lofi: a night desk of a developer who games. A rainy window behind the setup (a city, the moon), an ultrawide with an
+  // editor, a vertical terminal, an RGB keyboard, a PC with spinning RGB fans, a headset, a lamp, a mug, a plant.
   const CODE_COLORS = ['#7dd3fc', '#fda4af', '#fde68a', '#a7f3d0', '#c4b5fd'];
+  const RGB = ['#ff3b5c', '#ffb000', '#fcee0c', '#22e58a', '#03d8f3', '#a855f7'];
   const NOTE = ['.##', '.#.', '##.'];
   function lofiSky({ add, art, w, t }) {
+    const rgb = (i, speed) => RGB[(((Math.floor(t / (speed || 260)) + i) % 6) + 6) % 6];
+    // The wall, with a framed poster, and the desk.
+    const ww = Math.min(w - 6, 116);
+    const wx = w - 4 - ww;
+    add(wx - 14, 8, 10, 12, '#27272a', 1);
+    add(wx - 13, 9, 8, 10, '#1e1b4b', 1);
+    art(['#.#.#', '.###.', '##.##', '#####', '#.#.#'], wx - 12, 11, '#a855f7', 1);
+    // The window: night, a moon, stars, a skyline with lit windows, rain.
+    add(wx, 3, ww, 22, '#3b3552', 1);
+    add(wx + 1, 4, ww - 2, 20, '#0f0c2b', 1);
+    for (let j = 0; j < 20; j++) add(wx + 1, 4 + j, ww - 2, 1, '#6d28d9', 0.22 * (j / 20));
+    art(MOON, wx + 14, 6, '#fde68a', 0.9);
+    for (let k = 0; k < 16; k++) {
+      add(wx + 2 + Math.floor(hash(k, 150) * (ww - 4)), 5 + Math.floor(hash(k, 151) * 9), 1, 1, '#e4e4e7', 0.35 + 0.4 * Math.abs(Math.sin(t / 900 + k)));
+    }
+    for (let x = wx + 1, i = 0; x < wx + ww - 1; i++) {
+      const bw = Math.min(4 + Math.floor(hash(i, 152) * 5), wx + ww - 1 - x);
+      const bh = 4 + Math.floor(hash(i, 153) * 9);
+      add(x, 24 - bh, bw, bh, '#1a1646', 1);
+      if (hash(i, 154) < 0.25) {
+        add(x + 1, 24 - bh - 2, 1, 2, '#1a1646', 1);
+        if (Math.floor(t / 700 + i) % 2) add(x + 1, 24 - bh - 3, 1, 1, '#ff3b5c', 1);
+      }
+      for (let y = 24 - bh + 1; y < 23; y += 2) {
+        for (let px = x + 1; px < x + bw - 1; px += 2) {
+          const h = hash(i * 40 + px, y + 400);
+          if (h < 0.35) add(px, y, 1, 1, h < 0.2 ? '#fbbf24' : '#7dd3fc', 0.7);
+        }
+      }
+      x += bw;
+    }
+    for (let k = 0; k < 14; k++) {
+      const p = (t / (500 + hash(k, 155) * 300) + hash(k, 156)) % 1;
+      add(wx + 2 + Math.floor(hash(k, 157) * (ww - 4)), 4 + Math.floor(p * 18), 1, 2, '#93c5fd', 0.5);
+    }
+    add(wx + Math.floor(ww / 2), 4, 1, 20, '#3b3552', 1);
+    add(wx + 1, 13, ww - 2, 1, '#3b3552', 1);
+    add(wx - 2, 25, ww + 4, 1, '#4b4468', 1);
+    add(0, FLOOR - 2, w, 1, '#a0673a', 1);
     add(0, FLOOR - 1, w, 1, '#7c4a2a', 1);
     add(0, FLOOR, w, 3, '#2a1810', 0.95);
-    // The window with rain, at the left.
-    add(3, 8, 18, 14, '#3f3f46', 1);
-    add(4, 9, 16, 12, '#1e1b4b', 1);
-    add(13, 11, 2, 2, '#fde68a', 0.9);
-    for (const [sx, sy] of [[6, 11], [9, 14], [17, 17]]) add(sx, sy, 1, 1, '#e4e4e7', 0.5 + 0.4 * Math.sin(t / 800 + sx));
-    for (let k = 0; k < 7; k++) {
-      const p = (t / (500 + hash(k, 140) * 300) + hash(k, 141)) % 1;
-      add(5 + Math.floor(hash(k, 142) * 14), 9 + Math.floor(p * 10), 1, 2, '#93c5fd', 0.55);
-    }
-    add(4, 15, 16, 1, '#3f3f46', 1);
-    add(12, 9, 1, 12, '#3f3f46', 1);
-    add(2, 22, 20, 1, '#52525b', 1);
-    // The desk things, from the right edge.
-    const mx = w - 38;
-    add(mx - 1, 10, 28, 16, '#818cf8', 0.05);
-    add(mx, 11, 26, 14, '#27272a', 1);
-    add(mx + 1, 12, 24, 11, '#0b1220', 1);
-    add(mx + 11, 25, 4, 1, '#3f3f46', 1);
-    add(mx + 8, 26, 10, 1, '#3f3f46', 1);
-    const base = Math.floor(t / 1600);
-    const prog = (t % 1600) / 1600;
+    // The ultrawide monitor: an editor with a side bar, tabs, line numbers, scrolling code, a minimap and a status bar.
+    const mx = w - 66;
+    add(mx - 2, 6, 48, 19, '#a855f7', 0.07);
+    add(mx, 8, 44, 15, '#27272a', 1);
+    add(mx + 1, 9, 42, 13, '#0b1220', 1);
+    add(mx + 20, 23, 4, 2, '#3f3f46', 1);
+    add(mx + 15, 25, 14, 1, '#3f3f46', 1);
+    add(mx + 1, 9, 5, 12, '#111827', 1);
+    for (let r = 0; r < 5; r++) add(mx + 2, 11 + r * 2, 3, 1, r === 1 ? '#a78bfa' : '#374151', 1);
+    add(mx + 7, 9, 12, 1, '#1f2937', 1);
+    add(mx + 7, 9, 5, 1, '#312e81', 1);
+    add(mx + 38, 10, 4, 10, '#0f172a', 1);
+    add(mx + 1, 21, 42, 1, '#7c3aed', 1);
+    const base = Math.floor(t / 1500);
+    const prog = (t % 1500) / 1500;
     for (let r = 0; r < 5; r++) {
       const line = base + r;
       const indent = Math.floor(hash(line, 130) * 3) * 2;
-      let len = 5 + Math.floor(hash(line, 131) * 12);
+      let len = 4 + Math.floor(hash(line, 131) * 14);
       if (r === 4) len = Math.max(1, Math.floor(len * prog)); // the last line is being typed
+      add(mx + 7, 11 + r * 2, 1, 1, '#4b5563', 1);
       for (let seg = 0, x = indent; x < indent + len; seg++) {
         const sl = Math.min(indent + len - x, 2 + Math.floor(hash(line * 8 + seg, 132) * 4));
-        add(mx + 2 + x, 13 + r * 2, sl, 1, CODE_COLORS[Math.floor(hash(line * 8 + seg, 133) * CODE_COLORS.length)], 0.85);
+        add(mx + 9 + x, 11 + r * 2, sl, 1, CODE_COLORS[Math.floor(hash(line * 8 + seg, 133) * CODE_COLORS.length)], 0.9);
         x += sl + 1;
       }
-      if (r === 4 && Math.floor(t / 500) % 2) add(mx + 2 + indent + len, 21, 1, 1, '#f4f4f5', 0.9);
+      if (r === 4 && Math.floor(t / 500) % 2) add(mx + 9 + indent + len, 19, 1, 1, '#f4f4f5', 0.9);
+      add(mx + 39, 11 + r * 2, 1 + (line % 3), 1, CODE_COLORS[line % CODE_COLORS.length], 0.5);
     }
+    // The second monitor, upright, with a terminal.
+    const vx = mx - 15;
+    add(vx - 1, 9, 14, 16, '#06b6d4', 0.05);
+    add(vx, 10, 12, 14, '#27272a', 1);
+    add(vx + 1, 11, 10, 12, '#05100d', 1);
+    add(vx + 5, 24, 2, 1, '#3f3f46', 1);
+    add(vx + 3, 25, 6, 1, '#3f3f46', 1);
+    const tb = Math.floor(t / 900);
+    for (let r = 0; r < 5; r++) {
+      const line = tb + r;
+      const h = hash(line, 160);
+      add(vx + 2, 12 + r * 2, 2 + Math.floor(hash(line, 161) * 6), 1, h < 0.12 ? '#fb7185' : h < 0.3 ? '#fde047' : '#4ade80', 0.85);
+    }
+    add(vx + 2, 22, 1, 1, '#4ade80', 1);
+    if (Math.floor(t / 500) % 2) add(vx + 4, 22, 2, 1, '#e4e4e7', 0.9);
+    // The mechanical keyboard with RGB keys, a mouse on its RGB pad.
+    const kx = mx + 6;
+    add(kx, 24, 30, 2, '#18181b', 1);
+    for (let k = 0; k < 14; k++) add(kx + 1 + k * 2, 24, 1, 1, rgb(k), 0.95);
+    for (let k = 0; k < 14; k++) add(kx + 1 + k * 2, 25, 1, 1, rgb(k + 3), 0.8);
+    add(kx + 32, 24, 8, 2, '#18181b', 1);
+    add(kx + 32, 25, 8, 1, rgb(0, 400), 0.8);
+    add(kx + 35, 24, 2, 1, '#e4e4e7', 1);
+    // The PC: a glass side panel, two RGB fans that spin.
+    const px = w - 12;
+    add(px - 1, 11, 10, 15, '#a855f7', 0.06);
+    add(px, 12, 8, 14, '#18181b', 1);
+    add(px + 1, 13, 6, 12, '#0b0f1a', 1);
+    for (let f = 0; f < 2; f++) {
+      const fy = 14 + f * 5;
+      add(px + 2, fy, 4, 4, rgb(f * 2, 200), 0.4);
+      add(px + 3, fy + 1, 2, 2, '#0b0f1a', 1);
+      const spin = Math.floor(t / 120) % 4;
+      add(px + 2 + (spin === 1 || spin === 2 ? 3 : 0), fy + (spin >= 2 ? 3 : 0), 1, 1, rgb(f * 2 + spin, 200), 1);
+    }
+    add(px + 6, 12, 1, 1, '#4ade80', 1);
+    // The headset on its stand, at the far left of the desk.
+    const hx = vx - 27;
+    add(hx, 25, 5, 1, '#52525b', 1);
+    add(hx + 2, 20, 1, 5, '#52525b', 1);
+    add(hx, 16, 5, 1, '#3f3f46', 1);
+    add(hx - 1, 17, 1, 4, '#3f3f46', 1);
+    add(hx + 5, 17, 1, 4, '#3f3f46', 1);
+    add(hx - 2, 18, 2, 3, '#27272a', 1);
+    add(hx + 5, 18, 2, 3, '#27272a', 1);
+    add(hx - 2, 19, 1, 1, rgb(1), 1);
+    add(hx + 6, 19, 1, 1, rgb(1), 1);
     // The mug and its steam.
-    const ux = mx + 29;
-    add(ux, 23, 4, 4, '#e4e4e7', 1);
-    add(ux, 23, 4, 1, '#7c2d12', 1);
-    add(ux + 4, 24, 1, 2, '#e4e4e7', 1);
+    const ux = w - 19;
+    add(ux, 22, 4, 4, '#e4e4e7', 1);
+    add(ux, 22, 4, 1, '#7c2d12', 1);
+    add(ux + 4, 23, 1, 2, '#e4e4e7', 1);
     for (let k = 0; k < 3; k++) {
       const p = (t / 1800 + k / 3) % 1;
-      add(ux + 1 + (k % 2) * 2 + Math.round(Math.sin(p * 6 + k)), 22 - Math.floor(p * 9), 1, 1, '#e4e4e7', (1 - p) * 0.5);
+      add(ux + 1 + (k % 2) * 2 + Math.round(Math.sin(p * 6 + k)), 21 - Math.floor(p * 9), 1, 1, '#e4e4e7', (1 - p) * 0.5);
     }
-    // The lamp, with a warm cone of light.
-    const lx = mx - 9;
-    add(lx, 26, 5, 1, '#52525b', 1);
-    add(lx + 2, 16, 1, 10, '#71717a', 1);
+    // The lamp with a warm cone of light, and a plant.
+    const lx = vx - 8;
+    add(lx, 25, 5, 1, '#52525b', 1);
+    add(lx + 2, 16, 1, 9, '#71717a', 1);
     add(lx - 1, 14, 7, 2, '#f59e0b', 1);
     for (let r = 0; r < 10; r++) add(lx + 3 - (r + 2), 16 + r, 2 * (r + 2) + 1, 1, '#fbbf24', 0.07 - r * 0.005);
-    // A plant next to it.
     const pl = lx - 9;
     const sw = Math.round(Math.sin(t / 1400));
-    add(pl, 24, 5, 3, '#9a3412', 1);
-    add(pl + 2, 19, 1, 5, '#16a34a', 1);
-    add(pl + sw, 18, 2, 2, '#4ade80', 1);
-    add(pl - 1, 20, 2, 1, '#22c55e', 1);
-    add(pl + 3, 21, 2, 1, '#22c55e', 1);
+    add(pl, 23, 5, 3, '#9a3412', 1);
+    add(pl + 2, 18, 1, 5, '#16a34a', 1);
+    add(pl + sw, 17, 2, 2, '#4ade80', 1);
+    add(pl - 1, 19, 2, 1, '#22c55e', 1);
+    add(pl + 3, 20, 2, 1, '#22c55e', 1);
     // Notes floating up from the monitor.
     for (let k = 0; k < 2; k++) {
       const p = (t / 3200 + k * 0.5) % 1;
-      art(NOTE, mx + 26 + k * 2 + Math.round(Math.sin(p * 7 + k) * 2), 20 - Math.floor(p * 14), '#c4b5fd', (1 - p) * 0.8);
+      art(NOTE, mx + 14 + k * 12 + Math.round(Math.sin(p * 7 + k) * 2), 8 - Math.floor(p * 8), '#c4b5fd', (1 - p) * 0.8);
     }
   }
 

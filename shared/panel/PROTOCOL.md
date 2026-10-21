@@ -194,7 +194,7 @@ rules in `shared/testcases/history.json`).
 | `connectAgent` | `id` | Add (or replace) the `ghost-coder` server in that agent's config; answer with `agents`. |
 | `disconnectAgent` | `id` | Remove only our `ghost-coder` server from that agent's config; answer with `agents`. |
 | `setTheme` | `id` | Save the chosen theme in `~/.ghost-coder/settings.json` (`"theme"`; the panel already shows it). |
-| `resizeWindow` | `height`, `width` | The content's size in CSS px: size the window to it (only if `features.window`). With the settings open the panel asks for the main column plus the settings column on its right; the left edge (the main view) should stay where it is. |
+| `resizeWindow` | `height`, `width`, `mainHeight`?, `sideHeight`? | The content's size in CSS px: size the window to it (only if `features.window`). With the settings open the panel asks for the main column, a gap (8) and the settings column on its right; the left edge (the main view) should stay where it is. Then `mainHeight` / `sideHeight` are the two cards' own heights (`height` is the taller): a host can shape the window like the two cards (rounded, 8px radius, nothing in the gap or under the shorter card) so the main view does not look bigger. |
 | `dragWindow` | | The left button went down on the header: start moving the window (only if `features.window`). |
 | `closeWindow` | | Hide the window; it keeps its state (only if `features.window`). |
 | `usageWarning` | `message` | A plan limit reached 90 % (once per window until it resets; the panel shows it as a banner too): show it where the user sees it while the panel is hidden (VS Code: a notification, Visual Studio: the status bar). |

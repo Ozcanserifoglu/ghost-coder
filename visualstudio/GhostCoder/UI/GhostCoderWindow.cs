@@ -16,10 +16,14 @@ namespace GhostCoder.UI
     public sealed class GhostCoderWindow : Window
     {
         public const double PanelWidth = 330;
-        private const double WidestContent = 720; // the main view and the settings column (panel.js WINDOW_WIDTH)
+        private const double SideGap = 8; // between the main view and the settings column (panel.js WINDOW_WIDTH)
+        private const double WidestContent = 720; // the main view, the gap and the settings column
+        private const double CornerRadius = 8;
         private const double SmallestHeight = 80;
 
         private double _shift; // how far the window moved left to keep the settings column on screen
+        private double _mainHeight, _sideHeight; // the two cards' heights while the settings are open, else 0
+        private bool _shaped; // the window is clipped to the two cards
 
         public GhostCoderPanel Panel { get; }
 
@@ -49,6 +53,7 @@ namespace GhostCoder.UI
             Content = Panel;
 
             SourceInitialized += (s, e) => StyleFrame();
+            SizeChanged += (s, e) => ApplyShape();
             LocationChanged += (s, e) =>
             {
                 ThreadHelper.ThrowIfNotOnUIThread();
@@ -122,6 +127,45 @@ namespace GhostCoder.UI
             Width = next;
         }
 
+        /// <summary>
+        /// "resizeWindow" card heights: with the settings open the window is shaped like two rounded cards (the main view
+        /// and the column, a gap between), so the main view keeps its own size when the column is taller. 0: one card.
+        /// </summary>
+        public void SetCards(double mainHeight, double sideHeight)
+        {
+            _mainHeight = double.IsNaN(mainHeight) || double.IsInfinity(mainHeight) ? 0 : Math.Max(0, mainHeight);
+            _sideHeight = double.IsNaN(sideHeight) || double.IsInfinity(sideHeight) ? 0 : Math.Max(0, sideHeight);
+            ApplyShape();
+        }
+
+        private void ApplyShape()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            var target = PresentationSource.FromVisual(this)?.CompositionTarget;
+            if (hwnd == IntPtr.Zero || target == null) return;
+            bool split = _mainHeight > 0 && _sideHeight > 0 && Width > PanelWidth + SideGap;
+            if (!split)
+            {
+                if (!_shaped) return;
+                _ = SetWindowRgn(hwnd, IntPtr.Zero, true);
+                _shaped = false;
+                StyleFrame();
+                return;
+            }
+            double scale = target.TransformToDevice.M11;
+            int right = (int)Math.Round(Width * scale);
+            int bottom = (int)Math.Round(Height * scale);
+            int radius = (int)Math.Round(2 * CornerRadius * scale);
+            int mainRight = (int)Math.Round(PanelWidth * scale);
+            int sideLeft = (int)Math.Round((PanelWidth + SideGap) * scale);
+            IntPtr main = CreateRoundRectRgn(0, 0, mainRight + 1, Math.Min(bottom, (int)Math.Round(_mainHeight * scale)) + 1, radius, radius);
+            IntPtr side = CreateRoundRectRgn(sideLeft, 0, right + 1, Math.Min(bottom, (int)Math.Round(_sideHeight * scale)) + 1, radius, radius);
+            _ = CombineRgn(main, main, side, RGN_OR);
+            _ = DeleteObject(side);
+            if (SetWindowRgn(hwnd, main, true) == 0) _ = DeleteObject(main); // on success the system owns the region
+            else if (!_shaped) { _shaped = true; StyleFrame(); } // the cards draw their own borders now
+        }
+
         /// <summary>The window's position for next time: where the main view is, without the move for the settings.</summary>
         public double MainLeft => Left + _shift;
 
@@ -145,7 +189,7 @@ namespace GhostCoder.UI
             {
                 "cyberpunk" => (Color.FromRgb(0x0C, 0x0B, 0x16), 0x006B5E0E), // cyan rim
                 "light" => (Color.FromRgb(0xF7, 0xF7, 0xF8), 0x00D8D4D4),
-                "voltage" => (Color.FromRgb(0x05, 0x0A, 0x1C), 0x009A592B), // blue rim
+                "voltage" => (Color.FromRgb(0x05, 0x0A, 0x1C), 0x00675204), // cyan rim
                 "paper" => (Color.FromRgb(0xF4, 0xF1, 0xEA), 0x00C3D2D9),
                 "aurora" => (Color.FromRgb(0x04, 0x0D, 0x0D), 0x00555E1B), // teal rim
                 "sakura" => (Color.FromRgb(0x12, 0x0A, 0x10), 0x00472A5E), // plum rim
@@ -186,7 +230,7 @@ namespace GhostCoder.UI
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return; // not shown yet: SourceInitialized styles it
             int round = DWMWCP_ROUND;
-            int border = _border;
+            int border = _shaped ? DWMWA_COLOR_NONE : _border; // two cards: the page draws their borders
             // Failing HRESULTs only mean an older Windows: nothing to do.
             _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
             _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
@@ -194,6 +238,8 @@ namespace GhostCoder.UI
 
         private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         private const int DWMWA_BORDER_COLOR = 34;
+        private const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+        private const int RGN_OR = 2;
         private const int DWMWCP_ROUND = 2;
         private const int WM_NCLBUTTONDOWN = 0x00A1;
         private const int HTCAPTION = 2;
@@ -207,6 +253,19 @@ namespace GhostCoder.UI
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool ReleaseCapture();
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
+
+        [DllImport("gdi32.dll")]
+        private static extern int CombineRgn(IntPtr dest, IntPtr src1, IntPtr src2, int mode);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeleteObject(IntPtr obj);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, [MarshalAs(UnmanagedType.Bool)] bool redraw);
 
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);

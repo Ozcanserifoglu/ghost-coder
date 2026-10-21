@@ -709,6 +709,8 @@ namespace GhostCoder.UI
                     var window = Window.GetWindow(this) as GhostCoderWindow;
                     if (IsNumber(message["width"])) window?.SetContentWidth((double)message["width"]!);
                     if (IsNumber(message["height"])) window?.SetContentHeight((double)message["height"]!);
+                    window?.SetCards(IsNumber(message["mainHeight"]) ? (double)message["mainHeight"]! : 0,
+                        IsNumber(message["sideHeight"]) ? (double)message["sideHeight"]! : 0);
                     break;
                 case "dragWindow":
                     (Window.GetWindow(this) as GhostCoderWindow)?.BeginDrag();

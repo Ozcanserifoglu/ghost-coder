@@ -217,7 +217,7 @@ const THEMES = [
   { id: 'oled', dot: '#a1a1aa' },
   { id: 'cyberpunk', dot: '#00e5ff' },
   { id: 'light', dot: '#fbbf24' },
-  { id: 'voltage', dot: 'linear-gradient(135deg, #facc15 50%, #38bdf8 50%)' },
+  { id: 'voltage', dot: 'linear-gradient(135deg, #fcee0c 50%, #03d8f3 50%)' },
   { id: 'paper', dot: '#e8b98a' },
   { id: 'aurora', dot: '#34d399' },
   { id: 'sakura', dot: '#f9a8d4' },
@@ -242,8 +242,9 @@ root.innerHTML = `
   </div>
   <div id="mainView">
     <div class="hero">
+      <canvas class="scene" id="scene"></canvas>
       <div class="pct empty" id="pct">0<small>%</small></div>
-      <div class="sky" id="sky"><canvas class="scene" id="scene"></canvas></div>
+      <div class="sky" id="sky"></div>
     </div>
     <div class="bar"><div id="bar"></div></div>
     <div class="line" id="line"></div>
@@ -304,7 +305,8 @@ $('task').value = ui.task || '';
 
 /* --------------------------------------------------------------- ghost ---- */
 
-// The mascot (ghost.js) walks left and right across the sky next to the big number, in front of the theme's scene.
+// The theme's scene fills the whole hero row, behind the big number; the mascot (ghost.js) walks left and right
+// across the sky next to the number, in front of the scene.
 const ghostCanvas = document.createElement('canvas');
 ghostCanvas.className = 'ghost';
 ghostCanvas.title = STRINGS.ghost;
@@ -723,7 +725,7 @@ function renderChrome() {
 // moves the window from its header and keeps the window exactly as tall as the content.
 let windowMode = false;
 let lastSize = '';
-const WINDOW_WIDTH = { main: 330, side: 360 }; // the main view and the settings column (panel.css: html.window)
+const WINDOW_WIDTH = { main: 330, gap: 8, side: 360 }; // the main view, the gap and the settings column (panel.css: html.window)
 const SIDE_MIN_VIEW = 640; // a docked view at least this wide shows the settings beside the main view
 
 /** Settings beside the main view: always in a window (it grows to the right), in a docked view when it is wide. */
@@ -738,8 +740,15 @@ function reportHeight() {
   const box = root.getBoundingClientRect();
   const bottom = side ? Math.max(box.bottom, $('settingsView').getBoundingClientRect().bottom) : box.bottom;
   const height = Math.ceil(bottom - box.top);
-  const width = side ? WINDOW_WIDTH.main + WINDOW_WIDTH.side : WINDOW_WIDTH.main;
-  if (`${width}x${height}` !== lastSize) { lastSize = `${width}x${height}`; host.post({ type: 'resizeWindow', height, width }); }
+  const width = side ? WINDOW_WIDTH.main + WINDOW_WIDTH.gap + WINDOW_WIDTH.side : WINDOW_WIDTH.main;
+  // With the settings open the window is two cards: the main view keeps its own height, the column has its own.
+  const mainHeight = side ? Math.ceil(box.bottom - box.top) : 0;
+  const sideHeight = side ? Math.ceil($('settingsView').getBoundingClientRect().bottom - box.top) : 0;
+  const size = `${width}x${height}x${mainHeight}x${sideHeight}`;
+  if (size !== lastSize) {
+    lastSize = size;
+    host.post(side ? { type: 'resizeWindow', height, width, mainHeight, sideHeight } : { type: 'resizeWindow', height, width });
+  }
 }
 
 // features.compact (or a window): the widget's compact look. Docked = compact in an editor's side bar (not a
