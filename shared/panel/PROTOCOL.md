@@ -16,6 +16,9 @@ untrusted text from a model or an agent: the panel always escapes it and never i
   "mcp": "127.0.0.1:52814",         // agent endpoint, or null when not running
   "hasApiKey": true,                // an Anthropic API key is stored (direct mode)
   "disableConflicting": true,       // IntelliSense / inline suggestions / auto brackets off during a session
+  "ghostMode": "line",              // the hint mode new sessions start in: "line" | "word" | "off"
+  "openOnStartup": true,            // optional: the panel opens when the editor starts
+  "alwaysOnTop": false,             // optional: the panel's window stays above other apps (features.window hosts)
   "features": { "reveal": true },   // optional actions this host supports
   "version": "0.7.0"                // optional: the extension's version, shown on the settings page
 }
@@ -25,6 +28,9 @@ panel draws its own card, a close button, lets the header drag the window and re
 (`resizeWindow` / `dragWindow` / `closeWindow` below). Hosts without it never receive those messages.
 `features.compact: true` — the same compact, widget-like look in a docked view (the VS Code family's side bar), without
 the window behaviour. `features.window` implies it.
+`openOnStartup` / `alwaysOnTop` / `recallMode` — sent only by hosts that have the option; the panel shows a switch
+(settings → Editor) for each one it receives and answers with `setOpenOnStartup` / `setAlwaysOnTop` /
+`setRecallMode`. `recallMode` (off by default): a recent plan started again gets fewer hints with every run.
 
 ### `state` — after `ready` and on every change of the session
 ```json
@@ -37,6 +43,8 @@ the window behaviour. `features.window` implies it.
                                     // passed on by the bridge, or "mcp" (an agent that did not name itself)
   "stepIdx": 3,                     // index of the current step
   "ghostMode": "line",              // "line" | "word" | "off"
+  "recall": 0,                      // recall mode: the run number of a plan started again (2, 3, …), else 0; the
+                                    // panel tags it and keeps the step's explanation behind "Why this step?"
   "steps": [
     { "kind": "type", "file": "src/calc.cs", "title": "…", "explanation": "…", "code": "…",
       "done": false, "skipped": false }
@@ -82,7 +90,7 @@ Ghost's skins: the built-in ones (`shared/skins`, the default `classic` first) a
 }
 ```
 `theme` is the panel's colour theme from the same file (`"theme"`), or null for the default. The host only checks it is
-a valid id; the panel knows the themes (`oled` default, `cyberpunk`, `light`) and falls back to the default for any
+a valid id; the panel knows the themes (`oled` default, `cyberpunk`, `light`, `voltage`, `paper`, `aurora`, `sakura`, `lofi`) and falls back to the default for any
 other value.
 
 ### `agents` — after `ready`, when the panel becomes visible again, and after every `connectAgent` / `disconnectAgent`
@@ -144,6 +152,7 @@ rules in `shared/testcases/history.json`).
   "plans": [
     { "id": "9f2c…", "at": 1790000000000, "task": "sort the scores", "summary": "Adds a sort helper.",
       "agent": "Claude Code", "outcome": "finished", "steps": 3, "done": 3,
+      "runs": 2,                                  // how many times it was typed to the end (a plan started again keeps its entry)
       "project": "gc-deneme",                 // the project folder's name
       "here": true }                          // its project is open in this window: it can be started again here
   ]
@@ -170,18 +179,22 @@ rules in `shared/testcases/history.json`).
 | `skip` | | Do the current step for the user (never deletes files). |
 | `stop` | | Stop the session. |
 | `mode` | | Cycle the hint mode (line → word → off). |
+| `setGhostMode` | `mode` | Pick the hint mode (`line` / `word` / `off`): for the running session and as the default for the next ones. |
 | `check` | | The user says the current file step is done: check the file system now. |
 | `focusEditor` | | Bring the current step's file to the front. |
 | `copyPath` | | Copy the current step's file path. |
 | `reveal` | | Show the current step's file in the file tree (only if `features.reveal`). |
 | `saveApiKey` | `key` | Store the API key (empty string removes it). |
 | `setDisableConflicting` | `value` | Turn the conflicting-features switch on or off. |
+| `setRecallMode` | `value` | Recall mode on or off (only if the host sent `recallMode`). |
+| `setOpenOnStartup` | `value` | Open the panel when the editor starts, or not (only if the host sent `openOnStartup`). |
+| `setAlwaysOnTop` | `value` | Keep the panel's window above other apps, or only above the editor (only if the host sent `alwaysOnTop`). |
 | `setSkin` | `id` | Save the chosen skin in `~/.ghost-coder/settings.json` (the panel already shows it). |
 | `openSkinsFolder` | | Open `~/.ghost-coder/skins` (created with its README if missing) in the file manager. |
 | `connectAgent` | `id` | Add (or replace) the `ghost-coder` server in that agent's config; answer with `agents`. |
 | `disconnectAgent` | `id` | Remove only our `ghost-coder` server from that agent's config; answer with `agents`. |
 | `setTheme` | `id` | Save the chosen theme in `~/.ghost-coder/settings.json` (`"theme"`; the panel already shows it). |
-| `resizeWindow` | `height`, `width` | The content's size in CSS px: size the window to it (only if `features.window`). The settings page asks for a wider window. |
+| `resizeWindow` | `height`, `width` | The content's size in CSS px: size the window to it (only if `features.window`). With the settings open the panel asks for the main column plus the settings column on its right; the left edge (the main view) should stay where it is. |
 | `dragWindow` | | The left button went down on the header: start moving the window (only if `features.window`). |
 | `closeWindow` | | Hide the window; it keeps its state (only if `features.window`). |
 | `usageWarning` | `message` | A plan limit reached 90 % (once per window until it resets; the panel shows it as a banner too): show it where the user sees it while the panel is hidden (VS Code: a notification, Visual Studio: the status bar). |

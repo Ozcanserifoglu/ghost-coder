@@ -77,7 +77,7 @@ assert.ok(w.x <= 40 && (w.target == null || w.target <= 40), 'the sky got narrow
 assert.strictEqual(G.wander({ x: 5, target: null, dir: 1 }, 'idle', -10, roll(0)).x, 0, 'no room: stays at 0');
 
 // The sky behind the ghost: one scene per theme, pure and always inside the canvas.
-assert.deepStrictEqual(G.THEMES, ['oled', 'cyberpunk', 'light']);
+assert.deepStrictEqual(G.THEMES, ['oled', 'cyberpunk', 'light', 'voltage', 'paper', 'aurora', 'sakura', 'lofi']);
 for (const theme of [...G.THEMES, 'nope']) {
   for (const w of [1, 30, 95, 200]) {
     for (let t = 0; t < 30000; t += 1237) {

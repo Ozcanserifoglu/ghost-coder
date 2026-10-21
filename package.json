@@ -166,6 +166,16 @@
           "default": "outsideIn",
           "description": "The order in which the ghost suggests typing brackets. Both orders are always accepted; this only changes what the ghost suggests."
         },
+        "ghostCoder.recallMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Recall mode: when you start a recent plan again, the hints fade with every run (the next word, then only mistakes), so you practise it from memory. Never stronger than the hint mode you chose."
+        },
+        "ghostCoder.openOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the Ghost Coder panel when the editor starts (the editor keeps the focus)."
+        },
         "ghostCoder.disableConflictingFeatures": {
           "type": "boolean",
           "default": true,

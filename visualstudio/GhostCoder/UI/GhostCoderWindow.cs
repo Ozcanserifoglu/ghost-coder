@@ -15,8 +15,11 @@ namespace GhostCoder.UI
     /// </summary>
     public sealed class GhostCoderWindow : Window
     {
-        public const double PanelWidth = 274;
+        public const double PanelWidth = 330;
+        private const double WidestContent = 720; // the main view and the settings column (panel.js WINDOW_WIDTH)
         private const double SmallestHeight = 80;
+
+        private double _shift; // how far the window moved left to keep the settings column on screen
 
         public GhostCoderPanel Panel { get; }
 
@@ -49,7 +52,7 @@ namespace GhostCoder.UI
             LocationChanged += (s, e) =>
             {
                 ThreadHelper.ThrowIfNotOnUIThread();
-                if (IsVisible) GhostCoderPackage.Instance?.SaveWindowPosition(Left, Top);
+                if (IsVisible) GhostCoderPackage.Instance?.SaveWindowPosition(MainLeft, Top);
             };
             IsVisibleChanged += (s, e) =>
             {
@@ -101,16 +104,38 @@ namespace GhostCoder.UI
         }
 
         /// <summary>
-        /// "resizeWindow" width: the settings page asks for a wider window. The right edge stays put, so a window
-        /// kept at the right of the screen grows to the left instead of off screen.
+        /// "resizeWindow" width: open settings add a column on the right. The left edge (the main view) stays put and
+        /// the window grows to the right; only if that would leave the screen does it move left, just enough, and back
+        /// when the column closes.
         /// </summary>
         public void SetContentWidth(double width)
         {
             if (double.IsNaN(width) || double.IsInfinity(width)) return;
-            double next = Math.Round(Math.Min(520, Math.Max(PanelWidth, width)));
+            double next = Math.Round(Math.Min(WidestContent, Math.Max(PanelWidth, width)));
             if (Math.Abs(next - Width) < 0.5) return;
-            Left -= next - Width;
+            double left = Left + _shift; // where the main view belongs
+            _shift = 0;
+            if (WorkArea() is Rect area)
+                _shift = Math.Max(0, Math.Min(left + next - area.Right, left - area.Left));
+            // _shift first: LocationChanged saves Left + _shift, the main view's place.
+            Left = left - _shift;
             Width = next;
+        }
+
+        /// <summary>The window's position for next time: where the main view is, without the move for the settings.</summary>
+        public double MainLeft => Left + _shift;
+
+        /// <summary>The work area (no taskbar) of the monitor the window is on, in WPF units.</summary>
+        private Rect? WorkArea()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            var target = PresentationSource.FromVisual(this)?.CompositionTarget;
+            if (hwnd == IntPtr.Zero || target == null) return null;
+            var info = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+            if (!GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ref info)) return null;
+            Matrix fromDevice = target.TransformFromDevice;
+            RECT r = info.rcWork;
+            return new Rect(fromDevice.Transform(new Point(r.Left, r.Top)), fromDevice.Transform(new Point(r.Right, r.Bottom)));
         }
 
         /// <summary>The window's own colours for a panel theme (the page paints the rest); null or unknown: OLED.</summary>
@@ -120,6 +145,10 @@ namespace GhostCoder.UI
             {
                 "cyberpunk" => (Color.FromRgb(0x0C, 0x0B, 0x16), 0x006B5E0E), // cyan rim
                 "light" => (Color.FromRgb(0xF7, 0xF7, 0xF8), 0x00D8D4D4),
+                "voltage" => (Color.FromRgb(0x05, 0x0A, 0x1C), 0x009A592B), // blue rim
+                "paper" => (Color.FromRgb(0xF4, 0xF1, 0xEA), 0x00C3D2D9),
+                "aurora" => (Color.FromRgb(0x04, 0x0D, 0x0D), 0x00555E1B), // teal rim
+                "sakura" => (Color.FromRgb(0x12, 0x0A, 0x10), 0x00472A5E), // plum rim
                 _ => (Color.FromRgb(0x00, 0x00, 0x00), 0x00333333)
             };
             Background = new SolidColorBrush(bg);
@@ -135,12 +164,20 @@ namespace GhostCoder.UI
         /// </summary>
         public void BeginDrag()
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
             int button = GetSystemMetrics(SM_SWAPBUTTON) != 0 ? VK_RBUTTON : VK_LBUTTON;
             if ((GetAsyncKeyState(button) & 0x8000) == 0) return;
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
             ReleaseCapture();
+            double before = Left;
+            // Returns when the system move loop ends. A window the user moved is where they want the main view.
             SendMessage(hwnd, WM_NCLBUTTONDOWN, new IntPtr(HTCAPTION), IntPtr.Zero);
+            if (Math.Abs(Left - before) > 0.5)
+            {
+                _shift = 0;
+                GhostCoderPackage.Instance?.SaveWindowPosition(Left, Top);
+            }
         }
 
         /// <summary>Rounded corners and a faint border like a widget card; Windows 10 keeps square ones.</summary>
@@ -189,5 +226,23 @@ namespace GhostCoder.UI
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+        private const int MONITOR_DEFAULTTONEAREST = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public int dwFlags;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
     }
 }

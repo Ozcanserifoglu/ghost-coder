@@ -1,0 +1,10 @@
+---
+name: Dev cap
+r: #2563eb
+d: #1e3a8a
+w: #f4f4f5
+---
+.....rrrrrr.....
+...rrrrrrrrrr...
+..rrrrrwwrrrrrr.
+.dddddddddddddd.

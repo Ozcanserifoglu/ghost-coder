@@ -229,16 +229,21 @@ namespace GhostCoder.UI
         private void PostHostInfo()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            Post(new JObject
+            var info = new JObject
             {
                 ["type"] = "host",
                 ["name"] = "visualstudio",
                 ["mcp"] = _package?.McpEndpoint,
                 ["hasApiKey"] = _package?.HasApiKey == true,
                 ["disableConflicting"] = _package?.DisableConflictingFeatures ?? true,
+                ["openOnStartup"] = _package?.OpenOnStartup ?? true,
+                ["recallMode"] = _package?.RecallMode ?? false,
+                ["ghostMode"] = (_package?.ActiveSession?.GhostMode ?? GhostMode.Line).ToString().ToLowerInvariant(),
                 ["features"] = new JObject { ["reveal"] = false, ["window"] = _windowMode },
                 ["version"] = ExtensionVersion.Value
-            });
+            };
+            if (_windowMode) info["alwaysOnTop"] = _package?.AlwaysOnTop ?? false; // only the own window can float above apps
+            Post(info);
         }
 
         /// <summary>The TODAY / 7 DAYS numbers from the shared stats file (PROTOCOL.md, "stats"). Safe from any thread.</summary>
@@ -567,6 +572,7 @@ namespace GhostCoder.UI
                 ["agent"] = session.Agent,
                 ["stepIdx"] = session.CurrentStepIndex,
                 ["ghostMode"] = session.GhostMode.ToString().ToLowerInvariant(),
+                ["recall"] = session.Recall,
                 ["steps"] = steps,
                 ["progress"] = match?.TargetIndex ?? 0,
                 ["error"] = match?.Error ?? false,
@@ -684,6 +690,20 @@ namespace GhostCoder.UI
                     break;
                 case "setDisableConflicting":
                     if (message["value"]?.Type == JTokenType.Boolean) _package?.SetDisableConflictingFeatures((bool)message["value"]!);
+                    break;
+                case "setGhostMode":
+                    if (message["mode"]?.Type == JTokenType.String
+                        && Enum.TryParse((string)message["mode"]!, true, out GhostMode ghostMode) && Enum.IsDefined(typeof(GhostMode), ghostMode))
+                        _package?.SetGhostMode(ghostMode);
+                    break;
+                case "setRecallMode":
+                    if (message["value"]?.Type == JTokenType.Boolean) _package?.SetRecallMode((bool)message["value"]!);
+                    break;
+                case "setOpenOnStartup":
+                    if (message["value"]?.Type == JTokenType.Boolean) _package?.SetOpenOnStartup((bool)message["value"]!);
+                    break;
+                case "setAlwaysOnTop":
+                    if (message["value"]?.Type == JTokenType.Boolean && _windowMode) _package?.SetAlwaysOnTop((bool)message["value"]!);
                     break;
                 case "resizeWindow":
                     var window = Window.GetWindow(this) as GhostCoderWindow;

@@ -9,13 +9,14 @@ const STRINGS = {
   back: 'Back',
   tabs: { look: 'Look', agents: 'Agents', editor: 'Editor' },
   themeSection: 'THEME',
-  themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light' },
+  themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk' },
   settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
   close: 'Close',
   details: 'Details',
   stepOf: (i, n, kind) => `Step ${i} of ${n} · ${kind}`,
   hint: { line: 'Hint: rest of the line', word: 'Hint: next word', off: 'Hint: off (mistakes only)' },
   hintShort: { line: 'line', word: 'word', off: 'off' },
+  hintPick: { line: 'Full line', word: 'Next word', off: 'Mistakes only' },
   skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' },
   stop: 'Stop session',
   settings: 'Settings',
@@ -46,6 +47,13 @@ const STRINGS = {
   cancel: 'Cancel',
   editorSection: 'EDITOR',
   conflicting: 'Turn off IntelliSense, inline suggestions and auto brackets while a session runs',
+  openOnStartup: 'Open Ghost Coder when the editor starts',
+  alwaysOnTop: 'Keep the widget above other apps',
+  recallMode: 'Recall mode: hints fade each time you start a recent plan again',
+  why: 'Why this step?',
+  whyMore: 'More',
+  whyLess: 'Less',
+  recallRun: (n) => `Recall · run ${n}`,
   apiKey: 'ANTHROPIC API KEY',
   keySet: 'set',
   keyNotSet: 'not set',
@@ -71,7 +79,7 @@ const STRINGS = {
   historySection: 'RECENT PLANS',
   again: 'Again',
   againHelp: 'Start this plan again from the first step (undo its changes first, e.g. with git)',
-  historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} steps`, when].filter(Boolean).join(' · ')}`,
+  historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} steps`, p.runs > 1 ? `${p.runs} runs` : '', when].filter(Boolean).join(' · ')}`,
   usageSection: 'PLAN LIMITS',
   usageWindow: { session: 'Session', week: 'Week' },
   usageResets: (when) => `resets ${when}`,
@@ -95,7 +103,6 @@ const STRINGS = {
 };
 
 const ICONS = {
-  hint: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z"/><circle cx="8" cy="8" r="2.2"/></svg>',
   skip: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5l8 5.5-8 5.5z" stroke-linejoin="round"/><path d="M13.5 2.5v11"/></svg>',
   stop: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>',
   chevron: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
@@ -127,6 +134,7 @@ let hostInfo = { name: '', mcp: null, hasApiKey: false, disableConflicting: true
 let state = { phase: 'idle', steps: [], stepIdx: 0, ghostMode: 'line', progress: 0, error: false, wrongPlace: false };
 // detailsOpen: null until the user toggles it (then open by default only in a docked view, where there is room).
 const ui = Object.assign({ settingsOpen: false, hideCode: false, detailsOpen: null, task: '' }, host.getState());
+ui.settingsOpen = false; // a (re)opened panel always starts on the main view
 let errorMessage = null;
 let usageNotice = null; // a plan limit nearly reached (yellow banner below an error)
 const USAGE_WARN_AT = 90; // % of a window
@@ -209,7 +217,14 @@ const THEMES = [
   { id: 'oled', dot: '#a1a1aa' },
   { id: 'cyberpunk', dot: '#00e5ff' },
   { id: 'light', dot: '#fbbf24' },
+  { id: 'voltage', dot: 'linear-gradient(135deg, #facc15 50%, #38bdf8 50%)' },
+  { id: 'paper', dot: '#e8b98a' },
+  { id: 'aurora', dot: '#34d399' },
+  { id: 'sakura', dot: '#f9a8d4' },
+  { id: 'lofi', dot: '#c4b5fd' },
 ];
+// A light theme gives every ghost a thin outline (its white body would disappear on the page).
+const OUTLINES = { light: '#a1a1aa', paper: '#b9b2a2' };
 
 const root = document.getElementById('root');
 root.innerHTML = `
@@ -217,7 +232,6 @@ root.innerHTML = `
   <div class="header">
     <span class="title" id="title">${esc(STRINGS.title)}</span>
     <div class="icons">
-      <button class="icon" data-a="mode" id="btnMode" hidden>${ICONS.hint}</button>
       <button class="icon" data-a="skip" id="btnSkip" hidden>${ICONS.skip}</button>
       <button class="icon" data-a="stop" id="btnStop" title="${esc(STRINGS.stop)}" hidden>${ICONS.stop}</button>
       <button class="icon chevron" data-a="details" id="btnDetails" title="${esc(STRINGS.details)}">${ICONS.chevron}</button>
@@ -233,6 +247,9 @@ root.innerHTML = `
     </div>
     <div class="bar"><div id="bar"></div></div>
     <div class="line" id="line"></div>
+    <div class="seg" id="hintSeg">
+      ${['line', 'word', 'off'].map((m) => `<button data-a="ghostMode" data-mode="${m}" title="${esc(STRINGS.hint[m])}">${esc(STRINGS.hintPick[m])}</button>`).join('')}
+    </div>
     <section id="session"></section>
     <section id="taskBox">
       <textarea id="task" rows="1" placeholder="${esc(STRINGS.taskPlaceholder)}"></textarea>
@@ -246,6 +263,10 @@ root.innerHTML = `
   </div>
   <section id="usage" hidden></section>
   <div id="settingsView" hidden>
+    <div class="header side-head" id="sideHead">
+      <span class="title" id="sideTitle"></span>
+      <div class="icons"><button class="icon" data-a="settings" title="${esc(STRINGS.close)}">${ICONS.close}</button></div>
+    </div>
     <div class="tabs">
       ${['look', 'agents', 'editor'].map((t) => `<button class="tab" data-a="tab" data-tab="${t}" id="tab-${t}">${esc(STRINGS.tabs[t])}</button>`).join('')}
     </div>
@@ -269,6 +290,9 @@ root.innerHTML = `
         </div>
         <span class="label">${esc(STRINGS.editorSection)}</span>
         <label class="check"><input type="checkbox" id="chkConflicting"><span>${esc(STRINGS.conflicting)}</span></label>
+        <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span>${esc(STRINGS.openOnStartup)}</span></label>
+        <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span>${esc(STRINGS.recallMode)}</span></label>
+        <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span>${esc(STRINGS.alwaysOnTop)}</span></label>
       </div>
     </div>
     <div class="settings-foot">${esc(STRINGS.settingsFoot)}</div>
@@ -299,7 +323,7 @@ function applyTheme(id) {
   theme = THEMES.some((t) => t.id === id) ? id : 'oled';
   document.documentElement.dataset.theme = theme;
   if (scene) scene.setTheme(theme);
-  if (typeof Ghost !== 'undefined') Ghost.setOutline(theme === 'light' ? '#a1a1aa' : null);
+  if (typeof Ghost !== 'undefined') Ghost.setOutline(OUTLINES[theme] || null);
   if (ui.theme !== theme) { ui.theme = theme; saveUi(); }
   renderThemes();
 }
@@ -426,6 +450,19 @@ function lineText(cur) {
   return STRINGS.phase[s.phase] || '';
 }
 
+// The step's explanation: a long one is folded to two lines behind "More"; in a recall run (the plan is practised
+// from memory) it stays hidden until the user asks "Why this step?". The choice lasts for the current step only.
+function explanationHtml(cur) {
+  const text = cur.explanation || defaultHelp(cur.kind);
+  const key = `${state.stepIdx}:${state.summary || ''}`;
+  const open = ui.whyFor === key;
+  const recall = state.recall > 0;
+  if (recall && !open) return `<button class="link why" data-a="why">${esc(STRINGS.why)}</button>`;
+  const long = text.length > 90;
+  return `<div class="explanation${long && !open ? ' clamp' : ''}">${esc(text)}</div>`
+    + (recall || long ? `<button class="link why" data-a="why">${esc(open ? STRINGS.whyLess : STRINGS.whyMore)}</button>` : '');
+}
+
 function renderSession() {
   const s = state;
   const cur = s.steps[s.stepIdx];
@@ -443,7 +480,7 @@ function renderSession() {
   if (active) {
     h += `<div class="step-title">${esc(cur.title)}</div>`;
     if (cur.file) h += `<div class="file ellipsis">${esc(cur.file)}</div>`;
-    h += `<div class="explanation">${esc(cur.explanation || defaultHelp(cur.kind))}</div>`;
+    h += explanationHtml(cur);
     h += stepBody(cur);
     if (cur.kind === 'delete_code' && s.wrongPlace) h += `<div class="warn">⚠ ${esc(STRINGS.wrongPlace)}</div>`;
   }
@@ -455,6 +492,7 @@ function renderSession() {
   if (statusText || agent || s.phase === 'preparing') {
     h += `<div class="status"><span class="dot ${esc(s.phase)}"></span><span class="grow">`;
     if (statusText) h += `<span>${esc(statusText)}</span>`;
+    if (s.phase === 'in_progress' && s.recall > 0) h += `<span class="via">${esc(STRINGS.recallRun(s.recall))}</span>`;
     if (agent) h += `<span class="via">${esc(s.phase === 'in_progress' ? STRINGS.connectedTo(agent) : STRINGS.planBy(agent))}</span>`;
     h += '</span>';
     if (s.phase === 'preparing') h += `<button class="link strong" data-a="cancel">${esc(STRINGS.cancel)}</button>`;
@@ -462,6 +500,10 @@ function renderSession() {
   }
 
   $('session').innerHTML = h;
+  // "More" only when the two lines really cut the explanation off.
+  const folded = document.querySelector('#session .explanation.clamp');
+  const more = folded && folded.nextElementSibling;
+  if (more && more.dataset.a === 'why' && folded.scrollHeight <= folded.clientHeight + 1 && !(state.recall > 0)) { folded.classList.remove('clamp'); more.remove(); }
   renderStepList();
   renderChrome();
 }
@@ -614,15 +656,22 @@ function renderChrome() {
   const active = s.phase === 'in_progress' && !!cur;
   const preparing = s.phase === 'preparing';
   const settings = !!ui.settingsOpen;
+  // Where there is room (a window grows for it) the settings open as a column on the right of the main view,
+  // otherwise as a page in its place.
+  const side = settings && sideLayout();
+  const page = settings && !side;
+  document.documentElement.classList.toggle('side-open', side);
 
   // Main view or the settings page; session buttons only while there is something to act on.
-  $('mainView').hidden = settings;
+  $('mainView').hidden = page;
   $('settingsView').hidden = !settings;
-  $('footer').hidden = settings;
-  $('usage').hidden = settings || !$('usage').innerHTML;
-  $('btnBack').hidden = !settings;
-  $('btnClose').hidden = settings || !windowMode;
-  $('title').textContent = settings ? STRINGS.settingsTitle(hostInfo.version) : dockedMode ? '' : STRINGS.title;
+  $('sideHead').hidden = !side;
+  $('sideTitle').textContent = STRINGS.settingsTitle(hostInfo.version);
+  $('footer').hidden = page;
+  $('usage').hidden = page || !$('usage').innerHTML;
+  $('btnBack').hidden = !page;
+  $('btnClose').hidden = page || !windowMode;
+  $('title').textContent = page ? STRINGS.settingsTitle(hostInfo.version) : dockedMode ? '' : STRINGS.title;
   // Settings tabs; Agents only while the host sends agents.
   $('tab-agents').hidden = !agents;
   const tab = ui.tab === 'agents' && !agents ? 'look' : ui.tab || 'look';
@@ -630,17 +679,19 @@ function renderChrome() {
     $(`tab-${t}`).classList.toggle('on', t === tab);
     $(`pane-${t}`).hidden = t !== tab;
   }
-  $('btnMode').hidden = settings || !active;
-  $('btnMode').title = STRINGS.hint[s.ghostMode] || '';
-  $('btnSkip').hidden = settings || !active;
+  // Hint mode: the running session's, otherwise the one the next session starts in.
+  const mode = active ? s.ghostMode : hostInfo.ghostMode || 'line';
+  for (const b of $('hintSeg').children) b.classList.toggle('on', b.dataset.mode === mode);
+  $('btnSkip').hidden = page || !active;
   $('btnSkip').title = active ? STRINGS.skip[cur.kind] || '' : '';
-  $('btnStop').hidden = settings || (!active && !preparing);
+  $('btnStop').hidden = page || (!active && !preparing);
   const hasDetails = !!$('stats').innerHTML || !!$('stepList').innerHTML || !!$('historyList').innerHTML;
-  $('btnDetails').hidden = settings || !hasDetails;
+  $('btnDetails').hidden = page || !hasDetails;
   const detailsOpen = ui.detailsOpen == null ? dockedMode : ui.detailsOpen;
   $('btnDetails').classList.toggle('on', detailsOpen);
   $('details').hidden = !detailsOpen || !hasDetails;
-  $('btnSettings').hidden = settings;
+  $('btnSettings').hidden = page;
+  $('btnSettings').classList.toggle('on', side);
   renderSkins(false);
 
   // The task box is for starting something new: hidden while a plan is prepared or typed.
@@ -648,9 +699,16 @@ function renderChrome() {
   $('taskBox').hidden = !taskVisible;
 
   $('chkConflicting').checked = !!hostInfo.disableConflicting;
+  // Host options: a switch only for the ones the host sends.
+  $('rowStartup').hidden = typeof hostInfo.openOnStartup !== 'boolean';
+  $('chkStartup').checked = !!hostInfo.openOnStartup;
+  $('rowRecall').hidden = typeof hostInfo.recallMode !== 'boolean';
+  $('chkRecall').checked = !!hostInfo.recallMode;
+  $('rowOnTop').hidden = typeof hostInfo.alwaysOnTop !== 'boolean';
+  $('chkOnTop').checked = !!hostInfo.alwaysOnTop;
   $('keyState').textContent = hostInfo.hasApiKey ? STRINGS.keySet : STRINGS.keyNotSet;
   $('mcp').textContent = hostInfo.mcp ? STRINGS.mcp(hostInfo.mcp) : STRINGS.mcpOff;
-  $('hintMode').textContent = active ? `hint · ${STRINGS.hintShort[s.ghostMode] || ''}` : taskVisible && !settings ? STRINGS.ctrlEnter : '';
+  $('hintMode').textContent = active ? `hint · ${STRINGS.hintShort[s.ghostMode] || ''}` : taskVisible && !page ? STRINGS.ctrlEnter : '';
 
   const notice = errorMessage || usageNotice;
   $('banner').innerHTML = notice
@@ -665,12 +723,22 @@ function renderChrome() {
 // moves the window from its header and keeps the window exactly as tall as the content.
 let windowMode = false;
 let lastSize = '';
-const WINDOW_WIDTH = { main: 274, settings: 360 }; // the settings page is wider, like a widget's settings window
+const WINDOW_WIDTH = { main: 330, side: 360 }; // the main view and the settings column (panel.css: html.window)
+const SIDE_MIN_VIEW = 640; // a docked view at least this wide shows the settings beside the main view
+
+/** Settings beside the main view: always in a window (it grows to the right), in a docked view when it is wide. */
+function sideLayout() {
+  return windowMode || (dockedMode && window.innerWidth >= SIDE_MIN_VIEW);
+}
 
 function reportHeight() {
   if (!windowMode) return;
-  const height = Math.ceil(root.getBoundingClientRect().height);
-  const width = ui.settingsOpen ? WINDOW_WIDTH.settings : WINDOW_WIDTH.main;
+  const side = !$('settingsView').hidden;
+  // The settings column is out of the flow: the window is as tall as the taller column.
+  const box = root.getBoundingClientRect();
+  const bottom = side ? Math.max(box.bottom, $('settingsView').getBoundingClientRect().bottom) : box.bottom;
+  const height = Math.ceil(bottom - box.top);
+  const width = side ? WINDOW_WIDTH.main + WINDOW_WIDTH.side : WINDOW_WIDTH.main;
   if (`${width}x${height}` !== lastSize) { lastSize = `${width}x${height}`; host.post({ type: 'resizeWindow', height, width }); }
 }
 
@@ -694,13 +762,25 @@ function enterWindowMode() {
   enterCompactMode();
   document.documentElement.classList.add('window');
   renderChrome();
-  if (typeof ResizeObserver === 'function') new ResizeObserver(reportHeight).observe(root);
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(reportHeight);
+    observer.observe(root);
+    observer.observe($('settingsView'));
+  }
   fitTask();
   reportHeight();
 }
 
-document.querySelector('.header').addEventListener('mousedown', (e) => {
+document.querySelectorAll('.header').forEach((h) => h.addEventListener('mousedown', (e) => {
   if (windowMode && e.button === 0 && !e.target.closest('button')) { e.preventDefault(); host.post({ type: 'dragWindow' }); }
+}));
+
+// A docked view that gets wider or narrower than SIDE_MIN_VIEW moves the open settings between column and page.
+let wasSide = false;
+window.addEventListener('resize', () => {
+  if (!dockedMode || sideLayout() === wasSide) return;
+  wasSide = sideLayout();
+  if (ui.settingsOpen) renderChrome();
 });
 
 /* -------------------------------------------------------------- events ---- */
@@ -719,10 +799,17 @@ document.addEventListener('click', (e) => {
   const a = el.dataset.a;
   switch (a) {
     case 'settings': ui.settingsOpen = !ui.settingsOpen; saveUi(); renderChrome(); return;
+    case 'why': { const k = `${state.stepIdx}:${state.summary || ''}`; ui.whyFor = ui.whyFor === k ? null : k; renderSession(); return; }
     case 'toggleCode': ui.hideCode = !ui.hideCode; saveUi(); renderSession(); return;
     case 'details': ui.detailsOpen = $('details').hidden; saveUi(); renderChrome(); return;
     case 'dismiss': if (errorMessage) errorMessage = null; else usageNotice = null; renderChrome(); return;
     case 'generate': generate(); return;
+    case 'ghostMode':
+      host.post({ type: 'setGhostMode', mode: el.dataset.mode });
+      hostInfo = Object.assign({}, hostInfo, { ghostMode: el.dataset.mode }); // until the host's answer
+      if (state.phase === 'in_progress') state = Object.assign({}, state, { ghostMode: el.dataset.mode });
+      renderChrome();
+      return;
     case 'tab': ui.tab = el.dataset.tab; saveUi(); renderChrome(); $('settingsBody').scrollTop = 0; return;
     case 'theme':
       applyTheme(el.dataset.id);
@@ -754,6 +841,9 @@ document.addEventListener('click', (e) => {
 });
 
 $('chkConflicting').addEventListener('change', (e) => host.post({ type: 'setDisableConflicting', value: e.target.checked }));
+$('chkRecall').addEventListener('change', (e) => host.post({ type: 'setRecallMode', value: e.target.checked }));
+$('chkStartup').addEventListener('change', (e) => host.post({ type: 'setOpenOnStartup', value: e.target.checked }));
+$('chkOnTop').addEventListener('change', (e) => host.post({ type: 'setAlwaysOnTop', value: e.target.checked }));
 
 /* In the compact look the task box starts one line tall and grows with the text (up to ~6 lines). */
 function fitTask() {
@@ -776,8 +866,6 @@ host.listen((m) => {
       hostInfo = Object.assign({}, hostInfo, m);
       if (hostInfo.features && hostInfo.features.window) enterWindowMode();
       else if (hostInfo.features && hostInfo.features.compact) enterCompactMode(true);
-      // First run: show where the key goes instead of failing on the first Generate.
-      if (!m.hasApiKey && ui.settingsOpen === false && !ui.keyHintShown) { ui.settingsOpen = true; ui.keyHintShown = true; saveUi(); }
       renderChrome();
       break;
     case 'state':

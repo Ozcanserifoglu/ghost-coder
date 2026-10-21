@@ -39,6 +39,7 @@ const Ghost = (() => {
     '?': ['##.', '..#', '.#.', '...', '.#.'],
     '!': ['#', '#', '#', '.', '#'],
     heart: ['.#.#.', '#####', '#####', '.###.', '..#..'],
+    note: ['.##', '.#.', '.#.', '##.', '##.'],
   };
   const CONFETTI = ['#4ade80', '#60a5fa', '#fbbf24', '#d77757', '#f87171'];
 
@@ -47,8 +48,8 @@ const Ghost = (() => {
   const GX = 6;              // the ghost's resting position in the scene
   const GY = 10;
   // Moods (ongoing) and one-shots (wave, spin, vanish, yawn: on a click or now and then while idle).
-  const STATES = ['idle', 'sleep', 'think', 'type', 'mistake', 'skip', 'done', 'doze', 'wait', 'tired', 'spent', 'wave', 'spin', 'vanish', 'yawn'];
-  const FIDGETS = ['wave', 'spin', 'vanish', 'yawn'];
+  const STATES = ['idle', 'sleep', 'think', 'type', 'mistake', 'skip', 'done', 'doze', 'wait', 'tired', 'spent', 'wave', 'spin', 'vanish', 'yawn', 'dance', 'shiver', 'stargaze', 'sneeze', 'jump'];
+  const FIDGETS = ['wave', 'spin', 'vanish', 'yawn', 'dance', 'shiver', 'stargaze', 'sneeze', 'jump'];
 
   const easeOut = (p) => 1 - (1 - p) * (1 - p);
 
@@ -173,6 +174,52 @@ const Ghost = (() => {
         if (p > 0.15 && p < 0.85) for (const [x, y] of [[7, 8], [8, 8], [7, 9], [8, 9]]) f.px.push([GX + x, GY + f.dy + y, '#141416']);
         break;
       }
+      case 'dance': { // sways to a tune, notes floating up
+        const k = Math.floor(t / 170) % 4;
+        f.dx = [-1, 0, 1, 0][k]; f.dy = k % 2 ? -1 : 0; f.hem = SWAY[k];
+        f.eyes = 'happy'; f.cursor = false;
+        for (let i = 0; i < 2; i++) {
+          const p = ((t / 1100) + i * 0.5) % 1;
+          f.glyphs.push(['note', GX + (i ? 18 : -5), GY + 1 - Math.round(p * 6), `rgba(167,139,250,${(1 - p).toFixed(2)})`]);
+        }
+        break;
+      }
+      case 'shiver': { // cold: shakes with its eyes squeezed shut, snowflakes drifting past
+        const k = Math.floor(t / 55);
+        f.dx = k % 2 ? 1 : -1; f.hem = SWAY[k % 4];
+        f.eyes = 'closed'; f.cursor = false;
+        for (let i = 0; i < 3; i++) {
+          const p = ((t / 1300) + i / 3) % 1;
+          f.px.push([4 + i * 9 + Math.round(Math.sin(p * 7 + i)), Math.round(p * 20), '#bae6fd']);
+        }
+        break;
+      }
+      case 'stargaze': { // looks up at the sky, a few stars twinkling over its head
+        f.look = [0, -1]; f.dy = bob; f.cursor = false;
+        for (let i = 0; i < 3; i++) {
+          if (Math.floor(t / 300 + i * 2) % 3 !== 0) f.px.push([GX + 3 + i * 5, GY - 2 - (i % 2) * 2, i % 2 ? '#fde047' : '#e4e4e7']);
+        }
+        break;
+      }
+      case 'sneeze': { // winds up, then "achoo": a burst of drops and a stumble back
+        f.cursor = false;
+        if (t < 800) {
+          f.dy = -Math.round((t / 800) * 2); f.eyes = 'closed';
+          f.dx = t > 500 && Math.floor(t / 60) % 2 ? 1 : 0;
+        } else if (t < 1100) {
+          f.dx = -2; f.squash = 1; f.eyes = 'closed';
+          for (let i = 0; i < 5; i++) f.px.push([GX + 16 + Math.min(5, i + Math.floor((t - 800) / 100)), GY + 7 + (i % 3), '#bae6fd']);
+        } else f.eyes = Math.floor(t / 150) % 2 ? 'wide' : 'open';
+        break;
+      }
+      case 'jump': { // two quick hops, eyes wide at the top
+        const p = (t % 600) / 600;
+        f.dy = -Math.round(Math.sin(p * Math.PI) * 4);
+        f.squash = p > 0.9 || p < 0.1 ? 1 : 0;
+        f.eyes = p > 0.3 && p < 0.7 ? 'wide' : 'open';
+        f.hem = 1; f.cursor = false;
+        break;
+      }
       default: { // idle: floats, blinks, glances around
         f.dy = bob;
         if (blink) f.eyes = 'closed';
@@ -190,7 +237,8 @@ const Ghost = (() => {
   const WAIT_AFTER_MS = 30 * 1000;      // a session with no typing this long: waits for the user
   const TYPING_MS = 2500;               // typed this recently: "typing along"
   const DONE_MS = 4000;                 // celebrates this long after the last step
-  const SHOT_MS = { mistake: 900, skip: 1800, done: 1100, wave: 1600, spin: 1200, vanish: 1500, yawn: 1400 };
+  const SHOT_MS = { mistake: 900, skip: 1800, done: 1100, wave: 1600, spin: 1200, vanish: 1500, yawn: 1400,
+    dance: 2000, shiver: 1400, stargaze: 2400, sneeze: 1500, jump: 1200 };
   const TIRED_AT = 90;                  // % of a plan limit: tired; 100: spent
 
   /**
@@ -274,7 +322,7 @@ const Ghost = (() => {
 
   // One scene per panel theme, drawn in art pixels on a canvas as tall as the ghost's scene (the floor is row H-3,
   // where the ghost's shadow lies). sky() is pure: [x, y, w, h, colour, alpha] rectangles for `t` ms.
-  const THEMES = ['oled', 'cyberpunk', 'light'];
+  const THEMES = ['oled', 'cyberpunk', 'light', 'voltage', 'paper', 'aurora', 'sakura', 'lofi'];
   const FLOOR = H - 3;
 
   /** A fixed "random" number in [0, 1) for the k-th property of item i: the scene is the same on every frame. */
@@ -291,6 +339,263 @@ const Ghost = (() => {
   // A crescent: a disc minus a smaller one shifted up and right.
   const MOON = Array.from({ length: 7 }, (_, y) => Array.from({ length: 7 }, (_, x) =>
     ((x - 3) ** 2 + (y - 3) ** 2 <= 10 && (x - 4.6) ** 2 + (y - 2) ** 2 > 7 ? '#' : '.')).join(''));
+
+  /* ---------------- more scenes ---------------- */
+
+  // Each takes the helpers of sky() ({ add, art, drift, w, t }) and draws one theme. Everything is a pure function of
+  // (w, t), like sky(), and add() clips to the canvas, so a narrow sky just shows less.
+
+  // The default night, behind the stars: two faint nebulae and a ridge of mountains on the horizon.
+  function nightBack({ add, w, t }) {
+    [[0.3, 13, 22, 6, '#6d28d9', 0.14], [0.78, 18, 20, 5, '#1d4ed8', 0.12]].forEach(([fx, cy, rx, ry, color, a], k) => {
+      const cx = Math.floor(w * fx);
+      for (let y = cy - ry; y <= cy + ry; y++) {
+        for (let x = cx - rx; x <= cx + rx; x++) {
+          const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
+          if (d < 1 && hash(x * 53 + y, 80 + k) < (1 - d) * 0.8) add(x, y, 1, 1, color, a * (0.6 + 0.4 * Math.sin(t / 3000 + x * 0.2 + k)));
+        }
+      }
+    });
+    for (let x = 0; x < w; x++) {
+      const h = Math.max(1, 2 + Math.round(2.2 * Math.sin(x * 0.11 + 1) + 1.6 * Math.sin(x * 0.29) + hash(x, 85)));
+      add(x, FLOOR - h, 1, h + 1, '#1b1b25', 0.9);
+    }
+  }
+
+  // ... and in front of them: a ringed planet, a constellation, a satellite blinking across.
+  function nightFront({ add, w, t }) {
+    const px = Math.max(8, Math.floor(w * 0.2));
+    const py = 14;
+    for (let y = -3; y <= 3; y++) {
+      for (let x = -3; x <= 3; x++) if (x * x + y * y <= 9) add(px + x, py + y, 1, 1, y < 0 ? '#c4b5fd' : y < 2 ? '#a78bfa' : '#7c3aed', 0.9);
+    }
+    for (let dx = -6; dx <= 6; dx++) add(px + dx, py + 1 - Math.round(dx * 0.25), 1, 1, '#e4e4e7', 0.5);
+    const ox = Math.floor(w * 0.5) - 8;
+    const pts = [[0, 14], [5, 11], [10, 13], [15, 9], [19, 12]];
+    pts.forEach(([x, y], i) => {
+      if (!i) return;
+      const [qx, qy] = pts[i - 1];
+      const n = Math.max(Math.abs(x - qx), Math.abs(y - qy));
+      for (let s = 1; s < n; s++) add(ox + qx + Math.round(((x - qx) * s) / n), qy + Math.round(((y - qy) * s) / n), 1, 1, '#93c5fd', 0.2);
+    });
+    pts.forEach(([x, y], i) => {
+      const g = 0.7 + 0.3 * Math.sin(t / 900 + i * 1.7);
+      add(ox + x, y, 1, 1, '#f4f4f5', g);
+      add(ox + x + 1, y, 1, 1, '#93c5fd', g * 0.35);
+    });
+    const s = t % 15000;
+    if (s < 7000) add(Math.round((s / 7000) * (w + 6)) - 3, 10, 1, 1, Math.floor(t / 400) % 2 ? '#93c5fd' : '#f4f4f5', 0.8);
+  }
+
+  // Voltage: electric blue and yellow. A striped retro sun, a neon grid, a skyline, lightning now and then.
+  function voltageSky({ add, w, t }) {
+    for (let j = 0; j < FLOOR; j++) add(0, j, w, 1, '#2563eb', 0.22 * (1 - j / FLOOR) + 0.02);
+    const sx = Math.floor(w * 0.66);
+    const horizon = 24;
+    for (let y = -8; y <= 8; y++) {
+      const gy = 17 + y;
+      if (gy >= horizon || (y > 0 && (y + Math.floor(t / 500)) % 3 === 0)) continue;
+      const half = Math.floor(Math.sqrt(64 - y * y));
+      add(sx - half, gy, half * 2 + 1, 1, y < -2 ? '#fcee0a' : y < 3 ? '#fbbf24' : '#fb923c', 0.95);
+    }
+    add(0, horizon, w, H - horizon, '#0b1b4d', 0.9);
+    add(0, horizon, w, 1, '#38bdf8', 0.9);
+    for (let k = 0; k < 3; k++) {
+      const p = (t / 2400 + k / 3) % 1;
+      add(0, horizon + 1 + Math.floor(p * p * 6), w, 1, '#38bdf8', 0.25 + p * 0.3);
+    }
+    for (let i = -8; i <= 8; i++) for (let y = horizon + 1; y < H; y++) add(sx + Math.round(i * (y - horizon) * 1.7), y, 1, 1, '#38bdf8', 0.3);
+    for (let x = 0, i = 0; x < w; i++) {
+      const bw = 3 + Math.floor(hash(i, 91) * 4);
+      const bh = 3 + Math.floor(hash(i, 92) * (Math.abs(x - sx) < 10 ? 4 : 11));
+      add(x, horizon - bh, bw, bh, '#101f52', 1);
+      for (let y = horizon - bh + 1; y < horizon - 1; y += 2) {
+        for (let wx = x + 1; wx < x + bw - 1; wx += 2) {
+          const h = hash(i * 40 + wx, y);
+          if (h < 0.3 && !(h < 0.05 && Math.floor(t / (300 + h * 9000)) % 3 === 0)) add(wx, y, 1, 1, h < 0.2 ? '#fcee0a' : '#38bdf8', 0.85);
+        }
+      }
+      x += bw + (hash(i, 93) < 0.3 ? 1 : 0);
+    }
+    const l = t % 7300;
+    if (l < 260 && (l < 90 || (l > 140 && l < 200))) { // a bolt, twice in quick succession
+      const k = Math.floor(t / 7300);
+      let x = Math.floor(w * (0.1 + 0.5 * hash(k, 95)));
+      add(0, 0, w, horizon, '#fcee0a', 0.08);
+      for (let y = 0; y < horizon - 6; y++) {
+        x += Math.round((hash(k * 40 + y, 96) - 0.5) * 3);
+        add(x, y, 1, 1, '#fcee0a', 1);
+        add(x + 1, y, 1, 1, '#fde047', 0.5);
+      }
+    }
+  }
+
+  // Paper: warm and calm for the eyes. A peach morning, a low sun, soft hills, clouds, seeds and leaves drifting by.
+  function paperSky({ add, art, drift, w, t }) {
+    for (let j = 0; j < FLOOR; j++) add(0, j, w, 1, '#f7b27a', 0.3 * (1 - j / FLOOR));
+    const sx = w - 12;
+    for (let y = -6; y <= 6; y++) {
+      for (let x = -6; x <= 6; x++) {
+        const d = x * x + y * y;
+        if (d <= 16) add(sx + x, 14 + y, 1, 1, '#f59e6b', 0.9);
+        else if (d <= 36) add(sx + x, 14 + y, 1, 1, '#f7b27a', 0.16);
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const cx = drift(300 + i * 160, DAY_CLOUD[0].length, hash(i, 100));
+      const cy = 3 + i * 6;
+      art(DAY_CLOUD, cx, cy, '#ffffff', 0.95);
+      add(cx + 1, cy + DAY_CLOUD.length, DAY_CLOUD[0].length - 2, 1, '#e5dccb', 0.8);
+    }
+    for (let x = 0; x < w; x++) {
+      const far = 6 + Math.round(2.5 * Math.sin(x * 0.07 + 0.5) + 1.5 * Math.sin(x * 0.19));
+      const near = 2 + Math.round(1.6 * Math.sin(x * 0.13 + 2) + hash(x, 101));
+      add(x, FLOOR - far, 1, far + 3, '#cbd8b6', 0.85);
+      add(x, FLOOR - near, 1, near + 3, '#aec59a', 0.95);
+    }
+    for (let k = 0; k < 5; k++) {
+      const p = (t / (5000 + k * 900) + hash(k, 102)) % 1;
+      const x = Math.round(p * (w + 10)) - 5 + Math.round(Math.sin(t / 700 + k) * 2);
+      const y = 6 + Math.floor(hash(k, 103) * 14) + Math.round(Math.sin(t / 900 + k * 2) * 2);
+      add(x, y, 1, 1, k % 2 ? '#d97706' : '#84a98c', 0.75);
+    }
+  }
+
+  // Aurora: curtains of green, teal and violet light over pine trees.
+  function auroraSky({ add, w, t }) {
+    for (let i = 0, n = Math.max(3, Math.round(w / 9)); i < n; i++) {
+      const glow = 0.5 + 0.5 * Math.sin(t / (900 + hash(i, 111) * 1500) + hash(i, 112) * 6.3);
+      add(Math.floor(hash(i, 113) * w), 1 + Math.floor(hash(i, 114) * 16), 1, 1, '#e4e4e7', 0.2 + 0.6 * glow);
+    }
+    for (let x = 0; x < w; x++) {
+      for (let b = 0; b < 2; b++) {
+        const top = 6 + b * 3 + Math.round(3 * Math.sin(x * 0.09 + t / 2400 + b * 2) + 2 * Math.sin(x * 0.23 - t / 1700));
+        const len = 8 + Math.round(3 * Math.sin(x * 0.06 + t / 3100 + b));
+        const color = b ? (x % 24 < 12 ? '#a78bfa' : '#2dd4bf') : '#34d399';
+        add(x, top, 1, len, color, 0.08);
+        add(x, top + Math.floor(len / 2), 1, Math.ceil(len / 2), color, 0.14);
+        add(x, top + len - 2, 1, 2, color, 0.32);
+      }
+    }
+    add(0, FLOOR + 1, w, 2, '#0f3d38', 0.85);
+    for (let x = 2, i = 0; x < w + 6; i++) {
+      const hgt = 6 + Math.floor(hash(i, 115) * 5);
+      for (let r = 0; r < hgt; r++) {
+        const half = Math.floor(r / 2);
+        add(x - half, FLOOR - hgt + 1 + r, half * 2 + 1, 1, '#0c3b36', 0.95);
+      }
+      add(x, FLOOR + 1, 1, 1, '#0c3b36', 0.95);
+      x += 5 + Math.floor(hash(i, 116) * 8);
+    }
+  }
+
+  // Sakura: a plum night with a big pale moon, a blossoming branch, a torii gate and petals falling.
+  function sakuraSky({ add, w, t }) {
+    const mx = w - 14;
+    for (let y = -7; y <= 7; y++) {
+      for (let x = -7; x <= 7; x++) {
+        const d = x * x + y * y;
+        if (d <= 25) add(mx + x, 15 + y, 1, 1, '#fde4f1', 0.92);
+        else if (d <= 49) add(mx + x, 15 + y, 1, 1, '#f9a8d4', 0.1);
+      }
+    }
+    const x0 = Math.floor(w * 0.4);
+    add(x0, 17, 1, 11, '#be123c', 0.85);
+    add(x0 + 10, 17, 1, 11, '#be123c', 0.85);
+    add(x0 - 2, 15, 15, 1, '#be123c', 0.9);
+    add(x0 - 1, 14, 13, 1, '#be123c', 0.9);
+    add(x0, 19, 11, 1, '#be123c', 0.85);
+    add(x0 + 5, 14, 1, 6, '#be123c', 0.85);
+    add(x0 + 2, 20, 1, 2, '#fbbf24', 0.5 + 0.3 * Math.sin(t / 500));
+    add(x0 + 8, 20, 1, 2, '#fbbf24', 0.5 + 0.3 * Math.sin(t / 560 + 1));
+    for (let x = 0; x < 24; x++) add(x, 3 + Math.floor(x * 0.18) + (x % 5 === 0 ? 1 : 0), 1, 2, '#4a2433', 1);
+    [6, 13, 20].forEach((bx, i) => {
+      const by = 3 + Math.floor(bx * 0.18);
+      add(bx - 1, by + 2, 3, 3, '#f9a8d4', 0.95);
+      add(bx, by + 5, 1, 1, '#fbcfe8', 0.9);
+      add(bx - 2, by + 3, 1, 1, '#fbcfe8', 0.9);
+      add(bx + 2, by + 3 + (i % 2), 1, 1, '#fbcfe8', 0.9);
+    });
+    for (let k = 0, n = Math.max(3, Math.round(w / 8)); k < n; k++) {
+      const p = (t / (4200 + hash(k, 121) * 2600) + hash(k, 122)) % 1;
+      const x = Math.floor(hash(k, 123) * w + Math.sin(p * 9 + k) * 4 + p * 6);
+      const y = Math.floor(p * (H + 2)) - 2;
+      add(x, y, 1, 1, '#f9a8d4', 0.85);
+      if (hash(k, 124) < 0.4) add(x + 1, y, 1, 1, '#fbcfe8', 0.6);
+    }
+    for (let i = 0, n = Math.round(w / 5); i < n; i++) add(Math.floor(hash(i, 125) * w), FLOOR + (i % 2), 1, 1, '#f9a8d4', 0.35);
+  }
+
+  // Lofi: a night desk. A rainy window, a lamp, a monitor scrolling code, a steaming mug, floating notes.
+  const CODE_COLORS = ['#7dd3fc', '#fda4af', '#fde68a', '#a7f3d0', '#c4b5fd'];
+  const NOTE = ['.##', '.#.', '##.'];
+  function lofiSky({ add, art, w, t }) {
+    add(0, FLOOR - 1, w, 1, '#7c4a2a', 1);
+    add(0, FLOOR, w, 3, '#2a1810', 0.95);
+    // The window with rain, at the left.
+    add(3, 8, 18, 14, '#3f3f46', 1);
+    add(4, 9, 16, 12, '#1e1b4b', 1);
+    add(13, 11, 2, 2, '#fde68a', 0.9);
+    for (const [sx, sy] of [[6, 11], [9, 14], [17, 17]]) add(sx, sy, 1, 1, '#e4e4e7', 0.5 + 0.4 * Math.sin(t / 800 + sx));
+    for (let k = 0; k < 7; k++) {
+      const p = (t / (500 + hash(k, 140) * 300) + hash(k, 141)) % 1;
+      add(5 + Math.floor(hash(k, 142) * 14), 9 + Math.floor(p * 10), 1, 2, '#93c5fd', 0.55);
+    }
+    add(4, 15, 16, 1, '#3f3f46', 1);
+    add(12, 9, 1, 12, '#3f3f46', 1);
+    add(2, 22, 20, 1, '#52525b', 1);
+    // The desk things, from the right edge.
+    const mx = w - 38;
+    add(mx - 1, 10, 28, 16, '#818cf8', 0.05);
+    add(mx, 11, 26, 14, '#27272a', 1);
+    add(mx + 1, 12, 24, 11, '#0b1220', 1);
+    add(mx + 11, 25, 4, 1, '#3f3f46', 1);
+    add(mx + 8, 26, 10, 1, '#3f3f46', 1);
+    const base = Math.floor(t / 1600);
+    const prog = (t % 1600) / 1600;
+    for (let r = 0; r < 5; r++) {
+      const line = base + r;
+      const indent = Math.floor(hash(line, 130) * 3) * 2;
+      let len = 5 + Math.floor(hash(line, 131) * 12);
+      if (r === 4) len = Math.max(1, Math.floor(len * prog)); // the last line is being typed
+      for (let seg = 0, x = indent; x < indent + len; seg++) {
+        const sl = Math.min(indent + len - x, 2 + Math.floor(hash(line * 8 + seg, 132) * 4));
+        add(mx + 2 + x, 13 + r * 2, sl, 1, CODE_COLORS[Math.floor(hash(line * 8 + seg, 133) * CODE_COLORS.length)], 0.85);
+        x += sl + 1;
+      }
+      if (r === 4 && Math.floor(t / 500) % 2) add(mx + 2 + indent + len, 21, 1, 1, '#f4f4f5', 0.9);
+    }
+    // The mug and its steam.
+    const ux = mx + 29;
+    add(ux, 23, 4, 4, '#e4e4e7', 1);
+    add(ux, 23, 4, 1, '#7c2d12', 1);
+    add(ux + 4, 24, 1, 2, '#e4e4e7', 1);
+    for (let k = 0; k < 3; k++) {
+      const p = (t / 1800 + k / 3) % 1;
+      add(ux + 1 + (k % 2) * 2 + Math.round(Math.sin(p * 6 + k)), 22 - Math.floor(p * 9), 1, 1, '#e4e4e7', (1 - p) * 0.5);
+    }
+    // The lamp, with a warm cone of light.
+    const lx = mx - 9;
+    add(lx, 26, 5, 1, '#52525b', 1);
+    add(lx + 2, 16, 1, 10, '#71717a', 1);
+    add(lx - 1, 14, 7, 2, '#f59e0b', 1);
+    for (let r = 0; r < 10; r++) add(lx + 3 - (r + 2), 16 + r, 2 * (r + 2) + 1, 1, '#fbbf24', 0.07 - r * 0.005);
+    // A plant next to it.
+    const pl = lx - 9;
+    const sw = Math.round(Math.sin(t / 1400));
+    add(pl, 24, 5, 3, '#9a3412', 1);
+    add(pl + 2, 19, 1, 5, '#16a34a', 1);
+    add(pl + sw, 18, 2, 2, '#4ade80', 1);
+    add(pl - 1, 20, 2, 1, '#22c55e', 1);
+    add(pl + 3, 21, 2, 1, '#22c55e', 1);
+    // Notes floating up from the monitor.
+    for (let k = 0; k < 2; k++) {
+      const p = (t / 3200 + k * 0.5) % 1;
+      art(NOTE, mx + 26 + k * 2 + Math.round(Math.sin(p * 7 + k) * 2), 20 - Math.floor(p * 14), '#c4b5fd', (1 - p) * 0.8);
+    }
+  }
+
+  const SCENES = { voltage: voltageSky, paper: paperSky, aurora: auroraSky, sakura: sakuraSky, lofi: lofiSky };
 
   function sky(theme, w, t) {
     const out = [];
@@ -310,6 +615,9 @@ const Ghost = (() => {
       const span = w + width;
       return Math.floor((t / msPerPx + offset * span) % span) - width;
     };
+
+    const scene = SCENES[theme];
+    if (scene) { scene({ add, art, drift, w, t }); return out; }
 
     if (theme === 'cyberpunk') {
       // A night in a neon city: horizon glow, towers with flickering windows, a beacon, rain, a flying car, glitches.
@@ -380,10 +688,12 @@ const Ghost = (() => {
       add(0, FLOOR + 1, w, 2, '#4ade80', 0.45);
       for (let x = 1; x < w; x += 4 + Math.floor(hash(x, 61) * 4)) add(x, FLOOR, 1, 1, '#22c55e', 0.6);
     } else {
-      // The night (the default): twinkling stars, the moon, clouds drifting by and now and then a shooting star.
-      for (let i = 0, n = Math.max(3, Math.round(w / 6)); i < n; i++) {
+      // The night (the default): nebulae and mountains, twinkling stars, a planet, a constellation, the moon, clouds,
+      // a satellite and now and then a shooting star.
+      nightBack({ add, w, t });
+      for (let i = 0, n = Math.max(3, Math.round(w / 3.5)); i < n; i++) {
         const x = Math.floor(hash(i, 1) * w);
-        const y = 1 + Math.floor(hash(i, 2) * (FLOOR - 8));
+        const y = 4 + Math.floor(hash(i, 2) * (FLOOR - 11));
         const glow = 0.5 + 0.5 * Math.sin(t / (700 + hash(i, 3) * 1600) + hash(i, 4) * 6.3);
         const color = hash(i, 5) < 0.2 ? '#93c5fd' : hash(i, 5) < 0.55 ? '#e4e4e7' : '#8b8b94';
         add(x, y, 1, 1, color, 0.2 + 0.7 * glow);
@@ -391,6 +701,7 @@ const Ghost = (() => {
           for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) add(x + dx, y + dy, 1, 1, color, 0.35);
         }
       }
+      nightFront({ add, w, t });
       const mx = w - 11; // below the header's buttons (the top rows lie behind the header)
       add(mx - 1, 7, MOON.length + 2, MOON.length + 2, '#e4e4e7', 0.05);
       art(MOON, mx, 8, '#f4f4f5', 0.9);

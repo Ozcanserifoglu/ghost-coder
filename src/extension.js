@@ -175,7 +175,10 @@ function activate(context) {
 
   // Cursor Agent bridge (MCP tool + rule).
   // A panel left open last time is restored without ensurePanel(): place it here too (once, see placePanelOnce).
-  placePanelOnce();
+  // Then open it if the user wants it at startup (the editor keeps the focus).
+  placePanelOnce().then(() => {
+    if (vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false) ensurePanel(false);
+  });
 
   agent.setup(context, { startSession, getStatus, keyOf, resolveIn, stopSession, onAgentChange: () => { postHostInfo(); postAgents(); } });
 }
@@ -342,8 +345,12 @@ async function startCommand(taskFromPanel) {
  * Starts a session with a plan. Used by both the Ctrl+Alt+G (API) path and the Cursor Agent (MCP) path.
  * lastEnd: file key -> offset where the first "type" step starts (end of file if absent).
  */
-async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, agentName = 'api' }) {
+async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, agentName = 'api', replayOf = null }) {
   if (session) await stopSession(null);
+  const config = vscode.workspace.getConfiguration('ghostCoder');
+  const chosenMode = config.get('ghostMode') || 'line';
+  const priorRuns = replayOf ? replayOf.runs : 0;
+  const recallOn = config.get('recallMode') === true && priorRuns > 0;
   session = {
     root,
     originUri,
@@ -357,7 +364,10 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
     result: null,
     doneTimer: null,
     poll: null,
-    ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode'),
+    ghostMode: recallOn ? history.recallMode(chosenMode, priorRuns) : chosenMode,
+    recall: recallOn ? priorRuns + 1 : 0, // the run number of a plan practised again in recall mode
+    historyId: replayOf ? replayOf.id : null, // a plan started again keeps its history entry (and its run count)
+    priorRuns,
     finished: false,
     stats: { errors: 0, skipped: 0, startedAt: Date.now() },
     tracker: new StatsTracker(agentName, Date.now()), // daily stats (stats.js)
@@ -754,7 +764,7 @@ let historyWrite = Promise.resolve();
 /** Adds the ended session's plan to the recent plans (history.js, shared with Visual Studio) in the background. */
 function saveHistory(s, outcome) {
   const entry = {
-    id: history.newPlanId(),
+    id: s.historyId || history.newPlanId(),
     at: Date.now(),
     root: s.root ? s.root.fsPath : '',
     task: s.prompt || '',
@@ -762,6 +772,7 @@ function saveHistory(s, outcome) {
     agent: s.tracker ? s.tracker.agent : 'api',
     outcome,
     done: outcome === 'finished' ? s.plan.steps.length : s.stepIdx,
+    runs: s.priorRuns + (outcome === 'finished' ? 1 : 0),
     steps: s.plan.steps,
   };
   historyWrite = historyWrite.then(() => history.recordPlan(entry))
@@ -805,7 +816,7 @@ async function replayPlan(id) {
     fail(`This plan doesn't fit the files any more (${errors[0]}). Undo its changes first (e.g. with git) to practise it again.`);
     return;
   }
-  await startSession({ plan, prompt: entry.task || entry.summary, root, originUri: resolveIn(root, plan.steps[0].file), lastEnd: {}, agentName: entry.agent });
+  await startSession({ plan, prompt: entry.task || entry.summary, root, originUri: resolveIn(root, plan.steps[0].file), lastEnd: {}, agentName: entry.agent, replayOf: { id: entry.id, runs: entry.runs } });
 }
 
 /** The panel's TODAY / 7 DAYS numbers (see shared/panel/PROTOCOL.md, "stats"). Other editors write the file too. */
@@ -1074,6 +1085,7 @@ class PanelViewProvider {
     let unwatch = () => {};
     skins.ensureUserFolder().then(() => { if (panel === view) unwatch = watchSkins(); }, (err) => console.error(`Ghost Coder: ${err.message}`));
     const usageTimer = setInterval(() => { if (view.visible) postUsage(false); }, USAGE_EVERY_MS);
+    usageTimer.unref(); // like the skin watchers: never keeps the process alive
     view.onDidDispose(() => { if (panel === view) panel = null; unwatch(); clearInterval(usageTimer); });
     view.onDidChangeVisibility(() => { if (view.visible) { postStats(); postSkins(); postAgents(); postUsage(false); postHistory(); } });
     view.webview.onDidReceiveMessage(onPanelMessage);
@@ -1150,6 +1162,17 @@ async function onPanelMessage(m) {
     await postHostInfo();
   } else if (m.type === 'setDisableConflicting' && typeof m.value === 'boolean') {
     await vscode.workspace.getConfiguration('ghostCoder').update('disableConflictingFeatures', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
+  } else if (m.type === 'setGhostMode' && ['line', 'word', 'off'].includes(m.mode)) {
+    // The running session and the next ones.
+    if (session) { session.ghostMode = m.mode; render(); updatePanel(); }
+    await vscode.workspace.getConfiguration('ghostCoder').update('ghostMode', m.mode, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
+  } else if (m.type === 'setRecallMode' && typeof m.value === 'boolean') {
+    await vscode.workspace.getConfiguration('ghostCoder').update('recallMode', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
+  } else if (m.type === 'setOpenOnStartup' && typeof m.value === 'boolean') {
+    await vscode.workspace.getConfiguration('ghostCoder').update('openOnStartup', m.value, vscode.ConfigurationTarget.Global);
     await postHostInfo();
   } else if (m.type === 'copyPath' && session && session.cur) {
     await vscode.env.clipboard.writeText(relOf(session.cur.uri));
@@ -1267,6 +1290,9 @@ async function postHostInfo() {
     mcp: agent.endpoint(),
     hasApiKey: !!(await storedApiKey()),
     disableConflicting: vscode.workspace.getConfiguration('ghostCoder').get('disableConflictingFeatures') !== false,
+    openOnStartup: vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false,
+    recallMode: vscode.workspace.getConfiguration('ghostCoder').get('recallMode') === true,
+    ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode') || 'line',
     features: { reveal: true, compact: true },
     version: ctx.extension ? ctx.extension.packageJSON.version : null,
   });
@@ -1286,6 +1312,7 @@ function panelState() {
     agent: session.tracker ? session.tracker.agent : 'api', // who made the plan (panel label)
     stepIdx: session.stepIdx,
     ghostMode: session.ghostMode,
+    recall: session.recall,
     steps: session.plan.steps.map((s) => {
       const uri = resolveUri(s.file);
       return {

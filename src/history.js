@@ -3,7 +3,8 @@
 // Recent plans (~/.ghost-coder/history.json, shared with the Visual Studio extension): every session that ended,
 // newest first, so the panel can list them and start one again to practise it. The file format and these rules are
 // the same in both editors (shared/testcases/history.json).
-//   { "version": 1, "plans": [ { id, at, root, task, summary, agent, outcome, done, steps: [plan steps] } ] }
+//   { "version": 1, "plans": [ { id, at, root, task, summary, agent, outcome, done, runs, steps: [plan steps] } ] }
+// `runs` = how many times the plan was typed to the end (a plan started again keeps its id and counts on): recall mode.
 
 const fs = require('fs');
 const os = require('os');
@@ -18,6 +19,9 @@ const KINDS = ['type', 'delete_code', 'create_file', 'delete_file'];
 
 const historyFile = () => path.join(process.env.GHOST_CODER_HOME || path.join(os.homedir(), '.ghost-coder'), 'history.json');
 const str = (v) => (typeof v === 'string' ? v : '');
+
+/** Times the plan was finished: the stored count, or 1 for an older entry that did finish. */
+const runsOf = (p) => (Number.isInteger(p.runs) && p.runs >= 0 ? p.runs : p.outcome === 'finished' ? 1 : 0);
 
 /** A stored plan, or null when it is not one (the file is shared and may be edited by hand). */
 function cleanPlan(raw) {
@@ -34,6 +38,7 @@ function cleanPlan(raw) {
     agent: str(raw.agent) || 'api',
     outcome: raw.outcome === 'finished' ? 'finished' : 'stopped',
     done: typeof raw.done === 'number' && raw.done > 0 ? Math.min(Math.floor(raw.done), steps.length) : 0,
+    runs: runsOf(raw),
     steps,
   };
 }
@@ -70,7 +75,7 @@ function historyMessage(data, openRoots, caseInsensitive = process.platform === 
       const root = norm(p.root);
       return {
         id: p.id, at: p.at, task: p.task, summary: p.summary, agent: p.agent, outcome: p.outcome,
-        steps: p.steps.length, done: p.done,
+        steps: p.steps.length, done: p.done, runs: runsOf(p),
         project: p.root ? p.root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '',
         here: !!root && roots.some((r) => root === r || root.startsWith(`${r}/`)),
       };
@@ -101,4 +106,14 @@ async function recordPlan(plan, file = historyFile()) {
 
 const newPlanId = () => crypto.randomBytes(8).toString('hex');
 
-module.exports = { parseHistory, addPlan, historyMessage, loadHistory, recordPlan, historyFile, newPlanId, KEEP };
+/**
+ * Recall mode: the hint mode for a plan that was already typed `runs` times. The hints fade with every run (the whole
+ * line, then the next word, then only mistakes), but never get stronger than the mode the user chose.
+ */
+function recallMode(mode, runs) {
+  const order = ['off', 'word', 'line'];
+  const chosen = order.indexOf(mode) === -1 ? 2 : order.indexOf(mode);
+  return order[Math.min(chosen, runs >= 2 ? 0 : runs === 1 ? 1 : 2)];
+}
+
+module.exports = { parseHistory, addPlan, historyMessage, loadHistory, recordPlan, historyFile, newPlanId, recallMode, KEEP };

@@ -24,8 +24,8 @@ Works in **VS Code, Cursor, Antigravity** (and other VS Code based editors) and 
 |:---:|:---:|
 | <img src="docs/screenshot-vs2026.png" alt="Visual Studio 2026: the floating Ghost Coder widget during a session" /> | <img src="docs/screenshot-home.png" width="300" alt="The panel between sessions: typing stats, recent plans with Again, and the plan limits of the connected agents" /> |
 | Visual Studio 2026: a floating widget | Typing stats, recent plans, plan limits |
-| <img src="docs/screenshot-themes.png" alt="The panel in the OLED black, Cyberpunk and Light themes" /> | <img src="docs/screenshot-settings.png" alt="Settings: connect agents, themes and ghost skins" /> |
-| Themes: OLED black, Cyberpunk, Light | Settings: agents, themes, skins |
+| <img src="docs/screenshot-themes.png" alt="The panel in eight themes: OLED black, Cyberpunk, Light, Voltage, Paper, Aurora, Sakura and Lofi desk" /> | <img src="docs/screenshot-settings.png" alt="Settings: connect agents, themes and ghost skins" /> |
+| Eight themes: OLED black, Cyberpunk, Light, Voltage, Paper, Aurora, Sakura, Lofi desk | Settings: agents, themes, skins |
 
 </details>
 
@@ -80,6 +80,8 @@ Every plan from the agent is first checked against your real files (does the cod
 | `Ctrl+Alt+H` | Hint mode: line → word → off |
 
 Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in the panel blurs the code (hover to reveal), handy for testing yourself.
+
+**Recall mode** (panel settings → Editor, off by default): start a recent plan again with **Again** and the hints fade with every run (the next word, then only mistakes), so you end up writing it from memory. It never shows more than the hint mode you picked, and the step explanation hides behind **Why this step?** during those runs.
 
 ## Step types: you do all of them
 

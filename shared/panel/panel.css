@@ -81,6 +81,132 @@ html[data-theme="light"] {
   --banner-text: #991b1b;
 }
 
+/* Voltage: electric blue with a lot of yellow */
+html[data-theme="voltage"] {
+  --bg: #050a1c;
+  --inset: #030717;
+  --card: #0b1433;
+  --card-on: #13204d;
+  --line: rgba(250, 204, 21, .12);
+  --edge: rgba(56, 189, 248, .30);
+  --track: rgba(56, 189, 248, .15);
+  --text: #e2e8f8;
+  --muted: #94a3c8;
+  --label: #7889b0;
+  --dim: #4b5a80;
+  --bright: #f8fafc;
+  --accent: #facc15;
+  --accent-hover: #fde047;
+  --on-accent: #0a0f24;
+  --select: #38bdf8;
+  --good: #2dd4bf;
+  --blue: #38bdf8;
+  --violet: #818cf8;
+  --yellow: #facc15;
+  --red: #fb7185;
+  --next: rgba(56, 189, 248, .20);
+  --thumb: rgba(56, 189, 248, .30);
+}
+
+/* Paper: warm and low-contrast, easy on the eyes */
+html[data-theme="paper"] {
+  --bg: #f4f1ea;
+  --inset: #fbf9f4;
+  --card: #fbf9f4;
+  --card-on: #eef0e4;
+  --line: rgba(60, 50, 30, .10);
+  --edge: rgba(60, 50, 30, .20);
+  --track: rgba(60, 50, 30, .10);
+  --text: #3a3731;
+  --muted: #625d52;
+  --label: #7d776a;
+  --dim: #a9a293;
+  --bright: #1f1c17;
+  --big: #2b2822;
+  --accent: #c4623b;
+  --accent-hover: #b0532e;
+  --select: #3f7d8a;
+  --good: #4d8b55;
+  --blue: #3f7d8a;
+  --violet: #7c6aa8;
+  --yellow: #b7791f;
+  --red: #c24141;
+  --next: rgba(60, 50, 30, .10);
+  --thumb: rgba(60, 50, 30, .25);
+  --banner-text: #8a2c2c;
+}
+
+/* Aurora: a dark teal night with northern lights */
+html[data-theme="aurora"] {
+  --bg: #040d0d;
+  --inset: #030909;
+  --card: #0a1b1a;
+  --card-on: #10302b;
+  --line: rgba(94, 234, 212, .10);
+  --edge: rgba(94, 234, 212, .22);
+  --track: rgba(94, 234, 212, .13);
+  --text: #d5e8e4;
+  --muted: #86a8a2;
+  --label: #6b8e88;
+  --dim: #44605b;
+  --bright: #f0fdfa;
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --on-accent: #032b27;
+  --select: #5eead4;
+  --good: #34d399;
+  --blue: #38bdf8;
+  --violet: #a78bfa;
+  --yellow: #fde047;
+  --red: #fb7185;
+  --next: rgba(94, 234, 212, .16);
+  --thumb: rgba(94, 234, 212, .25);
+}
+
+/* Sakura: a plum night, pink blossoms */
+html[data-theme="sakura"] {
+  --bg: #120a10;
+  --inset: #0d070c;
+  --card: #1e1119;
+  --card-on: #31172a;
+  --line: rgba(249, 168, 212, .10);
+  --edge: rgba(249, 168, 212, .22);
+  --track: rgba(249, 168, 212, .13);
+  --text: #ecdde6;
+  --muted: #b09aa8;
+  --label: #8f7686;
+  --dim: #5e4a58;
+  --bright: #fff1f8;
+  --accent: #f472b6;
+  --accent-hover: #f9a8d4;
+  --on-accent: #2b0a1d;
+  --select: #f9a8d4;
+  --good: #86efac;
+  --blue: #7dd3fc;
+  --violet: #c4b5fd;
+  --yellow: #fcd34d;
+  --red: #fb7185;
+  --next: rgba(249, 168, 212, .16);
+  --thumb: rgba(249, 168, 212, .25);
+}
+
+/* Lofi: OLED black with a cozy purple and amber desk */
+html[data-theme="lofi"] {
+  --inset: #07050a;
+  --card: #130f18;
+  --card-on: #1d1830;
+  --line: rgba(196, 181, 253, .10);
+  --edge: rgba(196, 181, 253, .22);
+  --track: rgba(196, 181, 253, .14);
+  --accent: #f59e6b;
+  --accent-hover: #fbb58a;
+  --select: #c4b5fd;
+  --good: #86efac;
+  --blue: #93c5fd;
+  --violet: #c4b5fd;
+  --yellow: #fcd34d;
+}
+
 * { box-sizing: border-box; }
 
 html, body {
@@ -177,6 +303,11 @@ button:disabled { cursor: default; }
 .step-title { font-size: 11.5px; color: var(--bright); margin: 0 0 2px; }
 .file { font-size: 10px; color: var(--muted); font-family: var(--mono); }
 .explanation { font-size: 10.5px; color: var(--muted); margin: 4px 0 8px; }
+.explanation.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 2px; }
+.link.why { display: block; margin: 0 0 8px; color: var(--select); }
+.link.why:hover { color: var(--bright); }
+.explanation + .link.why { margin-top: -4px; }
+.step-title + .file + .link.why, .file + .link.why { margin-top: 4px; }
 
 /* Code card */
 .code {
@@ -240,6 +371,12 @@ textarea::placeholder, input::placeholder { color: var(--dim); }
 }
 .primary:hover:not(:disabled) { background: var(--accent-hover); }
 .primary:disabled { background: var(--track); color: var(--muted); }
+
+/* Hint mode: three segments, the chosen one filled */
+.seg { display: flex; gap: 2px; padding: 2px; margin: 0 0 8px; border-radius: 6px; background: var(--inset); border: 1px solid var(--line); }
+.seg button { flex: 1; padding: 3px 0; border-radius: 4px; font-size: 10px; color: var(--muted); }
+.seg button:hover { color: var(--text); }
+.seg button.on { background: var(--card-on); color: var(--bright); }
 
 /* Settings page: tabs, a scrolling body, a note at the bottom */
 .tabs { display: flex; gap: 14px; border-bottom: 1px solid var(--line); margin: 2px 0 0; }
@@ -325,6 +462,18 @@ html.docked #usage:not([hidden]) ~ .footer { margin-top: 0; }
 html.window, html.window body { overflow: hidden; }
 html.window #settingsView .settings-body { max-height: 440px; overflow-y: auto; overflow-x: hidden; padding-right: 6px; }
 html.window #settingsView .skins { grid-template-columns: repeat(4, 1fr); }
+
+/* Settings as a column on the right of the main view (panel.js, sideLayout()): the window grows to the right for
+   it (main 330 + settings 360, WINDOW_WIDTH); a wide docked view gives it the right edge. */
+.side-head { margin-bottom: 0; }
+html.side-open main { position: relative; }
+html.side-open #settingsView { position: absolute; top: 0; box-sizing: border-box; width: 360px; margin-top: 0;
+  padding: 10px 12px 11px; border-left: 1px solid var(--line); background: var(--bg); }
+html.window.side-open main { width: 330px; box-sizing: border-box; }
+html.window.side-open #settingsView { left: 330px; }
+html.window.side-open body { overflow: visible; } /* body is only as tall as the main view: don't clip the column */
+html.docked.side-open main { padding-right: 372px; }
+html.docked.side-open #settingsView { right: 0; bottom: 0; overflow-y: auto; }
 
 /* Scrollbars */
 ::-webkit-scrollbar { width: 6px; height: 6px; }

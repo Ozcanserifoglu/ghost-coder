@@ -60,6 +60,12 @@ namespace GhostCoder.Core.Session
         /// <summary>Who made the current plan (see StartAsync); kept after the session ends.</summary>
         public string Agent { get; private set; } = "api";
         public int CurrentStepIndex { get; private set; }
+        /// <summary>The history entry a plan started again belongs to (its id and run count carry on); null for a new plan.</summary>
+        public string? HistoryId { get; private set; }
+        /// <summary>How many times that plan was typed to the end before this run.</summary>
+        public int PriorRuns { get; private set; }
+        /// <summary>Recall mode: the run number of this plan (hints fade with every run), or 0 when it does not apply.</summary>
+        public int Recall { get; private set; }
         public SessionState State { get; private set; } = SessionState.Idle
 ;
         public SessionStats Stats { get; } = new SessionStats();
@@ -91,7 +97,8 @@ namespace GhostCoder.Core.Session
         /// "type" step in that file starts there instead of at the end of the file.</param>
         /// <param name="agent">Who made the plan (stats and panel): "api" (Ctrl+Alt+G), the agent's name from the bridge,
         /// or "mcp" (an agent that did not name itself).</param>
-        public async Task StartAsync(Plan plan, string? projectRoot, string? originFilePath = null, int? originCursorOffset = null, string agent = "api")
+        public async Task StartAsync(Plan plan, string? projectRoot, string? originFilePath = null, int? originCursorOffset = null, string agent = "api",
+            string? historyId = null, int priorRuns = 0, bool recall = false)
         {
             if (State == SessionState.InProgress) EndStats("stopped"); // replaced by a new plan
             Plan = plan ?? throw new ArgumentNullException(nameof(plan));
@@ -110,6 +117,9 @@ namespace GhostCoder.Core.Session
             Stats.Skipped = 0;
             Stats.StartedAt = DateTime.UtcNow;
             Agent = agent;
+            HistoryId = historyId;
+            PriorRuns = priorRuns;
+            Recall = recall ? priorRuns + 1 : 0;
             _tracker = new StatsTracker(agent, Clock());
 
             await BeginStepAsync(0);
@@ -229,6 +239,15 @@ namespace GhostCoder.Core.Session
             };
 
             _ = _host.SetStatusBarMessageAsync($"Ghost Coder hint mode: {label}", 2500);
+            _host.RefreshDecorations();
+            SessionChanged?.Invoke();
+        }
+
+        /// <summary>The panel's hint mode picker: this session and the next ones (the mode outlives a session).</summary>
+        public void SetGhostMode(GhostMode mode)
+        {
+            if (GhostMode == mode) return;
+            GhostMode = mode;
             _host.RefreshDecorations();
             SessionChanged?.Invoke();
         }

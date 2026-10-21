@@ -137,6 +137,8 @@ for (const c of st.parse) {
     assert.deepStrictEqual(d.plans.map((p) => p.id), c.expect, c.name);
     if (c.expectFirstSummary) assert.strictEqual(d.plans[0].summary, c.expectFirstSummary, c.name);
   }
+  for (const c of hc.runs) assert.strictEqual(H.parseHistory(JSON.stringify({ plans: [c.plan] })).plans[0].runs, c.expect, c.name);
+  for (const c of hc.recall) assert.strictEqual(H.recallMode(c.mode, c.runs), c.expect, `recall ${c.mode} ${c.runs}`);
   for (const c of hc.message) {
     assert.deepStrictEqual(H.historyMessage({ plans: c.plans }, c.openRoots, c.caseInsensitive).plans, c.expect, c.name);
   }

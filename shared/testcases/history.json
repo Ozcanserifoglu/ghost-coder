@@ -7,9 +7,9 @@
       "expect": {
         "version": 1,
         "plans": [
-          { "id": "a", "at": 5, "root": "C:\\p", "task": "t", "summary": "s", "agent": "Claude Code", "outcome": "finished", "done": 1,
+          { "id": "a", "at": 5, "root": "C:\\p", "task": "t", "summary": "s", "agent": "Claude Code", "outcome": "finished", "done": 1, "runs": 1,
             "steps": [{ "kind": "type", "file": "a.js", "title": "T", "explanation": "", "anchor": "", "code": "x();" }] },
-          { "id": "d", "at": 0, "root": "", "task": "", "summary": "", "agent": "api", "outcome": "stopped", "done": 0,
+          { "id": "d", "at": 0, "root": "", "task": "", "summary": "", "agent": "api", "outcome": "stopped", "done": 0, "runs": 0,
             "steps": [{ "kind": "delete_file", "file": "old.js", "title": "", "explanation": "", "anchor": "", "code": "" }] }
         ]
       }
@@ -34,6 +34,23 @@
       "expect": []
     }
   ],
+  "runs": [
+    { "name": "a stored count wins", "plan": { "id": "r", "outcome": "stopped", "runs": 4, "steps": [{ "kind": "type", "file": "a.js" }] }, "expect": 4 },
+    { "name": "an older finished entry counts once", "plan": { "id": "r", "outcome": "finished", "steps": [{ "kind": "type", "file": "a.js" }] }, "expect": 1 },
+    { "name": "a stopped entry has none", "plan": { "id": "r", "outcome": "stopped", "steps": [{ "kind": "type", "file": "a.js" }] }, "expect": 0 },
+    { "name": "a bad count is ignored", "plan": { "id": "r", "outcome": "stopped", "runs": -2, "steps": [{ "kind": "type", "file": "a.js" }] }, "expect": 0 }
+  ],
+  "recall": [
+    { "mode": "line", "runs": 0, "expect": "line" },
+    { "mode": "line", "runs": 1, "expect": "word" },
+    { "mode": "line", "runs": 2, "expect": "off" },
+    { "mode": "line", "runs": 9, "expect": "off" },
+    { "mode": "word", "runs": 0, "expect": "word" },
+    { "mode": "word", "runs": 1, "expect": "word" },
+    { "mode": "word", "runs": 2, "expect": "off" },
+    { "mode": "off", "runs": 0, "expect": "off" },
+    { "mode": "off", "runs": 5, "expect": "off" }
+  ],
   "message": [
     {
       "name": "project name, and whether this window can start it again (case-insensitive paths)",
@@ -45,9 +62,9 @@
         { "id": "c", "at": 5, "root": "C:\\Users\\me\\Project2", "task": "", "summary": "y", "agent": "api", "outcome": "finished", "done": 1, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "" }] }
       ],
       "expect": [
-        { "id": "a", "at": 7, "task": "sort", "summary": "s", "agent": "Claude Code", "outcome": "finished", "steps": 2, "done": 2, "project": "proj", "here": true },
-        { "id": "b", "at": 6, "task": "", "summary": "x", "agent": "api", "outcome": "stopped", "steps": 1, "done": 0, "project": "sub", "here": true },
-        { "id": "c", "at": 5, "task": "", "summary": "y", "agent": "api", "outcome": "finished", "steps": 1, "done": 1, "project": "Project2", "here": false }
+        { "id": "a", "at": 7, "task": "sort", "summary": "s", "agent": "Claude Code", "outcome": "finished", "steps": 2, "done": 2, "runs": 1, "project": "proj", "here": true },
+        { "id": "b", "at": 6, "task": "", "summary": "x", "agent": "api", "outcome": "stopped", "steps": 1, "done": 0, "runs": 0, "project": "sub", "here": true },
+        { "id": "c", "at": 5, "task": "", "summary": "y", "agent": "api", "outcome": "finished", "steps": 1, "done": 1, "runs": 1, "project": "Project2", "here": false }
       ]
     },
     {
@@ -58,7 +75,7 @@
         { "id": "a", "at": 1, "root": "/home/me/Proj", "task": "", "summary": "", "agent": "api", "outcome": "finished", "done": 1, "steps": [{ "kind": "type", "file": "a.js", "title": "", "explanation": "", "anchor": "", "code": "" }] }
       ],
       "expect": [
-        { "id": "a", "at": 1, "task": "", "summary": "", "agent": "api", "outcome": "finished", "steps": 1, "done": 1, "project": "Proj", "here": false }
+        { "id": "a", "at": 1, "task": "", "summary": "", "agent": "api", "outcome": "finished", "steps": 1, "done": 1, "runs": 1, "project": "Proj", "here": false }
       ]
     }
   ]

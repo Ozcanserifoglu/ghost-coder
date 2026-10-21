@@ -1,0 +1,13 @@
+---
+name: Propeller cap
+r: #ef4444
+b: #3b82f6
+y: #facc15
+g: #a1a1aa
+---
+....yyy..yyy....
+.......gg.......
+......rrrr......
+....rrrbbrrr....
+..rrrrrbbrrrrr..
+.rrrrrrbbrrrrrr.

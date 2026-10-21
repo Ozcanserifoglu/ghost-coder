@@ -181,6 +181,20 @@ namespace GhostCoder.Tests
         }
 
         [TestMethod]
+        public void SetGhostMode_ChangesTheModeAndNotifiesOnce()
+        {
+            var session = new GhostSession(new MockEditorHost());
+            int changes = 0;
+            session.SessionChanged += () => changes++;
+
+            session.SetGhostMode(GhostMode.Off);
+            session.SetGhostMode(GhostMode.Off); // same mode: nothing to redraw
+
+            Assert.AreEqual(GhostMode.Off, session.GhostMode);
+            Assert.AreEqual(1, changes);
+        }
+
+        [TestMethod]
         public async Task TestSkipStepSafety()
         {
             var host = new MockEditorHost();

@@ -408,11 +408,26 @@ namespace GhostCoder.Tests
                 AssertJson(c["expect"]!, new JArray(((JArray)data["plans"]!).Select(p => p["id"])), (string)c["name"]!);
                 if (c["expectFirstSummary"] != null) Assert.AreEqual((string)c["expectFirstSummary"]!, (string)data["plans"]![0]!["summary"]!, (string)c["name"]!);
             }
+            foreach (var c in root["runs"]!)
+            {
+                Assert.AreEqual((int)c["expect"]!, (int)HistoryStore.Parse(new JObject { ["plans"] = new JArray(c["plan"]!) }.ToString())["plans"]![0]!["runs"]!, (string)c["name"]!);
+            }
+            foreach (var c in root["recall"]!)
+            {
+                var mode = Enum.Parse<GhostMode>((string)c["mode"]!, true);
+                Assert.AreEqual((string)c["expect"]!, HistoryStore.RecallMode(mode, (int)c["runs"]!).ToString().ToLowerInvariant(), $"recall {c["mode"]} {c["runs"]}");
+            }
             foreach (var c in root["message"]!)
             {
                 var msg = HistoryStore.Message(new JObject { ["plans"] = c["plans"]!.DeepClone() }, c["openRoots"]!.Select(r => (string)r!), (bool)c["caseInsensitive"]!);
                 AssertJson(c["expect"]!, msg["plans"]!, (string)c["name"]!);
             }
+            // A plan started again keeps its entry and counts its finished runs; a stopped run does not count.
+            var again = new Plan { Summary = "s", Steps = { new PlanStep { File = "a.cs" } } };
+            Assert.AreEqual(3, (int)HistoryStore.Entry(again, "/p", "api", "finished", 1, 0, "keep", 2)["runs"]!);
+            Assert.AreEqual(2, (int)HistoryStore.Entry(again, "/p", "api", "stopped", 0, 0, "keep", 2)["runs"]!);
+            Assert.AreEqual("keep", (string)HistoryStore.Entry(again, "/p", "api", "stopped", 0, 0, "keep", 2)["id"]!);
+            Assert.AreEqual(1, (int)HistoryStore.Entry(again, "/p", "api", "finished", 1, 0)["runs"]!);
             var many = new JObject { ["version"] = 1, ["plans"] = new JArray() };
             for (int i = 0; i < HistoryStore.Keep + 5; i++)
             {

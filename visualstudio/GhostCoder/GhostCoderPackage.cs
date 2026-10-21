@@ -55,6 +55,10 @@ namespace GhostCoder
         private const string ApiKeyProperty = "AnthropicApiKey";
         private const string DisableConflictingFeaturesProperty = "DisableConflictingFeatures";
         private const string WindowPositionProperty = "PanelWindowPosition";
+        private const string OpenOnStartupProperty = "OpenPanelOnStartup";
+        private const string AlwaysOnTopProperty = "PanelAlwaysOnTop";
+        private const string GhostModeProperty = "GhostMode";
+        private const string RecallModeProperty = "RecallMode";
 
         private static readonly string[] ExcludedDirectories = { ".git", ".vs", "bin", "obj", "node_modules", "packages", "TestResults" };
         private const int MaxProjectFiles = 400;
@@ -74,6 +78,18 @@ namespace GhostCoder
 
         /// <summary>Turn off IntelliSense, inline suggestions and brace completion while a session runs.</summary>
         public bool DisableConflictingFeatures { get; private set; } = true;
+
+        /// <summary>Show the panel window (without the focus) when Visual Studio starts.</summary>
+        public bool OpenOnStartup { get; private set; } = true;
+
+        /// <summary>Recall mode: a plan started again gets fewer hints with every run (off by default).</summary>
+        public bool RecallMode { get; private set; }
+
+        /// <summary>The hint mode the user chose (a recall run may show less while it lasts).</summary>
+        private GhostMode _chosenGhostMode = GhostMode.Line;
+
+        /// <summary>The panel window stays above every app; off: only above Visual Studio (its owner).</summary>
+        public bool AlwaysOnTop { get; private set; }
 
         public event Action? SettingsChanged;
 
@@ -101,6 +117,9 @@ namespace GhostCoder
             _settings = new ShellSettingsManager(this).GetWritableSettingsStore(SettingsScope.UserSettings);
             if (!_settings.CollectionExists(SettingsCollection)) _settings.CreateCollection(SettingsCollection);
             DisableConflictingFeatures = _settings.GetBoolean(SettingsCollection, DisableConflictingFeaturesProperty, true);
+            OpenOnStartup = _settings.GetBoolean(SettingsCollection, OpenOnStartupProperty, true);
+            AlwaysOnTop = _settings.GetBoolean(SettingsCollection, AlwaysOnTopProperty, false);
+            RecallMode = _settings.GetBoolean(SettingsCollection, RecallModeProperty, false);
 
             _dte = await GetServiceAsync(typeof(DTE)) as DTE2;
             var componentModel = await GetServiceAsync(typeof(SComponentModel)) as IComponentModel;
@@ -110,6 +129,8 @@ namespace GhostCoder
             {
                 _editorHost = new VsEditorHost(this, _adapters);
                 ActiveSession = new GhostSession(_editorHost);
+                if (Enum.TryParse(_settings.GetString(SettingsCollection, GhostModeProperty, string.Empty), true, out GhostMode mode))
+                    ActiveSession.GhostMode = _chosenGhostMode = mode;
                 ActiveSession.SessionChanged += OnSessionChanged;
                 ActiveSession.SessionEnded += OnSessionEnded;
             }
@@ -133,6 +154,9 @@ namespace GhostCoder
 
             // Views opened before the package loaded need a first paint / suppression pass.
             _editorHost?.RefreshDecorations();
+
+            // The package loads with Visual Studio (ProvideAutoLoad), so this is "when Visual Studio starts".
+            if (OpenOnStartup) ShowPanel(activate: false);
         }
 
         private void RegisterCommands(OleMenuCommandService commandService)
@@ -163,7 +187,7 @@ namespace GhostCoder
             if (_panelWindow == null)
             {
                 var owner = System.Windows.Application.Current?.MainWindow;
-                var window = new GhostCoderWindow { Owner = owner };
+                var window = new GhostCoderWindow { Owner = owner, Topmost = AlwaysOnTop };
                 window.PlaceInitially(owner, LoadWindowPosition());
                 window.Closed += (s, e) => { if (_panelWindow == window) _panelWindow = null; };
                 _panelWindow = window;
@@ -203,6 +227,41 @@ namespace GhostCoder
             DisableConflictingFeatures = value;
             _settings?.SetBoolean(SettingsCollection, DisableConflictingFeaturesProperty, value);
             ConflictingFeatureSuppressor.RefreshAll();
+            SettingsChanged?.Invoke();
+        }
+
+        /// <summary>The panel's hint mode picker: the running session and the next ones (kept across restarts).</summary>
+        public void SetGhostMode(GhostMode mode)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            _chosenGhostMode = mode;
+            _settings?.SetString(SettingsCollection, GhostModeProperty, mode.ToString());
+            ActiveSession?.SetGhostMode(mode);
+            SettingsChanged?.Invoke();
+        }
+
+        public void SetRecallMode(bool value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            RecallMode = value;
+            _settings?.SetBoolean(SettingsCollection, RecallModeProperty, value);
+            SettingsChanged?.Invoke();
+        }
+
+        public void SetOpenOnStartup(bool value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            OpenOnStartup = value;
+            _settings?.SetBoolean(SettingsCollection, OpenOnStartupProperty, value);
+            SettingsChanged?.Invoke();
+        }
+
+        public void SetAlwaysOnTop(bool value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            AlwaysOnTop = value;
+            _settings?.SetBoolean(SettingsCollection, AlwaysOnTopProperty, value);
+            if (_panelWindow != null) _panelWindow.Topmost = value;
             SettingsChanged?.Invoke();
         }
 
@@ -545,8 +604,9 @@ namespace GhostCoder
             {
                 int done = summary.Outcome == "finished" ? session.Plan.Steps.Count : session.CurrentStepIndex;
                 planEntry = HistoryStore.Entry(session.Plan, session.ProjectRoot, session.Agent, summary.Outcome, done,
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), session.HistoryId, session.PriorRuns);
             }
+            if (session != null && session.Recall > 0) session.GhostMode = _chosenGhostMode; // the next plan starts in the chosen mode again
             if (planEntry != null)
             {
                 JoinableTaskFactory.RunAsync(async () =>
@@ -632,7 +692,11 @@ namespace GhostCoder
 
             await JoinableTaskFactory.SwitchToMainThreadAsync();
             if (ActiveSession == null) return "Ghost Coder is not ready yet.";
-            await ActiveSession.StartAsync(plan, root, agent: (string?)entry["agent"] ?? "api");
+            int runs = (int?)entry["runs"] ?? 0;
+            bool recall = RecallMode && runs > 0;
+            if (recall) ActiveSession.GhostMode = HistoryStore.RecallMode(_chosenGhostMode, runs);
+            await ActiveSession.StartAsync(plan, root, agent: (string?)entry["agent"] ?? "api",
+                historyId: (string?)entry["id"], priorRuns: runs, recall: recall);
             return null;
         }
 

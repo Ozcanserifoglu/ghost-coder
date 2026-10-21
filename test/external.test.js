@@ -137,6 +137,38 @@ function startBridge(entry) {
   const again = view.posted.filter((m) => m.type === 'state').pop();
   assert.strictEqual(again.phase, 'in_progress', 'Again starts the plan');
   assert.strictEqual(again.stepIdx, 0);
+  // The panel's hint mode picker: the running session and the next ones.
+  view.receive({ type: 'setGhostMode', mode: 'word' });
+  await sleep(50);
+  assert.strictEqual(view.posted.filter((m) => m.type === 'state').pop().ghostMode, 'word');
+  assert.strictEqual(view.posted.filter((m) => m.type === 'host').pop().ghostMode, 'word');
+  view.receive({ type: 'setGhostMode', mode: 'nope' });
+  await sleep(50);
+  assert.strictEqual(view.posted.filter((m) => m.type === 'host').pop().ghostMode, 'word', 'an unknown mode is ignored');
+  // Recall mode (off by default): a plan typed before comes back with fewer hints, and the run count carries on.
+  const H = require('../src/history');
+  const recallEntry = (id, runs) => ({ id, at: Date.now(), root: '/proj', task: 't', summary: 's', agent: 'api', outcome: 'finished', done: 1, runs,
+    steps: [{ kind: 'type', file: 'src/app.js', title: 't', explanation: '', anchor: '', code: 'run();' }] });
+  const lastState = () => view.posted.filter((m) => m.type === 'state').pop();
+  M.config.ghostMode = 'line';
+  await H.recordPlan(recallEntry('rc1', 1));
+  await H.recordPlan(recallEntry('rc2', 2));
+  view.receive({ type: 'replay', id: 'rc1' });
+  await sleep(200);
+  assert.deepStrictEqual([lastState().ghostMode, lastState().recall], ['line', 0], 'recall mode is off by default');
+  view.receive({ type: 'setRecallMode', value: true });
+  await sleep(50);
+  assert.strictEqual(M.config.recallMode, true);
+  assert.strictEqual(view.posted.filter((m) => m.type === 'host').pop().recallMode, true, 'the panel is told');
+  view.receive({ type: 'replay', id: 'rc1' });
+  await sleep(200);
+  assert.deepStrictEqual([lastState().ghostMode, lastState().recall], ['word', 2], 'second run: the next word');
+  view.receive({ type: 'replay', id: 'rc2' });
+  await sleep(200);
+  assert.deepStrictEqual([lastState().ghostMode, lastState().recall], ['off', 3], 'third run: mistakes only');
+  assert.strictEqual(M.config.ghostMode, 'line', 'the chosen mode is not changed by it');
+  await sleep(50);
+  M.config.recallMode = false;
   view.receive({ type: 'replay', id: 'nope' });
   await sleep(50);
   assert.ok(view.posted.some((m) => m.type === 'error' && /not in the history/.test(m.message)), 'an unknown plan says so');

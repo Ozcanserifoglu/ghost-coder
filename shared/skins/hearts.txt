@@ -1,0 +1,9 @@
+---
+name: Health hearts
+top: -4
+r: #ef4444
+g: #52525b
+---
+.r.r..r.r..g.g..
+.rrr..rrr..ggg..
+..r....r....g...

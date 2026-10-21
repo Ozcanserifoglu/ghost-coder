@@ -1,0 +1,14 @@
+---
+name: RGB headband
+top: 3
+r: #ef4444
+o: #f97316
+y: #facc15
+g: #4ade80
+c: #22d3ee
+b: #3b82f6
+v: #a855f7
+k: #27272a
+---
+.rrooyyggccbbvv.
+..kkkkkkkkkkkk..

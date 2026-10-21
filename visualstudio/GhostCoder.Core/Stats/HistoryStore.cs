@@ -14,7 +14,8 @@ namespace GhostCoder.Core.Stats
     /// Recent plans: ~/.ghost-coder/history.json, shared with the VS Code extension (src/history.js), written under the
     /// same kind of lock as stats.json. Every session that ended, newest first, so the panel can list them and start
     /// one again to practise it. The same rules in both editors (shared/testcases/history.json).
-    /// { "version": 1, "plans": [ { id, at, root, task, summary, agent, outcome, done, steps: [plan steps] } ] }
+    /// { "version": 1, "plans": [ { id, at, root, task, summary, agent, outcome, done, runs, steps: [plan steps] } ] }
+    /// `runs` = how many times the plan was typed to the end (a plan started again keeps its id and counts on): recall mode.
     /// </summary>
     public static class HistoryStore
     {
@@ -34,6 +35,24 @@ namespace GhostCoder.Core.Stats
         public static string NewId() => Guid.NewGuid().ToString("N").Substring(0, 16);
 
         private static string Str(JToken? t) => t?.Type == JTokenType.String ? (string)t! : string.Empty;
+
+        /// <summary>Times the plan was finished: the stored count, or 1 for an older entry that did finish.</summary>
+        private static int Runs(JObject p) =>
+            p["runs"]?.Type == JTokenType.Integer && p["runs"]!.Value<long>() >= 0
+                ? (int)Math.Min(p["runs"]!.Value<long>(), int.MaxValue)
+                : Str(p["outcome"]) == "finished" ? 1 : 0;
+
+        /// <summary>
+        /// Recall mode: the hint mode for a plan that was already typed <paramref name="runs"/> times. The hints fade with
+        /// every run (the whole line, then the next word, then only mistakes), but never get stronger than the chosen mode.
+        /// </summary>
+        public static GhostMode RecallMode(GhostMode mode, int runs)
+        {
+            int chosen = mode == GhostMode.Line ? 2 : mode == GhostMode.Word ? 1 : 0;
+            int level = runs >= 2 ? 0 : runs == 1 ? 1 : 2;
+            int m = Math.Min(chosen, level);
+            return m == 2 ? GhostMode.Line : m == 1 ? GhostMode.Word : GhostMode.Off;
+        }
 
         private static bool IsNumber(JToken? t) => t?.Type == JTokenType.Integer || t?.Type == JTokenType.Float;
 
@@ -60,6 +79,7 @@ namespace GhostCoder.Core.Stats
                 ["agent"] = Str(p["agent"]).Length > 0 ? Str(p["agent"]) : "api",
                 ["outcome"] = Str(p["outcome"]) == "finished" ? "finished" : "stopped",
                 ["done"] = done > 0 ? Math.Min((long)Math.Floor(done), steps.Count) : 0,
+                ["runs"] = Runs(p),
                 ["steps"] = steps,
             };
         }
@@ -114,7 +134,7 @@ namespace GhostCoder.Core.Stats
                 {
                     ["id"] = p["id"]!.DeepClone(), ["at"] = p["at"]!.DeepClone(), ["task"] = p["task"]!.DeepClone(),
                     ["summary"] = p["summary"]!.DeepClone(), ["agent"] = p["agent"]!.DeepClone(), ["outcome"] = p["outcome"]!.DeepClone(),
-                    ["steps"] = (p["steps"] as JArray)?.Count ?? 0, ["done"] = p["done"]!.DeepClone(),
+                    ["steps"] = (p["steps"] as JArray)?.Count ?? 0, ["done"] = p["done"]!.DeepClone(), ["runs"] = Runs(p),
                     ["project"] = trimmed.Length == 0 ? string.Empty : trimmed.Split('\\', '/').Last(),
                     ["here"] = root.Length > 0 && roots.Any(r => root == r || root.StartsWith(r + "/", StringComparison.Ordinal)),
                 };
@@ -129,9 +149,9 @@ namespace GhostCoder.Core.Stats
         }
 
         /// <summary>The history entry of an ended session (see <see cref="AddPlan"/>).</summary>
-        public static JObject Entry(Plan plan, string? root, string agent, string outcome, int done, long at) => new JObject
+        public static JObject Entry(Plan plan, string? root, string agent, string outcome, int done, long at, string? id = null, int priorRuns = 0) => new JObject
         {
-            ["id"] = NewId(),
+            ["id"] = string.IsNullOrEmpty(id) ? NewId() : id,
             ["at"] = at,
             ["root"] = root ?? string.Empty,
             ["task"] = plan.Task ?? string.Empty,
@@ -139,6 +159,7 @@ namespace GhostCoder.Core.Stats
             ["agent"] = agent,
             ["outcome"] = outcome,
             ["done"] = done,
+            ["runs"] = priorRuns + (outcome == "finished" ? 1 : 0),
             ["steps"] = new JArray(plan.Steps.Select(s => new JObject
             {
                 ["kind"] = s.Kind.ToWire(), ["file"] = s.File ?? string.Empty, ["title"] = s.Title,

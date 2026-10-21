@@ -1,0 +1,17 @@
+---
+name: Gaming headset
+top: -1
+k: #27272a
+c: #00e5ff
+m: #ff2a6d
+---
+....kkkkkkkk....
+...k........k...
+..k..........k..
+.k............k.
+kkk..........kkk
+kmk..........kck
+kmk..........kck
+kkk..........kkk
+.k..............
+.kkkkmm.........

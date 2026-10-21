@@ -1,0 +1,13 @@
+---
+name: Game controller
+k: #3f3f46
+w: #e4e4e7
+y: #facc15
+b: #60a5fa
+g: #4ade80
+r: #f87171
+---
+..kkkk....kkkk..
+.kkwkkkkkkkykkk.
+.kwwwkkkkkbkgkk.
+.kkwkkkkkkkrkkk.
