@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="GhostCoder/GhostCoder.csproj">
+    <Deploy />
+  </Project>
+  <Project Path="GhostCoder.Bridge/GhostCoder.Bridge.csproj" />
+  <Project Path="GhostCoder.Core/GhostCoder.Core.csproj" />
+  <Project Path="GhostCoder.Tests/GhostCoder.Tests.csproj" />
+</Solution>

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net472;net8.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.13" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared with the VS Code extension: one definition of the MCP tools and the plan step schema. -->
+    <EmbeddedResource Include="..\..\shared\tools.json" Link="Mcp\tools.json" LogicalName="GhostCoder.tools.json" />
+    <!-- LLM prompt templates (plan rules + system prompt), also read by src/llm.js. -->
+    <EmbeddedResource Include="..\..\shared\prompts\*" Link="Planning\prompts\%(Filename)%(Extension)" LogicalName="GhostCoder.prompts.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+
+</Project>

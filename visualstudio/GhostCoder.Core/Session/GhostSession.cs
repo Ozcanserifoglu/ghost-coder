@@ -1,0 +1,666 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using GhostCoder.Core.Matcher;
+using GhostCoder.Core.Models;
+using GhostCoder.Core.Security;
+using GhostCoder.Core.Stats;
+
+namespace GhostCoder.Core.Session
+{
+    public interface IGhostEditorHost
+    {
+        Task<bool> FileExistsAsync(string filePath);
+        Task<string?> GetDocumentTextAsync(string filePath);
+        Task OpenFileAsync(string filePath, int? viewColumn = null);
+        Task SetSelectionAsync(string filePath, int offset, int length);
+        Task RevealRangeAsync(string filePath, int offset, int length);
+        Task InsertTextAsync(string filePath, int offset, string text);
+        Task DeleteTextAsync(string filePath, int offset, int length);
+        Task ReplaceTextAsync(string filePath, int offset, int length, string text);
+        Task ShowMessageAsync(string message, string level = "info");
+        Task SetStatusBarMessageAsync(string message, int timeoutMs = 3000);
+        void RefreshDecorations();
+    }
+
+    public class ActiveStepState
+    {
+        public StepKind Kind { get; set; }
+        public string FilePath { get; set; } = string.Empty;
+        public int Start { get; set; }
+        public int End { get; set; }
+        public MatchResult? MatchResult { get; set; }
+        public string? InitialSnapshot { get; set; }
+        public bool WrongPlaceWarning { get; set; }
+        /// <summary>delete_code: the document as it was before the change being handled.</summary>
+        public string? Snapshot { get; set; }
+        /// <summary>delete_code: the document before the first change outside the marked code (undoing back to it clears the warning).</summary>
+        public string? GoodSnapshot { get; set; }
+    }
+
+    public class GhostSession
+    {
+        private readonly IGhostEditorHost _host;
+        private readonly Dictionary<string, int> _lastEnd = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, bool> _openAbove = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        // > 0 while the session itself is editing a document. Real editors raise their change
+        // events synchronously from inside the edit call, so those events must not be treated as typing.
+        private int _selfEditDepth;
+
+        // Daily stats for the running session; null when no session runs.
+        private StatsTracker? _tracker;
+        private int? _lastErrorAt; // buffer offset of the mistake already counted (a mistake counts once, not per key)
+        private StepCredit? _skipCredit; // what was typed in the current step before it was skipped
+
+        public Plan Plan { get; private set; }
+        public string? ProjectRoot { get; private set; }
+        public string? OriginFilePath { get; private set; }
+        /// <summary>Who made the current plan (see StartAsync); kept after the session ends.</summary>
+        public string Agent { get; private set; } = "api";
+        public int CurrentStepIndex { get; private set; }
+        public SessionState State { get; private set; } = SessionState.Idle
+;
+        public SessionStats Stats { get; } = new SessionStats();
+        public GhostMode GhostMode { get; set; } = GhostMode.Line;
+        public BracketOrder BracketOrder { get; set; } = BracketOrder.OutsideIn;
+        public ActiveStepState? CurrentStepState { get; private set; }
+        public bool IsApplyingEdit => _selfEditDepth > 0;
+
+        public event Action? SessionChanged;
+
+        /// <summary>Raised once when a session finishes or stops, with its stats (saved by the host).</summary>
+        public event Action<SessionSummary>? SessionEnded;
+
+        /// <summary>Unix milliseconds; replaceable in tests.</summary>
+        public Func<long> Clock { get; set; } = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        public PlanStep? CurrentStep =>
+            (Plan != null && CurrentStepIndex >= 0 && CurrentStepIndex < Plan.Steps.Count)
+                ? Plan.Steps[CurrentStepIndex]
+                : null;
+
+        public GhostSession(IGhostEditorHost host)
+        {
+            _host = host ?? throw new ArgumentNullException(nameof(host));
+            Plan = new Plan();
+        }
+
+        /// <param name="originCursorOffset">Caret offset in <paramref name="originFilePath"/>; the first anchorless
+        /// "type" step in that file starts there instead of at the end of the file.</param>
+        /// <param name="agent">Who made the plan (stats and panel): "api" (Ctrl+Alt+G), the agent's name from the bridge,
+        /// or "mcp" (an agent that did not name itself).</param>
+        public async Task StartAsync(Plan plan, string? projectRoot, string? originFilePath = null, int? originCursorOffset = null, string agent = "api")
+        {
+            if (State == SessionState.InProgress) EndStats("stopped"); // replaced by a new plan
+            Plan = plan ?? throw new ArgumentNullException(nameof(plan));
+            ProjectRoot = projectRoot;
+            OriginFilePath = originFilePath;
+            CurrentStepIndex = 0;
+            CurrentStepState = null;
+            _lastEnd.Clear();
+            _openAbove.Clear();
+            if (!string.IsNullOrEmpty(originFilePath) && originCursorOffset.HasValue)
+            {
+                _lastEnd[originFilePath!] = Math.Max(0, originCursorOffset.Value);
+            }
+            State = SessionState.InProgress;
+            Stats.Errors = 0;
+            Stats.Skipped = 0;
+            Stats.StartedAt = DateTime.UtcNow;
+            Agent = agent;
+            _tracker = new StatsTracker(agent, Clock());
+
+            await BeginStepAsync(0);
+        }
+
+        public async Task StopAsync(string reason = "Stopped by user.")
+        {
+            if (State != SessionState.InProgress) return;
+            State = SessionState.StoppedByUser;
+            CurrentStepState = null;
+            EndStats("stopped");
+            _host.RefreshDecorations();
+            await _host.ShowMessageAsync($"Ghost Coder: {reason}", "info");
+            SessionChanged?.Invoke();
+        }
+
+        public async Task SkipCurrentStepAsync()
+        {
+            if (State != SessionState.InProgress || CurrentStep == null || CurrentStepState == null)
+            {
+                return;
+            }
+
+            var step = CurrentStep;
+            var cur = CurrentStepState;
+
+            if (!step.Skipped)
+            {
+                Stats.Skipped++;
+                step.Skipped = true;
+                string? typed = null;
+                if (cur.Kind == StepKind.Type)
+                {
+                    string doc = await _host.GetDocumentTextAsync(cur.FilePath) ?? string.Empty;
+                    int a = Math.Min(cur.Start, doc.Length);
+                    typed = doc.Substring(a, Math.Max(0, Math.Min(cur.End, doc.Length) - a));
+                }
+                var res = cur.MatchResult;
+                _skipCredit = StatsTracker.Credit(step.Kind, step.Code, typed, res != null && res.Error ? res.ErrorAt : (int?)null, true);
+            }
+
+            if (cur.Kind == StepKind.Type)
+            {
+                var res = cur.MatchResult ?? CodeMatcher.Match("", step.Code, step.BracketPairs);
+                string nl = DetectNewline(await _host.GetDocumentTextAsync(cur.FilePath) ?? string.Empty);
+                int from;
+                string text;
+                if (res.Holes != null && res.Holes.Count > 0)
+                {
+                    // Some brackets are still empty: replace the whole region (first-line indent is already there).
+                    from = cur.Start;
+                    text = ToNewline(System.Text.RegularExpressions.Regex.Replace(step.Code, @"^[ \t]*", ""), nl);
+                }
+                else
+                {
+                    from = res.Error ? cur.Start + res.ErrorAt : cur.End;
+                    string remaining = step.Code.Substring(res.TargetIndex);
+                    if (from == cur.Start)
+                    {
+                        // Nothing usable typed yet: the first-line indent was already inserted with the region.
+                        remaining = System.Text.RegularExpressions.Regex.Replace(remaining, @"^[ \t]*", "");
+                    }
+                    text = ToNewline(remaining, nl);
+                }
+                await SelfEditAsync(() => _host.ReplaceTextAsync(cur.FilePath, from, cur.End - from, text));
+                _lastEnd[cur.FilePath] = from + text.Length;
+                await CompleteStepAsync();
+            }
+            else if (cur.Kind == StepKind.DeleteCode)
+            {
+                int len = cur.End - cur.Start;
+                if (len > 0)
+                {
+                    await SelfEditAsync(() => _host.DeleteTextAsync(cur.FilePath, cur.Start, len));
+                }
+                _openAbove[cur.FilePath] = true;
+                _lastEnd[cur.FilePath] = cur.Start;
+                await CompleteStepAsync();
+            }
+            else if (cur.Kind == StepKind.CreateFile)
+            {
+                // Create empty file
+                try
+                {
+                    string dir = Path.GetDirectoryName(cur.FilePath)!;
+                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    File.WriteAllText(cur.FilePath, string.Empty);
+                    await CompleteStepAsync();
+                }
+                catch (Exception ex)
+                {
+                    await _host.ShowMessageAsync($"Error creating file: {ex.Message}", "error");
+                }
+            }
+            else if (cur.Kind == StepKind.DeleteFile)
+            {
+                // Safety: never delete file on user's behalf
+                await _host.ShowMessageAsync($"Ghost Coder: skipped without deleting {Path.GetFileName(cur.FilePath)}. You can delete it manually later.", "info");
+                await CompleteStepAsync();
+            }
+        }
+
+        public void CycleGhostMode()
+        {
+            GhostMode = GhostMode switch
+            {
+                GhostMode.Line => GhostMode.Word,
+                GhostMode.Word => GhostMode.Off,
+                _ => GhostMode.Line
+            };
+
+            string label = GhostMode switch
+            {
+                GhostMode.Line => "rest of the line",
+                GhostMode.Word => "next word only",
+                _ => "off (errors only)"
+            };
+
+            _ = _host.SetStatusBarMessageAsync($"Ghost Coder hint mode: {label}", 2500);
+            _host.RefreshDecorations();
+            SessionChanged?.Invoke();
+        }
+
+        public async Task BeginStepAsync(int index)
+        {
+            if (State != SessionState.InProgress) return;
+
+            if (index >= Plan.Steps.Count)
+            {
+                State = SessionState.Finished;
+                CurrentStepState = null;
+                EndStats("finished");
+                _host.RefreshDecorations();
+                await _host.ShowMessageAsync("Ghost Coder: All steps completed! Great work!", "info");
+                SessionChanged?.Invoke();
+                return;
+            }
+
+            CurrentStepIndex = index;
+            var step = Plan.Steps[index];
+            _lastErrorAt = null;
+            _skipCredit = null;
+
+            string targetPath = ResolveFilePath(step.File);
+            if (string.IsNullOrEmpty(targetPath))
+            {
+                await _host.ShowMessageAsync($"Ghost Coder: could not resolve file path \"{step.File}\". Skipping step.", "warning");
+                step.Skipped = true;
+                Stats.Skipped++;
+                _tracker?.Step(true, new StepCredit(0, 0));
+                await BeginStepAsync(index + 1);
+                return;
+            }
+
+            if (BracketOrder == BracketOrder.OutsideIn && step.Kind == StepKind.Type && step.BracketPairs == null)
+            {
+                step.BracketPairs = CodeMatcher.BracketPairs(step.Code);
+            }
+
+            CurrentStepState = new ActiveStepState
+            {
+                Kind = step.Kind,
+                FilePath = targetPath,
+                Start = 0,
+                End = 0
+            };
+
+            if (step.Kind == StepKind.Type)
+            {
+                await BeginTypeStepAsync(step, targetPath);
+            }
+            else if (step.Kind == StepKind.DeleteCode)
+            {
+                await BeginDeleteCodeStepAsync(step, targetPath);
+            }
+            else
+            {
+                await BeginFileStepAsync(step, targetPath);
+            }
+
+            _host.RefreshDecorations();
+            SessionChanged?.Invoke();
+        }
+
+        private async Task BeginTypeStepAsync(PlanStep step, string filePath)
+        {
+            if (!await _host.FileExistsAsync(filePath))
+            {
+                // Insert missing create_file step
+                Plan.Steps.Insert(CurrentStepIndex, new PlanStep
+                {
+                    Kind = StepKind.CreateFile,
+                    File = step.File,
+                    Title = "Create the file",
+                    Explanation = "The file for this step doesn't exist yet, so create it first."
+                });
+                await BeginStepAsync(CurrentStepIndex);
+                return;
+            }
+
+            await _host.OpenFileAsync(filePath);
+            string docText = await _host.GetDocumentTextAsync(filePath) ?? string.Empty;
+
+            int pos = docText.Length;
+            if (!string.IsNullOrEmpty(step.Anchor))
+            {
+                int anchorLine = FindAnchorLine(docText, step.Anchor!);
+                if (anchorLine >= 0)
+                {
+                    pos = GetLineEndOffset(docText, anchorLine);
+                }
+            }
+            else if (_lastEnd.TryGetValue(filePath, out int last))
+            {
+                pos = Math.Min(last, docText.Length);
+            }
+
+            string indent = System.Text.RegularExpressions.Regex.Match(step.Code, @"^[ \t]*").Value;
+            bool openAbove = _openAbove.TryGetValue(filePath, out bool oa) && oa;
+            _openAbove.Remove(filePath);
+
+            // Keep the file's own line endings so CRLF files don't end up with mixed endings.
+            string nl = DetectNewline(docText);
+            int startPos;
+            if (pos >= docText.Length || docText.Length == 0)
+            {
+                string toInsert = (docText.EndsWith("\n") || docText.Length == 0) ? indent : nl + indent;
+                await SelfEditAsync(() => _host.InsertTextAsync(filePath, docText.Length, toInsert));
+                startPos = docText.Length + toInsert.Length;
+            }
+            else if (openAbove)
+            {
+                await SelfEditAsync(() => _host.InsertTextAsync(filePath, pos, indent + nl));
+                startPos = pos + indent.Length;
+            }
+            else
+            {
+                await SelfEditAsync(() => _host.InsertTextAsync(filePath, pos, nl + indent));
+                startPos = pos + nl.Length + indent.Length;
+            }
+
+            CurrentStepState!.Start = startPos;
+            CurrentStepState.End = startPos;
+            CurrentStepState.InitialSnapshot = await _host.GetDocumentTextAsync(filePath);
+
+            await _host.SetSelectionAsync(filePath, startPos, 0);
+            await _host.RevealRangeAsync(filePath, startPos, 0);
+
+            EvaluateTypeStep(await _host.GetDocumentTextAsync(filePath) ?? string.Empty);
+        }
+
+        private async Task BeginDeleteCodeStepAsync(PlanStep step, string filePath)
+        {
+            if (!await _host.FileExistsAsync(filePath))
+            {
+                await _host.ShowMessageAsync($"Ghost Coder: {Path.GetFileName(filePath)} not found, skipping delete step.", "warning");
+                await CompleteStepAsync();
+                return;
+            }
+
+            await _host.OpenFileAsync(filePath);
+            string text = await _host.GetDocumentTextAsync(filePath) ?? string.Empty;
+
+            int near = _lastEnd.TryGetValue(filePath, out int last) ? last : 0;
+            var found = CodeMatcher.FindLoose(text, step.Code, near);
+            if (found == null)
+            {
+                await _host.ShowMessageAsync("Ghost Coder: the code to delete was not found, skipping.", "warning");
+                await CompleteStepAsync();
+                return;
+            }
+
+            CurrentStepState!.Start = found.Start;
+            CurrentStepState.End = found.End;
+            CurrentStepState.InitialSnapshot = text;
+            CurrentStepState.Snapshot = text;
+
+            await _host.SetSelectionAsync(filePath, found.Start, 0);
+            await _host.RevealRangeAsync(filePath, found.Start, found.End - found.Start);
+        }
+
+        private async Task BeginFileStepAsync(PlanStep step, string filePath)
+        {
+            bool exists = await _host.FileExistsAsync(filePath);
+            bool wantExists = step.Kind == StepKind.CreateFile;
+
+            if (exists == wantExists)
+            {
+                await _host.SetStatusBarMessageAsync($"Ghost Coder: {Path.GetFileName(filePath)} {(wantExists ? "already exists" : "is already gone")}, skipping.");
+                await CompleteStepAsync();
+                return;
+            }
+
+            string actionMsg = wantExists
+                ? $"📄 Create this file: {step.File}"
+                : $"🗑️ Delete this file: {step.File}";
+            await _host.ShowMessageAsync(actionMsg, "info");
+        }
+
+        public async Task OnFileCreatedOrDeletedAsync(string filePath)
+        {
+            if (State != SessionState.InProgress || CurrentStep == null || CurrentStepState == null)
+                return;
+
+            string norm = PathValidator.Normalize(filePath);
+            string curNorm = PathValidator.Normalize(CurrentStepState.FilePath);
+
+            if (norm != curNorm) return;
+
+            bool exists = await _host.FileExistsAsync(filePath);
+            if (CurrentStep.Kind == StepKind.CreateFile && exists)
+            {
+                await CompleteStepAsync();
+            }
+            else if (CurrentStep.Kind == StepKind.DeleteFile && !exists)
+            {
+                await CompleteStepAsync();
+            }
+        }
+
+        public async Task OnDocumentChangedAsync(string filePath, int changeStart, int changeLength, string insertedText)
+        {
+            // Must stay before the first await: the editor raises this synchronously from inside our own edits.
+            if (IsApplyingEdit) return;
+            if (State != SessionState.InProgress || CurrentStepState == null) return;
+
+            string norm = PathValidator.Normalize(filePath);
+            if (norm != PathValidator.Normalize(CurrentStepState.FilePath)) return;
+
+            var cur = CurrentStepState;
+            var step = CurrentStep;
+            if (step == null) return;
+
+            _tracker?.Input(Clock());
+            string currentDoc = await _host.GetDocumentTextAsync(filePath) ?? string.Empty;
+
+            if (cur.Kind == StepKind.Type)
+            {
+                // Bulk edit outside ghost region check
+                if (insertedText.Length > 20 && (changeStart < cur.Start - 2 || changeStart > cur.End + 2))
+                {
+                    await StopAsync("Document modified outside Ghost Coder session.");
+                    return;
+                }
+
+                var adj = CodeMatcher.AdjustRegion(new TextRegion(cur.Start, cur.End), changeStart, changeStart + changeLength, insertedText.Length);
+                cur.Start = adj.Start;
+                cur.End = adj.End;
+
+                EvaluateTypeStep(currentDoc);
+
+                if (cur.MatchResult != null && cur.MatchResult.Done)
+                {
+                    _lastEnd[filePath] = cur.End;
+                    await CompleteStepAsync();
+                }
+            }
+            else if (cur.Kind == StepKind.DeleteCode)
+            {
+                // A real change outside the marked code (whitespace doesn't count): one mistake, a warning until it is
+                // undone. Like the VS Code extension; the offsets are in the document before this change.
+                string before = cur.Snapshot ?? currentDoc;
+                bool outside = changeStart + changeLength <= cur.Start || changeStart >= cur.End;
+                int from = Math.Min(Math.Max(0, changeStart), before.Length);
+                string removed = before.Substring(from, Math.Min(changeLength, before.Length - from));
+                if (outside && (removed.Trim().Length > 0 || insertedText.Trim().Length > 0) && !cur.WrongPlaceWarning)
+                {
+                    cur.WrongPlaceWarning = true;
+                    cur.GoodSnapshot = before;
+                    Stats.Errors++;
+                    _tracker?.Mistake();
+                }
+                if (cur.WrongPlaceWarning && currentDoc == cur.GoodSnapshot) cur.WrongPlaceWarning = false; // undone with Ctrl+Z
+                cur.Snapshot = currentDoc;
+
+                // Check if deleted
+                var found = CodeMatcher.FindLoose(currentDoc, step.Code, cur.Start);
+                if (found == null)
+                {
+                    _openAbove[filePath] = true;
+                    _lastEnd[filePath] = cur.Start;
+                    if (cur.WrongPlaceWarning)
+                    {
+                        await _host.ShowMessageAsync("Ghost Coder: you also changed something outside the red area, you may want to check it.", "warning");
+                    }
+                    await CompleteStepAsync();
+                }
+                else
+                {
+                    cur.Start = found.Start;
+                    cur.End = found.End;
+                }
+            }
+
+            _host.RefreshDecorations();
+            SessionChanged?.Invoke();
+        }
+
+        private void EvaluateTypeStep(string fullText)
+        {
+            var cur = CurrentStepState;
+            var step = CurrentStep;
+            if (cur == null || step == null) return;
+
+            int start = Math.Min(cur.Start, fullText.Length);
+            int end = Math.Min(cur.End, fullText.Length);
+            string typed = (end >= start) ? fullText.Substring(start, end - start) : string.Empty;
+
+            var pairs = (BracketOrder == BracketOrder.OutsideIn) ? step.BracketPairs : null;
+            bool isYaml = Path.GetExtension(cur.FilePath).Equals(".yml", StringComparison.OrdinalIgnoreCase) ||
+                         Path.GetExtension(cur.FilePath).Equals(".yaml", StringComparison.OrdinalIgnoreCase);
+
+            cur.MatchResult = CodeMatcher.Match(typed, step.Code, pairs, isYaml);
+
+            if (cur.MatchResult.Error)
+            {
+                int at = cur.Start + cur.MatchResult.ErrorAt;
+                if (_lastErrorAt != at)
+                {
+                    Stats.Errors++;
+                    _tracker?.Mistake();
+                    _lastErrorAt = at;
+                }
+            }
+            else
+            {
+                _lastErrorAt = null;
+            }
+        }
+
+        private async Task CompleteStepAsync()
+        {
+            var done = CurrentStep;
+            if (done != null)
+            {
+                var credit = done.Skipped
+                    ? _skipCredit ?? new StepCredit(0, 0)
+                    : StatsTracker.Credit(done.Kind, done.Code, null, null, false);
+                _tracker?.Step(done.Skipped, credit);
+            }
+            await BeginStepAsync(CurrentStepIndex + 1);
+        }
+
+        private void EndStats(string outcome)
+        {
+            var tracker = _tracker;
+            _tracker = null;
+            if (tracker != null) SessionEnded?.Invoke(tracker.End(outcome, Clock()));
+        }
+
+        private async Task SelfEditAsync(Func<Task> edit)
+        {
+            _selfEditDepth++;
+            try
+            {
+                await edit();
+            }
+            finally
+            {
+                _selfEditDepth--;
+            }
+        }
+
+        private static string DetectNewline(string text) =>
+            text.Contains("\r\n") ? "\r\n" : "\n";
+
+        private static string ToNewline(string code, string nl) =>
+            nl == "\n" ? code : code.Replace("\r\n", "\n").Replace("\n", nl);
+
+        public object GetStatus()
+        {
+            if (State == SessionState.InProgress && CurrentStep != null)
+            {
+                return new
+                {
+                    state = "in_progress",
+                    step = CurrentStepIndex + 1,
+                    totalSteps = Plan.Steps.Count,
+                    currentStep = new
+                    {
+                        kind = CurrentStep.Kind.ToWire(),
+                        title = CurrentStep.Title,
+                        file = CurrentStep.File
+                    },
+                    errorsSoFar = Stats.Errors,
+                    skippedSoFar = Stats.Skipped
+                };
+            }
+
+            return new
+            {
+                state = State.ToWire(),
+                totalSteps = Plan.Steps.Count,
+                errors = Stats.Errors,
+                skipped = Stats.Skipped
+            };
+        }
+
+        private string ResolveFilePath(string? file)
+        {
+            if (string.IsNullOrEmpty(file))
+            {
+                return OriginFilePath ?? string.Empty;
+            }
+
+            if (Path.IsPathRooted(file))
+            {
+                return file!;
+            }
+
+            if (!string.IsNullOrEmpty(ProjectRoot))
+            {
+                if (PathValidator.IsSafePath(ProjectRoot!, file!, out string resolved))
+                {
+                    return resolved;
+                }
+            }
+
+            return file!;
+        }
+
+        private static int FindAnchorLine(string text, string anchor)
+        {
+            string want = CodeMatcher.StripWs(anchor);
+            if (string.IsNullOrEmpty(want)) return -1;
+
+            string[] lines = text.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string s = CodeMatcher.StripWs(lines[i]);
+                if (s == want || s.Contains(want))
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static int GetLineEndOffset(string text, int lineIndex)
+        {
+            string[] lines = text.Split('\n');
+            int off = 0;
+            for (int i = 0; i <= lineIndex && i < lines.Length; i++)
+            {
+                if (i == lineIndex)
+                {
+                    return off + lines[i].TrimEnd('\r').Length;
+                }
+                off += lines[i].Length + 1; // +1 for '\n'
+            }
+            return text.Length;
+        }
+    }
+}
