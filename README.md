@@ -1,10 +1,50 @@
+![Ghost Coder: the AI finds the solution, you type the code](docs/banner.png)
+
 # Ghost Coder
 
 The AI finds the solution, **you type the code.**
 
+Works in **VS Code, Cursor, Antigravity** (and other VS Code based editors) and **Visual Studio 2026**. The plan comes from your coding agent (Cursor Agent, Claude Code, Codex, Gemini CLI, Antigravity) or from your own Anthropic API key.
+
+**[⬇ Latest release](https://github.com/Ozcanserifoglu/ghost-coder/releases/latest)**
+
+<p align="center">
+  <img src="docs/screenshot-vscode.png" width="100%" alt="Ghost Coder in VS Code: the next piece of code as ghost text in the editor, and the panel with the step, its explanation, the full code, typing stats and plan limits" />
+</p>
+
+<details>
+<summary><b>More screenshots</b></summary>
+
+<p align="center">
+  <img src="docs/screenshot-antigravity.png" width="100%" alt="Ghost Coder in Antigravity: ghost text in the editor and the panel under the Agent chat" />
+  <br/>Antigravity: the panel sits under the Agent chat
+</p>
+
+| | |
+|:---:|:---:|
+| <img src="docs/screenshot-vs2026.png" alt="Visual Studio 2026: the floating Ghost Coder widget during a session" /> | <img src="docs/screenshot-home.png" width="300" alt="The panel between sessions: typing stats, recent plans with Again, and the plan limits of the connected agents" /> |
+| Visual Studio 2026: a floating widget | Typing stats, recent plans, plan limits |
+| <img src="docs/screenshot-themes.png" alt="The panel in the OLED black, Cyberpunk and Light themes" /> | <img src="docs/screenshot-settings.png" alt="Settings: connect agents, themes and ghost skins" /> |
+| Themes: OLED black, Cyberpunk, Light | Settings: agents, themes, skins |
+
+</details>
+
 Ask Cursor Agent for a change as usual. The agent works out the solution and splits it into small steps in the order a developer would actually write it (imports first, then the function skeleton, then the body...). The next piece of code appears in the editor as faint ghost text and advances as you type. Type something wrong and it's highlighted in red right away, along with what was expected. The side panel shows each step's explanation and the full code the AI wrote.
 
 ## Installation
+
+Every [release](https://github.com/Ozcanserifoglu/ghost-coder/releases/latest) has two files:
+
+| Editor | File | Install |
+|---|---|---|
+| VS Code, Cursor, Antigravity, Windsurf | `ghost-coder-<version>.vsix` | `Ctrl+Shift+P` → **Extensions: Install from VSIX...** |
+| Visual Studio 2026 | `GhostCoder-VS2026-<version>.vsix` | Close Visual Studio, then double-click the file |
+
+**VS Code, Antigravity and other editors (not Cursor):** agent mode is off by default there. Run **Ghost Coder: Toggle agent mode** (`Ctrl+Shift+P`), then in the Ghost Coder panel open settings (⚙) → **Agents** and click **Connect** next to the agent you use (Claude Code, Codex, Gemini CLI, Antigravity, Antigravity CLI). Restart that agent. Ghost Coder only adds its own `ghost-coder` entry to the agent's config, after a backup; **Disconnect** removes it.
+
+**Visual Studio 2026:** **Tools → Ghost Coder: Open Panel**, then the same **Agents** → **Connect**. See [visualstudio/README.md](visualstudio/README.md).
+
+**Cursor:**
 
 1. Download `ghost-coder-<version>.vsix` (or build it, see [Development](#development)).
 2. In Cursor, press `Ctrl+Shift+P` (Mac: `Cmd+Shift+P`) → **Extensions: Install from VSIX...** → pick the file.

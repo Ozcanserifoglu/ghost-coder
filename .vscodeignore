@@ -5,3 +5,4 @@ test/**
 visualstudio/**
 shared/testcases/**
 node_modules/**
+docs/**
