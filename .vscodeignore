@@ -4,3 +4,4 @@ test/**
 .gitignore
 visualstudio/**
 shared/testcases/**
+node_modules/**
