@@ -387,26 +387,37 @@ const Ghost = (() => {
     if (s < 7000) add(Math.round((s / 7000) * (w + 6)) - 3, 10, 1, 1, Math.floor(t / 400) % 2 ? '#93c5fd' : '#f4f4f5', 0.8);
   }
 
-  // Voltage: Night City in the colours of the 2077 palette (yellow #fcee0c, cyan #03d8f3, light blue #54c1e6). A hazy sky
-  // and a striped sun, two layers of towers with signs and neon edges, a megatower, flying cars, rain and a wet street.
+  // Voltage: Night City, after the game's look (yellow #fcee0c, cyan #03d8f3, light blue #54c1e6): a smoggy orange horizon
+  // with a low sun, megabuildings and a twin corporate tower with a skybridge, power cables, vertical neon signs, a
+  // hologram dancer, flying cars and a drone, steam, rain, now and then a glitch, and a wet street.
+  const HOLO = [
+    ['..##.', '..##.', '#.##.', '.###.', '..##.', '.####', '.#..#', '.#..#', '.#..#', '##.##'],
+    ['.##..', '.##..', '.##.#', '.###.', '.##..', '####.', '#..#.', '#..#.', '#..#.', '##.##'],
+  ];
   function voltageSky({ add, art, drift, w, t }) {
-    const Y = '#fcee0c', C = '#03d8f3', B = '#54c1e6', NAVY = '#091533', RED = '#ff3b5c';
+    const Y = '#fcee0c', C = '#03d8f3', B = '#54c1e6', NAVY = '#091533', RED = '#ff3b5c', MAG = '#ff2a6d', AMBER = '#ff9d00';
+    // The sky: dark and cyan above, a smoggy yellow-orange haze over the rooftops, bands of smog drifting by.
     for (let j = 0; j < FLOOR; j++) {
-      const k = j / FLOOR;
-      add(0, j, w, 1, C, 0.02 + 0.16 * k * k);
-      if (j > FLOOR - 10) add(0, j, w, 1, Y, 0.012 * (j - (FLOOR - 10)));
+      add(0, j, w, 1, C, 0.02 + 0.07 * (j / FLOOR) ** 2);
+      if (j > 8) add(0, j, w, 1, AMBER, 0.022 * (j - 8));
     }
-    // The sun, striped like a retro one, behind the skyline.
-    const sx = Math.floor(w * 0.64);
-    for (let y = -9; y <= 9; y++) {
-      if (y > 0 && (y + Math.floor(t / 600)) % 3 === 0) continue;
-      const half = Math.floor(Math.sqrt(90 - y * y));
-      add(sx - half, 14 + y, half * 2 + 1, 1, y < -3 ? Y : y < 3 ? '#f7c600' : '#ff9d00', 0.92);
+    for (let k = 0; k < 3; k++) add(drift(180 + k * 60, 44, k / 3), 12 + k * 3, 44, 1, AMBER, 0.08);
+    // The low sun in the smog, with a halo.
+    const sx = Math.floor(w * 0.66);
+    for (const [r, a] of [[14, 0.07], [10, 0.09]]) {
+      for (let y = -r; y <= r; y++) {
+        const half = Math.floor(Math.sqrt(r * r - y * y));
+        add(sx - half, 16 + y, half * 2 + 1, 1, AMBER, a);
+      }
     }
-    // The far skyline: pale blue towers with a few dim windows and antennas.
+    for (let y = -7; y <= 7; y++) {
+      const half = Math.floor(Math.sqrt(49 - y * y));
+      add(sx - half, 16 + y, half * 2 + 1, 1, y < -2 ? Y : y < 3 ? '#f7c600' : AMBER, 0.95);
+    }
+    // The far skyline: pale blue towers, a few of them megabuildings, with dim windows and antennas.
     for (let x = -2, i = 0; x < w; i++) {
-      const bw = 5 + Math.floor(hash(i, 101) * 5);
-      const bh = 7 + Math.floor(hash(i, 102) * 9);
+      const bw = 4 + Math.floor(hash(i, 101) * 5);
+      const bh = 8 + Math.floor(hash(i, 102) * (hash(i, 109) < 0.25 ? 18 : 9));
       add(x, FLOOR - bh, bw, bh, '#0b2352', 0.95);
       add(x, FLOOR - bh, bw, 1, B, 0.25);
       if (hash(i, 103) < 0.3) add(x + Math.floor(bw / 2), FLOOR - bh - 3, 1, 3, '#0b2352', 0.95);
@@ -415,19 +426,24 @@ const Ghost = (() => {
       }
       x += bw - 1;
     }
-    // The near towers: lit windows, neon edges, signs, rooftops with steps and blinking antennas.
-    const glow = []; // [x, colour] of the neon edges; the wet street gives them back
+    // The near towers: lit windows, neon edges, horizontal and vertical signs, roofs with tanks and antennas.
+    const glow = []; // [x, colour] of the neon the wet street gives back
     for (let x = 1, i = 0; x < w; i++) {
       const bw = 6 + Math.floor(hash(i, 111) * 6);
       const bh = 5 + Math.floor(hash(i, 112) * 10);
       const top = FLOOR - bh;
-      const kind = Math.floor(hash(i, 113) * 3);
+      const kind = Math.floor(hash(i, 113) * 4);
       add(x, top, bw, bh, NAVY, 1);
       add(x, top, 1, bh, '#14306a', 1);
       if (kind === 1) add(x + 1, top - 2, bw - 3, 2, NAVY, 1);
       if (kind === 2) {
         add(x + bw - 2, top - 5, 1, 5, NAVY, 1);
         if (Math.floor(t / 600 + i) % 2) add(x + bw - 2, top - 6, 1, 1, RED, 1);
+      }
+      if (kind === 3) { // a water tank on legs
+        add(x + 1, top - 3, 3, 2, '#0e2250', 1);
+        add(x + 1, top - 1, 1, 1, '#0e2250', 1);
+        add(x + 3, top - 1, 1, 1, '#0e2250', 1);
       }
       for (let y = top + 2; y < FLOOR - 1; y += 2) {
         for (let wx = x + 2; wx < x + bw - 1; wx += 2) {
@@ -447,40 +463,105 @@ const Ghost = (() => {
         add(x + 2, top + 2, bw - 4, 3, sc, on ? 0.95 : 0.3);
         for (let px = x + 2; px < x + bw - 2; px++) if (hash(i * 30 + px, 119) < 0.5) add(px, top + 3, 1, 1, NAVY, 1);
       }
+      const tall = bh >= 8 && hash(i, 121) < 0.3;
+      if (tall) { // a vertical neon sign of glyphs on the building's edge
+        const sc = [Y, C, MAG][Math.floor(hash(i, 122) * 3)];
+        const on = Math.floor(t / (500 + hash(i, 123) * 700)) % 9 !== 0;
+        const len = Math.min(bh - 2, 6 + Math.floor(hash(i, 124) * 5));
+        add(x + bw, top + 1, 2, len, NAVY, 1);
+        for (let k = 0; k < len; k++) {
+          for (let c = 0; c < 2; c++) if (hash(i * 90 + k * 2 + c, 125) < 0.65) add(x + bw + c, top + 1 + k, 1, 1, sc, on ? 0.95 : 0.3);
+        }
+        glow.push([x + bw, sc]);
+      }
       add(x, FLOOR - 1, bw, 1, neon, 0.3); // the shop fronts
-      x += bw + (hash(i, 120) < 0.3 ? 1 : 0);
+      x += bw + (tall ? 2 : hash(i, 120) < 0.3 ? 1 : 0);
     }
-    // The megatower with its logo and a beacon.
-    const tx = Math.floor(w * 0.16);
-    add(tx, 6, 13, FLOOR - 6, '#0a1c44', 1);
-    add(tx + 2, 3, 9, 3, '#0a1c44', 1);
-    add(tx + 5, 0, 3, 3, '#0a1c44', 1);
-    add(tx, 6, 1, FLOOR - 6, B, 0.6);
-    add(tx + 12, 6, 1, FLOOR - 6, C, 0.6);
-    for (let y = 17; y < FLOOR - 1; y += 3) add(tx + 2, y, 9, 1, y % 2 ? C : B, 0.28 + 0.12 * Math.sin(t / 700 + y));
-    add(tx + 3, 8, 7, 6, Y, 0.95);
-    art(['...#...', '..#.#..', '.#...#.', '#######'], tx + 3, 9, '#0a1c44', 1);
-    if (Math.floor(t / 700) % 2) add(tx + 6, 0, 1, 1, Y, 1);
-    glow.push([tx + 12, C]);
-    // Two lanes of flying cars: a headlight, a body and a trail.
+    // The twin corporate tower with its skybridge, emblems and blinking aircraft lights.
+    const tx = Math.floor(w * 0.1);
+    for (const [bx, top] of [[tx, 1], [tx + 12, 4]]) {
+      add(bx, top, 8, FLOOR - top, '#0a1c44', 1);
+      add(bx + 1, top - 2, 6, 2, '#0a1c44', 1);
+      add(bx + 3, top - 5, 2, 3, '#0a1c44', 1);
+      add(bx, top, 1, FLOOR - top, B, 0.55);
+      add(bx + 7, top, 1, FLOOR - top, C, 0.55);
+      for (let y = top + 3; y < FLOOR - 1; y += 2) add(bx + 1, y, 6, 1, hash(bx + y, 126) < 0.5 ? C : B, 0.2 + 0.1 * Math.sin(t / 700 + y));
+      if (Math.floor(t / 700 + bx) % 2) add(bx + 3, top - 5, 1, 1, RED, 1);
+    }
+    add(tx + 8, 15, 4, 2, '#0a1c44', 1);
+    add(tx + 8, 15, 4, 1, Y, 0.7);
+    add(tx + 2, 8, 4, 4, Y, 0.95);
+    add(tx + 3, 9, 2, 2, '#0a1c44', 1);
+    glow.push([tx + 7, C], [tx + 19, C]);
+    // Power cables sagging between the towers, with a lamp in the middle.
+    for (const [c0, c1, cy, sag] of [[0.22, 0.5, 10, 3], [0.55, 0.96, 8, 4]]) {
+      const x0 = Math.floor(w * c0);
+      const x1 = Math.floor(w * c1);
+      for (let x = x0; x < x1; x++) {
+        const u = (x - x0) / (x1 - x0);
+        add(x, cy + Math.round(sag * 4 * u * (1 - u)), 1, 1, '#06102b', 0.95);
+      }
+      add(Math.floor((x0 + x1) / 2), cy + sag + 1, 1, 1, Math.floor(t / 900 + c0 * 9) % 2 ? Y : C, 0.9);
+    }
+    // The hologram dancer, flickering with scanlines.
+    const hx = Math.floor(w * 0.34);
+    const frame = HOLO[Math.floor(t / 650) % 2];
+    add(hx - 2, 11, 9, 12, C, 0.06);
+    frame.forEach((row, j) => {
+      if ((j + Math.floor(t / 110)) % 5 !== 0) art([row], hx, 12 + j, C, 0.7 + 0.15 * Math.sin(t / 90));
+    });
+    // Flying cars in two lanes and a drone with a red eye and a beam.
     const car = (x, y, dir, body) => {
-      add(x, y, 6, 1, body, 1);
-      add(x + 1, y - 1, 3, 1, body, 1);
-      add(dir > 0 ? x + 5 : x, y, 1, 1, Y, 1);
-      add(x + 1, y + 1, 4, 1, C, 0.5);
-      for (let k = 1; k <= 8; k++) add(dir > 0 ? x - k : x + 5 + k, y, 1, 1, dir > 0 ? C : Y, 0.6 * (1 - k / 9));
+      add(x, y, 7, 1, body, 1);
+      add(x + 1, y - 1, 4, 1, body, 1);
+      add(dir > 0 ? x + 6 : x, y, 1, 1, Y, 1);
+      add(x + 1, y + 1, 5, 1, C, 0.5);
+      for (let k = 1; k <= 8; k++) add(dir > 0 ? x - k : x + 6 + k, y, 1, 1, dir > 0 ? C : AMBER, 0.6 * (1 - k / 9));
     };
     car(drift(45, 14, 0.15), 8, 1, '#c9e8f5');
-    car(w - 6 - drift(70, 14, 0.6), 13, -1, '#e8f6ff');
-    for (let k = 0; k < 14; k++) { // rain
+    car(w - 7 - drift(70, 14, 0.6), 13, -1, '#e8f6ff');
+    const dx = drift(95, 8, 0.4);
+    const dy = 5 + Math.round(Math.sin(t / 700));
+    add(dx, dy, 3, 1, '#c9e8f5', 1);
+    add(dx + 1, dy - 1, 1, 1, '#c9e8f5', 1);
+    add(dx, dy - 1, 1, 1, B, 0.8);
+    add(dx + 2, dy - 1, 1, 1, B, 0.8);
+    add(dx + 1, dy + 1, 1, 1, Math.floor(t / 300) % 2 ? RED : MAG, 1);
+    add(dx + 1, dy + 2, 1, 6, C, 0.12);
+    // Rain.
+    for (let k = 0; k < 14; k++) {
       const p = (t / (600 + hash(k, 130) * 300) + hash(k, 131)) % 1;
       add(Math.floor(hash(k, 132) * w) - Math.floor(p * 3), Math.floor(p * (FLOOR + 2)) - 2, 1, 2, B, 0.4);
     }
-    // The wet street gives the neon back.
+    // A glitch every few seconds: bands of cyan, yellow and magenta slide over the picture.
+    if (t % 6400 < 220) {
+      const g = Math.floor(t / 6400);
+      const gy = 8 + Math.floor(hash(g, 170) * 16);
+      const gx = Math.floor(hash(g, 171) * w * 0.6);
+      add(0, gy, w, 2, C, 0.14);
+      add(gx, gy, 30, 1, Y, 0.6);
+      add(gx + 3, gy + 1, 22, 1, MAG, 0.5);
+      add(gx - 4, gy + 2, 14, 1, C, 0.5);
+    }
+    // The street: wet, with a vending machine, a street lamp, steam from the vents and neon looking back up.
     add(0, FLOOR, w, 3, '#050a1c', 1);
     add(0, FLOOR, w, 1, C, 0.4);
     for (const [gx, gc] of glow) add(gx, FLOOR + 1, 1, 2, gc, 0.45);
     for (let k = 0; k < 6; k++) add(Math.floor(hash(k, 140) * w), FLOOR + 1 + (k % 2), 4, 1, k % 2 ? Y : C, 0.12 + 0.12 * Math.sin(t / 500 + k));
+    for (let x = 2; x < w; x += 9) add(x, FLOOR + 2, 3, 1, Y, 0.3);
+    const vx = Math.floor(w * 0.3);
+    add(vx, 23, 5, 5, '#0d1b3d', 1);
+    add(vx + 1, 24, 3, 2, C, 0.9);
+    add(vx + 1, 27, 3, 1, Y, 0.8);
+    const lx = Math.floor(w * 0.9);
+    add(lx, 20, 1, 8, '#16306a', 1);
+    add(lx - 2, 19, 3, 1, '#16306a', 1);
+    add(lx - 2, 20, 2, 1, Y, 0.95);
+    for (let r = 0; r < 6; r++) add(lx - 2 - r, 21 + r, 2 + r * 2, 1, Y, 0.07);
+    for (let k = 0; k < 3; k++) {
+      const p = (t / 2200 + k / 3) % 1;
+      add(Math.floor(w * 0.55) + Math.round(Math.sin(p * 5 + k)), FLOOR - 1 - Math.floor(p * 8), 2, 1, '#9fb7d4', (1 - p) * 0.25);
+    }
   }
 
   // Paper: warm and calm for the eyes. A peach morning, a low sun, soft hills, clouds, seeds and leaves drifting by.
