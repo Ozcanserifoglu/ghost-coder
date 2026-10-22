@@ -148,6 +148,27 @@
           "default": "claude-sonnet-5-5",
           "description": "Claude model to use (API model name). Only for the Ctrl+Alt+G / API-key mode."
         },
+        "ghostCoder.effort": {
+          "type": "string",
+          "enum": [
+            "",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "enumDescriptions": [
+            "Automatic: the model's own default",
+            "Quick and cheap",
+            "Balanced",
+            "Thorough",
+            "Very thorough",
+            "The most thorough (slowest, most expensive)"
+          ],
+          "default": "",
+          "description": "How much effort the model puts into the plan (API-key mode). Only models that support it take it; the panel offers the levels of the model you picked."
+        },
         "ghostCoder.maxTokens": {
           "type": "number",
           "default": 8000,

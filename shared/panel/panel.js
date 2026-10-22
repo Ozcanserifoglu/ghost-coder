@@ -54,6 +54,13 @@ const STRINGS = {
   alwaysOnTop: 'Keep the widget above other apps',
   recallMode: 'Recall mode: hints fade each time you start a recent plan again',
   why: 'Why this step?',
+  model: 'Model',
+  modelNeedsKey: 'Add your API key to choose',
+  modelsLoading: 'Loading…',
+  modelsFailed: (m) => `Couldn't load: ${m}`,
+  modelHelp: 'For Generate plan with your API key. Agents like Claude Code use their own model.',
+  effortAuto: 'Automatic effort',
+  effortNames: { low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Max effort' },
   whyMore: 'More',
   whyLess: 'Less',
   recallRun: (n) => `Recall · run ${n}`,
@@ -134,6 +141,10 @@ const host = (() => {
 /* --------------------------------------------------------------- state ---- */
 
 let hostInfo = { name: '', mcp: null, hasApiKey: false, disableConflicting: true, features: {} };
+let modelList = null; // the "models" message: [{ id, name, efforts }], null until it arrives
+let modelsError = '';
+let modelsAsked = false;
+let modelSig = '';
 let state = { phase: 'idle', steps: [], stepIdx: 0, ghostMode: 'line', progress: 0, error: false, wrongPlace: false };
 // detailsOpen: null until the user toggles it (then open by default only in a docked view, where there is room).
 const ui = Object.assign({ settingsOpen: false, hideCode: false, detailsOpen: null, task: '' }, host.getState());
@@ -292,6 +303,11 @@ root.innerHTML = `
         <div class="keyrow">
           <input type="password" id="apiKey" placeholder="${esc(STRINGS.keyPlaceholder)}" autocomplete="off" spellcheck="false">
           <button class="link" data-a="saveKey">${esc(STRINGS.save)}</button>
+        </div>
+        <div id="modelBox" hidden>
+          <div class="row"><span class="label">${esc(STRINGS.model)}</span><span class="dim" id="modelState" style="font-size:9px"></span></div>
+          <div class="pickrow"><select id="selModel"></select><select id="selEffort"></select></div>
+          <div class="agents-help">${esc(STRINGS.modelHelp)}</div>
         </div>
         <span class="label">${esc(STRINGS.editorSection)}</span>
         <label class="check"><input type="checkbox" id="chkConflicting"><span>${esc(STRINGS.conflicting)}</span></label>
@@ -690,6 +706,30 @@ function stepBody(cur) {
 }
 
 /* Everything outside the session section: updated in place so typing in the task box is never disturbed. */
+/** Settings → Editor: the model Generate plan asks, and its effort (hosts that call the API themselves send "model"). */
+function renderModels() {
+  const has = typeof hostInfo.model === 'string';
+  $('modelBox').hidden = !has;
+  if (!has) return;
+  if (!hostInfo.hasApiKey) { modelsAsked = false; modelList = null; modelsError = ''; }
+  else if (!modelsAsked) { modelsAsked = true; host.post({ type: 'listModels' }); }
+  const cur = hostInfo.model;
+  const eff = hostInfo.effort || '';
+  const list = modelList || [];
+  const models = list.some((x) => x.id === cur) ? list : [{ id: cur, name: cur, efforts: [] }].concat(list);
+  const levels = (models.find((x) => x.id === cur) || {}).efforts || [];
+  const sig = JSON.stringify([cur, eff, models, !!hostInfo.hasApiKey, modelsError, modelList === null]);
+  if (sig === modelSig) return; // an open drop-down stays open while other messages arrive
+  modelSig = sig;
+  $('selModel').innerHTML = models.map((x) => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  $('selModel').disabled = !modelList || !modelList.length;
+  $('selEffort').innerHTML = ['', ...levels, ...(eff && !levels.includes(eff) ? [eff] : [])]
+    .map((l) => `<option value="${esc(l)}"${l === eff ? ' selected' : ''}>${esc(l ? STRINGS.effortNames[l] || l : STRINGS.effortAuto)}</option>`).join('');
+  $('selEffort').disabled = !levels.length;
+  $('modelState').textContent = !hostInfo.hasApiKey ? STRINGS.modelNeedsKey
+    : modelsError ? STRINGS.modelsFailed(modelsError) : modelList === null ? STRINGS.modelsLoading : '';
+}
+
 function renderChrome() {
   const s = state;
   const cur = s.steps[s.stepIdx];
@@ -747,6 +787,7 @@ function renderChrome() {
   $('rowOnTop').hidden = typeof hostInfo.alwaysOnTop !== 'boolean';
   $('chkOnTop').checked = !!hostInfo.alwaysOnTop;
   $('keyState').textContent = hostInfo.hasApiKey ? STRINGS.keySet : STRINGS.keyNotSet;
+  renderModels();
   $('mcp').textContent = hostInfo.mcp ? STRINGS.mcp(hostInfo.mcp) : STRINGS.mcpOff;
   $('hintMode').textContent = active ? `hint · ${STRINGS.hintShort[s.ghostMode] || ''}` : taskVisible && !page ? STRINGS.ctrlEnter : '';
 
@@ -888,6 +929,20 @@ document.addEventListener('click', (e) => {
 });
 
 $('chkConflicting').addEventListener('change', (e) => host.post({ type: 'setDisableConflicting', value: e.target.checked }));
+$('selModel').addEventListener('change', (e) => {
+  const id = e.target.value;
+  const picked = (modelList || []).find((x) => x.id === id);
+  let effort = hostInfo.effort || '';
+  host.post({ type: 'setModel', id });
+  if (effort && !(picked && picked.efforts.includes(effort))) { effort = ''; host.post({ type: 'setEffort', value: '' }); } // the new model does not take it
+  hostInfo = Object.assign({}, hostInfo, { model: id, effort });
+  renderModels();
+});
+$('selEffort').addEventListener('change', (e) => {
+  host.post({ type: 'setEffort', value: e.target.value });
+  hostInfo = Object.assign({}, hostInfo, { effort: e.target.value });
+  renderModels();
+});
 $('chkRecall').addEventListener('change', (e) => host.post({ type: 'setRecallMode', value: e.target.checked }));
 $('chkStartup').addEventListener('change', (e) => host.post({ type: 'setOpenOnStartup', value: e.target.checked }));
 $('chkOnTop').addEventListener('change', (e) => host.post({ type: 'setAlwaysOnTop', value: e.target.checked }));
@@ -913,6 +968,17 @@ host.listen((m) => {
       hostInfo = Object.assign({}, hostInfo, m);
       if (hostInfo.features && hostInfo.features.window) enterWindowMode();
       else if (hostInfo.features && hostInfo.features.compact) enterCompactMode(true);
+      renderChrome();
+      break;
+    case 'models':
+      modelList = Array.isArray(m.models)
+        ? m.models.filter((x) => x && typeof x.id === 'string').map((x) => ({
+          id: x.id,
+          name: typeof x.name === 'string' && x.name ? x.name : x.id,
+          efforts: Array.isArray(x.efforts) ? x.efforts.filter((e) => typeof e === 'string') : [],
+        }))
+        : [];
+      modelsError = typeof m.error === 'string' ? m.error : '';
       renderChrome();
       break;
     case 'state':

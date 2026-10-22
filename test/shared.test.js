@@ -128,6 +128,10 @@ for (const c of st.parse) {
     }
   }
 
+  // ---------- The model picker (GET /v1/models) ----------
+  const L = require('../src/llm');
+  for (const c of cases('models').parse) assert.deepStrictEqual(L.parseModels(c.body), c.expect, c.name);
+
   // ---------- Recent plans (history.json) ----------
   const H = require('../src/history');
   const hc = cases('history');

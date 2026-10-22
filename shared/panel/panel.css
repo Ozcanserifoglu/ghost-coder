@@ -431,6 +431,13 @@ textarea::placeholder, input::placeholder { color: var(--dim); }
 .skin-card.own { justify-content: center; border-style: dashed; background: transparent; }
 .skin-card.own b { font-size: 20px; font-weight: 300; line-height: 1; color: var(--muted); }
 .keyrow { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+#modelBox { margin-top: 10px; }
+.pickrow { display: flex; gap: 6px; margin-top: 4px; }
+.pickrow select { flex: 1; min-width: 0; background: var(--inset); color: var(--text); border: 1px solid var(--edge); border-radius: 6px;
+  padding: 5px 6px; font: inherit; font-size: 11px; outline: none; }
+.pickrow select:focus { border-color: var(--accent); }
+.pickrow select:disabled { opacity: .55; }
+.pickrow select option { background: var(--card); color: var(--text); }
 
 /* Coding agents */
 .agents { margin: 6px 0 4px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; }

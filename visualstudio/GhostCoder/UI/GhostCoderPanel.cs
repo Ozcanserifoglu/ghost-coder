@@ -13,6 +13,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using GhostCoder.Core.Agents;
 using GhostCoder.Core.Models;
+using GhostCoder.Core.Planning;
 using GhostCoder.Core.Session;
 using GhostCoder.Core.Skins;
 using GhostCoder.Core.Stats;
@@ -238,6 +239,8 @@ namespace GhostCoder.UI
                 ["disableConflicting"] = _package?.DisableConflictingFeatures ?? true,
                 ["openOnStartup"] = _package?.OpenOnStartup ?? true,
                 ["recallMode"] = _package?.RecallMode ?? false,
+                ["model"] = _package?.Model ?? LlmClient.DefaultModel,
+                ["effort"] = _package?.Effort ?? string.Empty,
                 ["ghostMode"] = (_package?.ActiveSession?.GhostMode ?? GhostMode.Line).ToString().ToLowerInvariant(),
                 ["features"] = new JObject { ["reveal"] = false, ["window"] = _windowMode },
                 ["version"] = ExtensionVersion.Value
@@ -453,6 +456,29 @@ namespace GhostCoder.UI
                 await package.JoinableTaskFactory.SwitchToMainThreadAsync();
                 if (problem != null) Post(new JObject { ["type"] = "error", ["message"] = problem });
             }).FileAndForget("GhostCoder/PanelReplay");
+        }
+
+        /// <summary>The models the API key can use, for the model picker (PROTOCOL.md, "models").</summary>
+        private void PostModels()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var package = _package;
+            if (package == null || !_ready) return;
+            package.JoinableTaskFactory.RunAsync(async () =>
+            {
+                var message = new JObject { ["type"] = "models" };
+                try
+                {
+                    message["models"] = await package.ListModelsAsync(System.Threading.CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || ex is System.Net.Http.HttpRequestException || ex is JsonException || ex is System.Threading.Tasks.TaskCanceledException)
+                {
+                    message["models"] = new JArray();
+                    message["error"] = ex.Message.Length > 200 ? ex.Message.Substring(0, 200) : ex.Message;
+                }
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(message);
+            }).FileAndForget("GhostCoder/PanelModels");
         }
 
         /// <summary>The connected agents' plan limits: the last answer right away, a new one when it is old (or forced).</summary>
@@ -695,6 +721,15 @@ namespace GhostCoder.UI
                     if (message["mode"]?.Type == JTokenType.String
                         && Enum.TryParse((string)message["mode"]!, true, out GhostMode ghostMode) && Enum.IsDefined(typeof(GhostMode), ghostMode))
                         _package?.SetGhostMode(ghostMode);
+                    break;
+                case "listModels":
+                    PostModels();
+                    break;
+                case "setModel":
+                    if (message["id"]?.Type == JTokenType.String) _package?.SetModel((string)message["id"]!);
+                    break;
+                case "setEffort":
+                    if (message["value"]?.Type == JTokenType.String) _package?.SetEffort((string)message["value"]!);
                     break;
                 case "setRecallMode":
                     if (message["value"]?.Type == JTokenType.Boolean) _package?.SetRecallMode((bool)message["value"]!);

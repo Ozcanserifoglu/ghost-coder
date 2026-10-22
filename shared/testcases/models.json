@@ -1,0 +1,36 @@
+{
+  "_comment": "The models of GET /v1/models (what the panel's model picker shows). Both editors run these (test/shared.test.js, SharedCaseTests.cs). expect: [{ id, name, efforts }]; efforts are the supported effort levels, in this order: low, medium, high, xhigh, max.",
+  "parse": [
+    {
+      "name": "the API's order is kept; efforts are the supported levels",
+      "body": {
+        "data": [
+          { "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "capabilities": { "effort": { "supported": true, "low": { "supported": true }, "medium": { "supported": true }, "high": { "supported": true }, "xhigh": { "supported": true }, "max": { "supported": true } } } },
+          { "id": "claude-haiku-4-5", "display_name": "Claude Haiku 4.5", "capabilities": { "effort": { "supported": false } } }
+        ],
+        "has_more": false
+      },
+      "expect": [
+        { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"] },
+        { "id": "claude-haiku-4-5", "name": "Claude Haiku 4.5", "efforts": [] }
+      ]
+    },
+    {
+      "name": "only some levels",
+      "body": { "data": [{ "id": "claude-opus-4-5", "display_name": "Claude Opus 4.5", "capabilities": { "effort": { "supported": true, "low": { "supported": true }, "medium": { "supported": true }, "high": { "supported": true }, "xhigh": { "supported": false } } } }] },
+      "expect": [{ "id": "claude-opus-4-5", "name": "Claude Opus 4.5", "efforts": ["low", "medium", "high"] }]
+    },
+    {
+      "name": "no capabilities and no display name: the id is the name",
+      "body": { "data": [{ "id": "claude-x" }] },
+      "expect": [{ "id": "claude-x", "name": "claude-x", "efforts": [] }]
+    },
+    {
+      "name": "other ids, bad entries and duplicates are dropped",
+      "body": { "data": [null, 5, { "id": "gpt-4" }, { "id": "claude-a", "display_name": "A" }, { "id": "claude-a", "display_name": "again" }, {}, { "id": 7 }] },
+      "expect": [{ "id": "claude-a", "name": "A", "efforts": [] }]
+    },
+    { "name": "an error body", "body": { "error": { "message": "nope" } }, "expect": [] },
+    { "name": "not an object", "body": null, "expect": [] }
+  ]
+}

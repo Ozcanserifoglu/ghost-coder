@@ -59,6 +59,8 @@ namespace GhostCoder
         private const string AlwaysOnTopProperty = "PanelAlwaysOnTop";
         private const string GhostModeProperty = "GhostMode";
         private const string RecallModeProperty = "RecallMode";
+        private const string ModelProperty = "ApiModel";
+        private const string EffortProperty = "ApiEffort";
 
         private static readonly string[] ExcludedDirectories = { ".git", ".vs", "bin", "obj", "node_modules", "packages", "TestResults" };
         private const int MaxProjectFiles = 400;
@@ -84,6 +86,12 @@ namespace GhostCoder
 
         /// <summary>Recall mode: a plan started again gets fewer hints with every run (off by default).</summary>
         public bool RecallMode { get; private set; }
+
+        /// <summary>The model Generate plan asks (API-key mode); the panel's picker changes it.</summary>
+        public string Model { get; private set; } = LlmClient.DefaultModel;
+
+        /// <summary>The effort level for it, or empty: the model's own default.</summary>
+        public string Effort { get; private set; } = string.Empty;
 
         /// <summary>The hint mode the user chose (a recall run may show less while it lasts).</summary>
         private GhostMode _chosenGhostMode = GhostMode.Line;
@@ -120,6 +128,10 @@ namespace GhostCoder
             OpenOnStartup = _settings.GetBoolean(SettingsCollection, OpenOnStartupProperty, true);
             AlwaysOnTop = _settings.GetBoolean(SettingsCollection, AlwaysOnTopProperty, false);
             RecallMode = _settings.GetBoolean(SettingsCollection, RecallModeProperty, false);
+            string model = _settings.GetString(SettingsCollection, ModelProperty, LlmClient.DefaultModel);
+            Model = IsModelId(model) ? model : LlmClient.DefaultModel;
+            string effort = _settings.GetString(SettingsCollection, EffortProperty, string.Empty);
+            Effort = ModelCatalog.Efforts.Contains(effort) ? effort : string.Empty;
 
             _dte = await GetServiceAsync(typeof(DTE)) as DTE2;
             var componentModel = await GetServiceAsync(typeof(SComponentModel)) as IComponentModel;
@@ -238,6 +250,36 @@ namespace GhostCoder
             _settings?.SetString(SettingsCollection, GhostModeProperty, mode.ToString());
             ActiveSession?.SetGhostMode(mode);
             SettingsChanged?.Invoke();
+        }
+
+        private static bool IsModelId(string? id) => id != null && System.Text.RegularExpressions.Regex.IsMatch(id, "^[A-Za-z0-9._-]{1,80}$");
+
+        public void SetModel(string id)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (!IsModelId(id)) return;
+            Model = id;
+            _settings?.SetString(SettingsCollection, ModelProperty, id);
+            SettingsChanged?.Invoke();
+        }
+
+        /// <summary>An effort level, or empty for the model's own default; anything else is ignored.</summary>
+        public void SetEffort(string value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (value.Length > 0 && !ModelCatalog.Efforts.Contains(value)) return;
+            Effort = value;
+            _settings?.SetString(SettingsCollection, EffortProperty, value);
+            SettingsChanged?.Invoke();
+        }
+
+        /// <summary>The models the API key can use (the panel's model picker); empty without a key.</summary>
+        public async Task<JArray> ListModelsAsync(CancellationToken cancellationToken)
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            string? apiKey = LoadApiKey();
+            await TaskScheduler.Default;
+            return string.IsNullOrEmpty(apiKey) ? new JArray() : await ModelCatalog.ListAsync(apiKey!, cancellationToken).ConfigureAwait(false);
         }
 
         public void SetRecallMode(bool value)
@@ -360,7 +402,7 @@ namespace GhostCoder
             Plan plan;
             try
             {
-                plan = await new LlmClient().GeneratePlanAsync(apiKey!, userMessage, cancellationToken: cancellationToken);
+                plan = await new LlmClient().GeneratePlanAsync(apiKey!, userMessage, model: Model, effort: Effort, cancellationToken: cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

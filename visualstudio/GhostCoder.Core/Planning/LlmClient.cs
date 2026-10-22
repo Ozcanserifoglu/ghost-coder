@@ -18,10 +18,16 @@ namespace GhostCoder.Core.Planning
     /// </summary>
     public class LlmClient
     {
-        public const string DefaultModel = "claude-opus-5-5";
+        // The same default as the VS Code extension (ghostCoder.model); the panel lets the user pick another one.
+        public const string DefaultModel = "claude-sonnet-5-5";
+
+        // The models that take the server-side fallback (a safety classifier declined: the API re-serves the request).
+        private static readonly string[] FallbackModels = { "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5" };
 
         // Thinking is always on for this model, so a plan can take minutes; HttpClient's 100 s default is too short.
         private static readonly HttpClient HttpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+
+        internal static HttpClient Http => HttpClient;
 
         // Shared with the VS Code extension: shared/prompts (see PromptTemplates).
         public static string SystemPrompt(string language = "English") => PromptTemplates.SystemPrompt(language);
@@ -103,8 +109,10 @@ namespace GhostCoder.Core.Planning
             string model = DefaultModel,
             int maxTokens = 16000,
             string language = "English",
+            string? effort = null,
             CancellationToken cancellationToken = default)
         {
+            bool fallback = FallbackModels.Contains(model);
             var payload = new JObject
             {
                 ["model"] = model,
@@ -114,9 +122,10 @@ namespace GhostCoder.Core.Planning
                 {
                     new JObject { ["role"] = "user", ["content"] = prompt }
                 },
-                // If a safety classifier declines, let the API re-serve the request on a suitable model.
-                ["fallbacks"] = "default"
             };
+            if (!string.IsNullOrEmpty(effort) && ModelCatalog.Efforts.Contains(effort)) payload["output_config"] = new JObject { ["effort"] = effort };
+            // If a safety classifier declines, let the API re-serve the request on a suitable model.
+            if (fallback) payload["fallbacks"] = "default";
 
             using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages")
             {
@@ -124,7 +133,7 @@ namespace GhostCoder.Core.Planning
             };
             request.Headers.Add("x-api-key", apiKey);
             request.Headers.Add("anthropic-version", "2023-06-01");
-            request.Headers.Add("anthropic-beta", "server-side-fallback-2026-07-01");
+            if (fallback) request.Headers.Add("anthropic-beta", "server-side-fallback-2026-07-01");
 
             using var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             string responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);

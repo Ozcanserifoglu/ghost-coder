@@ -398,6 +398,13 @@ namespace GhostCoder.Tests
         }
 
         [TestMethod]
+        public void Models()
+        {
+            var root = JObject.Parse(File.ReadAllText(SharedPath("testcases", "models.json")));
+            foreach (var c in root["parse"]!) AssertJson(c["expect"]!, ModelCatalog.Parse(c["body"]), (string)c["name"]!);
+        }
+
+        [TestMethod]
         public void History()
         {
             var root = JObject.Parse(File.ReadAllText(SharedPath("testcases", "history.json")));

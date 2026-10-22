@@ -52,7 +52,10 @@ Task:
 ${prompt}`;
 }
 
-async function callClaude({ apiKey, model, maxTokens, system, user, signal }) {
+// Effort levels of the Messages API (output_config.effort); a model supports some of them (see parseModels).
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+async function callClaude({ apiKey, model, maxTokens, system, user, signal, effort }) {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     signal,
@@ -66,6 +69,7 @@ async function callClaude({ apiKey, model, maxTokens, system, user, signal }) {
       max_tokens: maxTokens,
       system,
       messages: [{ role: 'user', content: user }],
+      ...(EFFORTS.includes(effort) ? { output_config: { effort } } : {}),
     }),
   });
   const body = await res.text();
@@ -76,6 +80,49 @@ async function callClaude({ apiKey, model, maxTokens, system, user, signal }) {
   }
   const data = JSON.parse(body);
   return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+}
+
+/**
+ * The models of a GET /v1/models page (shared/testcases/models.json): [{ id, name, efforts }], efforts = the effort
+ * levels the model supports (none: it takes no effort setting). Only Claude models; the API's order (newest first).
+ */
+function parseModels(body) {
+  const seen = new Set();
+  const models = [];
+  for (const m of body && Array.isArray(body.data) ? body.data : []) {
+    if (!m || typeof m.id !== 'string' || !m.id.startsWith('claude-') || seen.has(m.id)) continue;
+    seen.add(m.id);
+    const eff = m.capabilities && m.capabilities.effort;
+    models.push({
+      id: m.id,
+      name: typeof m.display_name === 'string' && m.display_name ? m.display_name : m.id,
+      efforts: eff && eff.supported === true ? EFFORTS.filter((level) => eff[level] && eff[level].supported === true) : [],
+    });
+  }
+  return models;
+}
+
+/** The models this API key can use (the panel's model picker). */
+async function listModels({ apiKey, signal }) {
+  const models = [];
+  let after = '';
+  for (let page = 0; page < 5; page++) { // one page of 1000 holds them all; the loop only guards against a long list
+    const res = await fetch(`https://api.anthropic.com/v1/models?limit=1000${after ? `&after_id=${encodeURIComponent(after)}` : ''}`, {
+      signal,
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = text;
+      try { msg = JSON.parse(text).error.message; } catch (_) { /* use the raw text */ }
+      throw new Error(`API error (${res.status}): ${msg}`);
+    }
+    const body = JSON.parse(text);
+    models.push(...parseModels(body));
+    if (!body.has_more || typeof body.last_id !== 'string') break;
+    after = body.last_id;
+  }
+  return models;
 }
 
 const KINDS = ['type', 'delete_code', 'create_file', 'delete_file'];
@@ -116,4 +163,4 @@ function normalizePlan(input) {
   return plan;
 }
 
-module.exports = { SYSTEM_PROMPT, planRules, renderPrompt, buildUserMessage, callClaude, parsePlan, normalizePlan };
+module.exports = { SYSTEM_PROMPT, planRules, renderPrompt, buildUserMessage, callClaude, parsePlan, normalizePlan, EFFORTS, parseModels, listModels };

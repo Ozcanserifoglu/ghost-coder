@@ -71,6 +71,8 @@ Every plan from the agent is first checked against your real files (does the cod
 
 `Ctrl+Alt+G` (Mac: `Cmd+Alt+G`) → describe what you want. The first time, it asks for an Anthropic API key (console.anthropic.com). This mode also works in plain VS Code.
 
+In the panel (settings → Editor) you pick the **model** from the models your key can use and, for the models that support it, the **effort** (low to max). Automatic effort uses the model's own default. Agents such as Claude Code use their own model, this only applies to Generate plan.
+
 ## Shortcuts
 
 | Shortcut | Action |

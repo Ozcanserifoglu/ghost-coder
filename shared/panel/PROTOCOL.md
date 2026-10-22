@@ -32,6 +32,22 @@ the window behaviour. `features.window` implies it.
 (settings → Editor) for each one it receives and answers with `setOpenOnStartup` / `setAlwaysOnTop` /
 `setRecallMode`. `recallMode` (off by default): a recent plan started again gets fewer hints with every run.
 
+`model` / `effort` — sent only by hosts that call the API themselves (Generate plan with the user's API key): the model
+it asks and the effort level for it (`low`, `medium`, `high`, `xhigh`, `max`; empty: the model's own default). The panel
+then shows a model picker and an effort picker in settings → Editor, asks for the models with `listModels` once it
+has an API key, and answers a choice with `setModel` / `setEffort`.
+
+### `models` — the answer to `listModels`: the models the API key can use
+
+```jsonc
+{ "type": "models",
+  "models": [ { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"] } ],
+  "error": "…" }          // optional: why the list could not be loaded (models is then empty)
+```
+
+`efforts` are the effort levels the model supports, lowest first; none: the model takes no effort setting (the picker
+is disabled). Both editors build the list from `GET /v1/models` the same way (`shared/testcases/models.json`).
+
 ### `state` — after `ready` and on every change of the session
 ```json
 {
@@ -187,6 +203,9 @@ rules in `shared/testcases/history.json`).
 | `saveApiKey` | `key` | Store the API key (empty string removes it). |
 | `setDisableConflicting` | `value` | Turn the conflicting-features switch on or off. |
 | `setRecallMode` | `value` | Recall mode on or off (only if the host sent `recallMode`). |
+| `listModels` | | Ask for the models of the API key (only if the host sent `model`); answered with `models`. |
+| `setModel` | `id` | The model Generate plan asks. When the new model does not take the current effort the panel also sends `setEffort` with an empty value. |
+| `setEffort` | `value` | The effort level, or empty for the model's own default. |
 | `setOpenOnStartup` | `value` | Open the panel when the editor starts, or not (only if the host sent `openOnStartup`). |
 | `setAlwaysOnTop` | `value` | Keep the panel's window above other apps, or only above the editor (only if the host sent `alwaysOnTop`). |
 | `setSkin` | `id` | Save the chosen skin in `~/.ghost-coder/settings.json` (the panel already shows it). |

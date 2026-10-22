@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 const { match, ghostPreview, adjustRegion, stripWs, findLoose, shiftOffset, bracketPairs } = require('./matcher');
-const { SYSTEM_PROMPT, buildUserMessage, callClaude, parsePlan, normalizePlan } = require('./llm');
+const { SYSTEM_PROMPT, buildUserMessage, callClaude, parsePlan, normalizePlan, EFFORTS, listModels } = require('./llm');
 const agent = require('./agent');
 const { StatsTracker, stepCredit, recordSession, loadStats, statsMessage, localDay } = require('./stats');
 const skins = require('./skins');
@@ -324,6 +324,7 @@ async function startCommand(taskFromPanel) {
           apiKey,
           model: cfg.get('model'),
           maxTokens: cfg.get('maxTokens'),
+          effort: cfg.get('effort'),
           system: SYSTEM_PROMPT(cfg.get('explanationLanguage')),
           user: buildUserMessage({
             fileName: relOf(doc.uri),
@@ -1314,6 +1315,13 @@ async function onPanelMessage(m) {
   } else if (m.type === 'setRecallMode' && typeof m.value === 'boolean') {
     await vscode.workspace.getConfiguration('ghostCoder').update('recallMode', m.value, vscode.ConfigurationTarget.Global);
     await postHostInfo();
+  } else if (m.type === 'listModels') await postModels();
+  else if (m.type === 'setModel' && typeof m.id === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(m.id)) {
+    await vscode.workspace.getConfiguration('ghostCoder').update('model', m.id, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
+  } else if (m.type === 'setEffort' && typeof m.value === 'string' && (m.value === '' || EFFORTS.includes(m.value))) {
+    await vscode.workspace.getConfiguration('ghostCoder').update('effort', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
   } else if (m.type === 'setOpenOnStartup' && typeof m.value === 'boolean') {
     await vscode.workspace.getConfiguration('ghostCoder').update('openOnStartup', m.value, vscode.ConfigurationTarget.Global);
     await postHostInfo();
@@ -1327,6 +1335,21 @@ async function onPanelMessage(m) {
     vscode.window.showWarningMessage(`Ghost Coder: ${m.message.slice(0, 300)}`);
   } else if (m.type === 'focusEditor' && session && session.cur && isEditStep(session.cur.kind)) {
     openEditor(session.cur.uri);
+  }
+}
+
+/** The models the API key can use, for the panel's model picker (see shared/panel/PROTOCOL.md, "models"). */
+async function postModels() {
+  if (!panel) return;
+  const apiKey = await storedApiKey();
+  if (!apiKey) {
+    postPanel({ type: 'models', models: [] });
+    return;
+  }
+  try {
+    postPanel({ type: 'models', models: await listModels({ apiKey }) });
+  } catch (err) {
+    postPanel({ type: 'models', models: [], error: String(err.message || err).slice(0, 200) });
   }
 }
 
@@ -1436,6 +1459,8 @@ async function postHostInfo() {
     openOnStartup: vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false,
     recallMode: vscode.workspace.getConfiguration('ghostCoder').get('recallMode') === true,
     ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode') || 'line',
+    model: vscode.workspace.getConfiguration('ghostCoder').get('model') || '',
+    effort: vscode.workspace.getConfiguration('ghostCoder').get('effort') || '',
     features: { reveal: true, compact: true },
     version: ctx.extension ? ctx.extension.packageJSON.version : null,
   });

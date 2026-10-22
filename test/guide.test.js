@@ -4,7 +4,20 @@ const assert = require('assert');
 const M = require('./mock');
 const { docs, commands, decorations, fsFiles, statusItems, lensProviders, floatingViews, executed, DECO } = M;
 
-global.fetch = async () => ({ ok: true, text: async () => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(plan) }] }) });
+const modelRequests = []; // GET /v1/models calls
+let lastBody = null; // the last plan request's body
+const MODELS = { data: [
+  { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', capabilities: { effort: { supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true }, xhigh: { supported: true }, max: { supported: true } } } },
+  { id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5', capabilities: { effort: { supported: false } } },
+] };
+global.fetch = async (url, opts) => {
+  if (String(url).includes('/v1/models')) {
+    modelRequests.push({ url: String(url), headers: opts.headers });
+    return { ok: true, text: async () => JSON.stringify(MODELS) };
+  }
+  lastBody = JSON.parse(opts.body);
+  return { ok: true, text: async () => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(plan) }] }) };
+};
 let plan = null;
 
 const store = new Map();
@@ -94,4 +107,36 @@ Object.assign(DECO, { region: 1, ghost: 2, error: 3, hint: 4, del: 5, nav: 6, gu
   await commands['ghostCoder.openFloating'](); // already there: shows it again, no second one
   assert.strictEqual(floatingViews.length, 1);
   console.log('Floating panel passed ✓');
+
+  // The model picker: the panel asks for the models of the API key, picks a model and an effort.
+  const sideView = M.views['ghostCoder.panel'];
+  await sideView.receive({ type: 'listModels' });
+  assert.strictEqual(modelRequests.length, 1);
+  assert.strictEqual(modelRequests[0].headers['x-api-key'], 'key');
+  const answer = sideView.posted.filter((m) => m.type === 'models').pop();
+  assert.deepStrictEqual(answer.models.map((m) => [m.id, m.efforts.length]), [['claude-opus-5-5', 5], ['claude-haiku-4-5', 0]]);
+  await sideView.receive({ type: 'setModel', id: 'claude-opus-5-5' });
+  await sideView.receive({ type: 'setModel', id: 'not a model!' }); // ignored
+  assert.strictEqual(M.config.model, 'claude-opus-5-5');
+  await sideView.receive({ type: 'setEffort', value: 'low' });
+  await sideView.receive({ type: 'setEffort', value: 'turbo' }); // ignored
+  assert.strictEqual(M.config.effort, 'low');
+  const host = sideView.posted.filter((m) => m.type === 'host').pop();
+  assert.deepStrictEqual([host.model, host.effort], ['claude-opus-5-5', 'low'], 'the host info carries the choice');
+
+  // Generate plan sends the model and the effort; automatic effort sends none.
+  const send = async () => {
+    M.setInputs(['add c']);
+    await commands['ghostCoder.start']();
+    const body = lastBody;
+    await commands['ghostCoder.stop']();
+    return body;
+  };
+  let body = await send();
+  assert.strictEqual(body.model, 'claude-opus-5-5');
+  assert.deepStrictEqual(body.output_config, { effort: 'low' });
+  M.config.effort = '';
+  body = await send();
+  assert.ok(!('output_config' in body), 'automatic effort: nothing sent');
+  console.log('Model picker passed ✓');
 })().catch((err) => { console.error(err); process.exit(1); });
