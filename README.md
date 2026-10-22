@@ -61,7 +61,7 @@ No API key needed: Cursor's own agent (with whichever model you picked) finds th
 2. Ask for what you want as usual: "add a function that sorts this list by date".
 3. The agent reads files and works out the solution as usual, but doesn't touch your files. It sends the plan to Ghost Coder through the `ghost_coder_start` tool (it may ask you to approve the tool call the first time).
 4. The editor opens and the next piece of code shows up as ghost text. You type it.
-5. When you're done, tell the agent "done". It can check the status, run the tests/build, and send a follow-up plan if something needs fixing.
+5. When you're done, tell the agent "done". It can check the status, run the tests or the build, and send another plan if something needs fixing.
 
 Want the agent to work normally (editing files itself)? Click **Ghost Agent** in the status bar to turn agent mode off. Click again to turn it back on. Turning it off also stops a running Ghost session.
 
@@ -71,7 +71,7 @@ Every plan from the agent is first checked against your real files (does the cod
 
 `Ctrl+Alt+G` (Mac: `Cmd+Alt+G`) → describe what you want. The first time, it asks for an Anthropic API key (console.anthropic.com). This mode also works in plain VS Code.
 
-In the panel (settings → Editor) you pick the **model** from the models your key can use and, for the models that support it, the **effort** (low to max). Automatic effort uses the model's own default. Agents such as Claude Code use their own model, this only applies to Generate plan.
+In the panel (settings → Editor) pick the **model** from the ones your key can use. If that model supports effort levels, pick the **effort** too, from low to max. Automatic effort sends nothing, so the model keeps its own default. This only applies to Generate plan: agents such as Claude Code keep using their own model. It works the same in VS Code and in Visual Studio.
 
 ## Shortcuts
 
@@ -89,10 +89,10 @@ Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in t
 
 In VS Code, Cursor and Antigravity Ghost Coder also guides you from the editor itself (turn each part off with `ghostCoder.editorGuide` and `ghostCoder.statusBar`):
 
-- **Status bar**: "Ghost 2/5 ▰▰▱▱▱ · 43%" and the entry turns red on a mistake. Hover it for the step and its explanation, with **Skip**, **Hint**, **Stop** links. Between sessions it is your way into the panel.
-- **Lens above the step**: the step title, **Why?**, **Skip** and the hint mode, right where you type. A small ghost sits in the gutter, and hovering the step's code tells its story.
-- **Floating window**: the button in the panel title (or **Ghost Coder: Open the panel as a floating window**) opens the panel as a tab and moves it to a window of its own, a widget next to your editor.
-- **Match editor** (panel settings → Look): the panel follows your editor's light or dark colours. Pick any other theme and it stays, whatever the editor does.
+- The status bar shows "Ghost 2/5 ▰▰▱▱▱ · 43%" and turns red on a mistake. Hover it for the step, its explanation and links to **Skip**, **Hint** and **Stop**. Between sessions it opens the panel.
+- A lens above the step has its title, **Why?**, **Skip** and the hint mode, right where you type. A small ghost marks the gutter, and hovering the step's code shows its explanation.
+- The button in the panel title (or **Ghost Coder: Open the panel as a floating window**) opens the panel as a tab and moves it to a window of its own, next to your editor.
+- In panel settings → Look, **Match editor** makes the panel follow your editor's light or dark colours. Any other theme you pick stays, whatever the editor does.
 - A wide, short view (the bottom panel) lays the panel out in two columns, and a finished plan ends with a small summary card.
 
 ## Step types: you do all of them
@@ -122,7 +122,7 @@ For `await foo(bar(x), y).then(() => { done(); });`:
 
 If the cursor is in the wrong place, you'll see **◂ step inside (←)** or **▸ move on (→)** next to it. Closing a bracket and then typing outside it without filling it in is marked as an error.
 
-Plain left-to-right typing is always accepted too. To have the ghost suggest left-to-right order, set `ghostCoder.bracketOrder` → `linear`.
+Typing from left to right is always accepted too. To have the ghost suggest that order, set `ghostCoder.bracketOrder` → `linear`.
 
 ## Matching rules
 
@@ -133,12 +133,12 @@ Plain left-to-right typing is always accepted too. To have the ghost suggest lef
 ## Good to know
 
 - **Cursor Tab and the suggestion widget are turned off automatically during a session.** Cursor Tab is disabled for the language you're typing in (via the `cursor.cpp.disabledLanguages` setting) and the editor's IntelliSense popup is hidden. Everything goes back exactly as it was when the session ends or is stopped.
-- Auto-closing brackets/quotes and inline suggestions are also paused during a session and restored afterwards (turn this off with `ghostCoder.disableConflictingFeatures`). If the editor crashes mid-session, settings are restored on the next start.
+- Brackets and quotes the editor closes by itself, and inline suggestions, are also paused during a session and restored afterwards (turn this off with `ghostCoder.disableConflictingFeatures`). If the editor crashes in the middle of a session, the settings come back on the next start.
 - **Antigravity:** at the start of a step, while the cursor is on an empty line, Antigravity's own `Ctrl+L for Agent` hint can cover the ghost text. It goes away as soon as you type the first character, and the step's code is always in the panel too. (Antigravity hides that hint only for its own suggestions and has no setting for it.)
 - Creating/deleting files needs a project folder open in Cursor. With a single file open, that file's folder is used as the root.
 - Renaming a file isn't a separate step: if needed it's planned as "create new file + type + delete old file".
 - Step explanations are in English by default; change `ghostCoder.explanationLanguage` (e.g. `Turkish`) to get them in another language.
-- Model for the API-key mode: `ghostCoder.model` (default `claude-sonnet-5-5`).
+- Model and effort for the API key mode: `ghostCoder.model` (default `claude-sonnet-5-5`) and `ghostCoder.effort` (default empty, the model's own default). The panel sets both.
 
 ## Troubleshooting
 
@@ -146,7 +146,7 @@ Plain left-to-right typing is always accepted too. To have the ghost suggest lef
 - **The agent says the Ghost Coder tool is unavailable ("server not found", "failed during live tool discovery"):** since 0.6.0 Ghost Coder connects through `~/.cursor/mcp.json` instead of the extension API, because Cursor has a known bug where extension-registered MCP servers are discovered but tool calls fail. Make sure `ghost-coder` is on under Cursor Settings → MCP, run **Ghost Coder: Reconnect agent**, and tell the agent "continue". Hover **Ghost Agent** in the status bar to see how it's connected and when Cursor last called it.
 - **The agent can't see the tool:** check that `ghost-coder` is listed and on under Cursor Settings → MCP. If you clicked "Not now" earlier, run **Ghost Coder: Reconnect agent** and choose **Connect**.
 - **"Needs authentication / Authenticate":** this was a bug in 0.3.0, fixed in 0.3.1. If an old `ghost-coder` entry is still listed under Cursor Settings → MCP, disable or remove it; the new entry is called `ghostcoder`.
-- **Handing off to the agent mid-way:** turn Ghost Agent mode off and the running session stops too. If the file is changed in bulk outside Ghost while a session runs (e.g. the agent edited it), the session stops itself so nothing gets mis-marked. To stop manually: **Ghost Coder: Stop**.
+- **Handing off to the agent part way through:** turn Ghost Agent mode off and the running session stops too. If the file is changed in bulk outside Ghost while a session runs (e.g. the agent edited it), the session stops itself so nothing gets mis-marked. To stop manually: **Ghost Coder: Stop**.
 - **Multiple Cursor windows:** each window registers itself in `~/.ghost-coder/windows/`, and the bridge sends every plan to the window that has that project open.
 - **Diagnostics:** open `View → Output` and pick **Ghost Coder** from the dropdown. It shows what Cursor sent to the server and why an agent's plan was rejected.
 - Before uninstalling, turn Ghost Agent mode off so the project rule file (if you wrote one) is removed.
@@ -165,7 +165,7 @@ Releases: pushes to `main` with conventional commits (`fix:`, `feat:`, or a brea
 | `src/matcher.js` | Compares typed text with the target code (whitespace rules, outside-in brackets, ghost preview) |
 | `src/agent.js` | Cursor Agent integration: MCP tools, plan validation, Cursor rule, mcp.json setup, agent mode toggle |
 | `src/bridge.js` | Stdio MCP server Cursor launches from `~/.cursor/mcp.json`; routes calls to the right window |
-| `src/mcp.js` | Minimal dependency-free MCP server (Streamable HTTP, JSON responses) |
+| `src/mcp.js` | Minimal MCP server with no dependencies (Streamable HTTP, JSON responses) |
 | `src/llm.js` | Plan format/rules and the direct Anthropic API call |
 
 ## License
