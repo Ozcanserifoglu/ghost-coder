@@ -240,6 +240,7 @@ namespace GhostCoder.UI
                 ["mcp"] = _package?.McpEndpoint,
                 ["hasApiKey"] = _package?.HasApiKey == true,
                 ["disableConflicting"] = _package?.DisableConflictingFeatures ?? true,
+                ["saveAfterEveryLine"] = _package?.SaveAfterEveryLine ?? true,
                 ["openOnStartup"] = _package?.OpenOnStartup ?? true,
                 ["recallMode"] = _package?.RecallMode ?? false,
                 ["model"] = _package?.Model ?? LlmClient.DefaultModel,
@@ -738,6 +739,9 @@ namespace GhostCoder.UI
                     break;
                 case "setRecallMode":
                     if (message["value"]?.Type == JTokenType.Boolean) _package?.SetRecallMode((bool)message["value"]!);
+                    break;
+                case "setSaveAfterEveryLine":
+                    if (message["value"]?.Type == JTokenType.Boolean) _package?.SetSaveAfterEveryLine((bool)message["value"]!);
                     break;
                 case "setOpenOnStartup":
                     if (message["value"]?.Type == JTokenType.Boolean) _package?.SetOpenOnStartup((bool)message["value"]!);

@@ -71,13 +71,18 @@ async function type(str) {
   assert.ok(math, 'new file should be opened');
   assert.strictEqual(M.getActive().document, math);
   assert.strictEqual(ghostText(math), 'function add(a, b) {');
-  await type('function add(a, b) {\n  return a + b;\n}');
+  await type('function add(a, b) {\n');
+  await sleep(50);
+  assert.strictEqual(fsFiles.get('/proj/src/math.js'), math.text, 'save after every line: flushed after a completed line');
+  assert.strictEqual(math.isDirty, false, 'document is clean after line save');
+  await type('  return a + b;\n}');
   await sleep(600);
   // Step 3: right below the previous code
   assert.strictEqual(ghostText(math), 'module.exports = { add };');
   await type('module.exports = { add };');
   await sleep(600);
   assert.strictEqual(math.text, 'function add(a, b) {\n  return a + b;\n}\nmodule.exports = { add };');
+  assert.ok(fsFiles.get('/proj/src/math.js').includes('module.exports = { add };'), 'save after every line: one-liner step reaches disk');
 
   // Step 4: code to delete in app.js is marked red
   assert.strictEqual(M.getActive().document, app);

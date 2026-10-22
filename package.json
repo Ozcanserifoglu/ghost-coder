@@ -231,6 +231,11 @@
           "type": "boolean",
           "default": true,
           "description": "During a session, turn off Cursor Tab, the suggestion widget and auto-closing brackets/quotes; restore them afterwards."
+        },
+        "ghostCoder.saveAfterEveryLine": {
+          "type": "boolean",
+          "default": true,
+          "description": "During a session, save the file after each correctly typed line (and when a type or delete step completes)."
         }
       }
     }

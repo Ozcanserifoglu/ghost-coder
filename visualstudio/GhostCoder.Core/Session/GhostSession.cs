@@ -21,6 +21,7 @@ namespace GhostCoder.Core.Session
         Task ReplaceTextAsync(string filePath, int offset, int length, string text);
         Task ShowMessageAsync(string message, string level = "info");
         Task SetStatusBarMessageAsync(string message, int timeoutMs = 3000);
+        Task SaveDocumentAsync(string filePath);
         void RefreshDecorations();
     }
 
@@ -52,6 +53,7 @@ namespace GhostCoder.Core.Session
         // Daily stats for the running session; null when no session runs.
         private StatsTracker? _tracker;
         private int? _lastErrorAt; // buffer offset of the mistake already counted (a mistake counts once, not per key)
+        private int _savedNewlines; // correctly typed newlines already saved for the current type step
         private StepCredit? _skipCredit; // what was typed in the current step before it was skipped
 
         public Plan Plan { get; private set; }
@@ -271,6 +273,7 @@ namespace GhostCoder.Core.Session
             var step = Plan.Steps[index];
             _lastErrorAt = null;
             _skipCredit = null;
+            _savedNewlines = 0;
 
             string targetPath = ResolveFilePath(step.File);
             if (string.IsNullOrEmpty(targetPath))
@@ -479,6 +482,7 @@ namespace GhostCoder.Core.Session
                 cur.End = adj.End;
 
                 EvaluateTypeStep(currentDoc);
+                await MaybeSaveAfterLineAsync(filePath, currentDoc);
 
                 if (cur.MatchResult != null && cur.MatchResult.Done)
                 {
@@ -527,6 +531,28 @@ namespace GhostCoder.Core.Session
             SessionChanged?.Invoke();
         }
 
+        private static int CountNewlines(string s)
+        {
+            int n = 0;
+            for (int i = 0; i < s.Length; i++) if (s[i] == '\n') n++;
+            return n;
+        }
+
+        private async Task MaybeSaveAfterLineAsync(string filePath, string fullText)
+        {
+            var cur = CurrentStepState;
+            var res = cur?.MatchResult;
+            if (cur == null || res == null || res.Error) return;
+            int start = Math.Min(cur.Start, fullText.Length);
+            int end = Math.Min(cur.End, fullText.Length);
+            string typed = end >= start ? fullText.Substring(start, end - start) : string.Empty;
+            int correctEnd = res.Done ? typed.Length : Math.Min(Math.Max(0, res.HoleAt), typed.Length);
+            int lines = CountNewlines(typed.Substring(0, correctEnd));
+            if (lines <= _savedNewlines) return;
+            _savedNewlines = lines;
+            await _host.SaveDocumentAsync(filePath);
+        }
+
         private void EvaluateTypeStep(string fullText)
         {
             var cur = CurrentStepState;
@@ -561,6 +587,9 @@ namespace GhostCoder.Core.Session
 
         private async Task CompleteStepAsync()
         {
+            var cur = CurrentStepState;
+            if (cur != null && (cur.Kind == StepKind.Type || cur.Kind == StepKind.DeleteCode))
+                await _host.SaveDocumentAsync(cur.FilePath);
             var done = CurrentStep;
             if (done != null)
             {

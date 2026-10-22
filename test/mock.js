@@ -17,7 +17,17 @@ const fsFiles = new Map(); // path -> contents (on disk)
 const docs = new Map(); // path -> Doc (open)
 
 class Doc {
-  constructor(p) { this.uri = mkUri(p); this.text = fsFiles.get(p) || ''; this.languageId = 'javascript'; }
+  constructor(p) {
+    this.uri = mkUri(p); this.text = fsFiles.get(p) || ''; this.languageId = 'javascript';
+    this.isUntitled = false; this._dirty = false;
+  }
+  get isDirty() { return this._dirty; }
+  async save() {
+    if (this.isUntitled) return false;
+    fsFiles.set(this.uri.path, this.text);
+    this._dirty = false;
+    return true;
+  }
   get lines() { return this.text.split('\n'); }
   get lineCount() { return this.lines.length; }
   offsetAt(p) { const ls = this.lines; let o = 0; for (let i = 0; i < p.line; i++) o += ls[i].length + 1; return o + p.character; }
@@ -35,6 +45,7 @@ let infoAnswer = null;
 
 function applyEdit(doc, a, b, text) {
   doc.text = doc.text.slice(0, a) + text + doc.text.slice(b);
+  doc._dirty = true;
   listeners.change.forEach((f) => f({ document: doc, contentChanges: [{ rangeOffset: a, rangeLength: b - a, text }] }));
 }
 
@@ -68,7 +79,7 @@ function openDoc(p) {
 
 let decoId = 0;
 const DECO = {}; // name -> id (creation order: region, ghost, error, hint, del, nav)
-const config = { agentMode: true, model: 'm', maxTokens: 10, explanationLanguage: 'Turkish', ghostMode: 'line', disableConflictingFeatures: true };
+const config = { agentMode: true, model: 'm', maxTokens: 10, explanationLanguage: 'Turkish', ghostMode: 'line', disableConflictingFeatures: true, saveAfterEveryLine: true };
 const globalSettings = {};
 const cursorApi = { servers: [], paths: [] };
 const executed = []; // built-in commands the extension ran

@@ -529,6 +529,7 @@ async function beginStep(idx) {
   session.cur = null;
   session.result = null;
   session.lastErrorAt = null;
+  session.savedNewlines = 0;
   const step = currentStep();
   const uri = resolveUri(step.file);
   if (!uri) {
@@ -717,6 +718,10 @@ async function completeStep() {
   const credit = step.skipped ? step._credit : stepCredit(step.kind, step.code, null, null, false);
   session.tracker.step({ skipped: !!step.skipped, ...credit });
   const cur = session.cur;
+  if (cur && (cur.kind === 'type' || cur.kind === 'delete_code')) {
+    const doc = vscode.workspace.textDocuments.find((d) => keyOf(d.uri) === cur.key);
+    saveSessionDoc(doc);
+  }
   if (cur && cur.start != null) {
     const doc = vscode.workspace.textDocuments.find((d) => keyOf(d.uri) === cur.key);
     if (cur.kind === 'type') {
@@ -942,6 +947,24 @@ function scheduleDone(isDone) {
   }, 450);
 }
 
+function saveSessionDoc(doc) {
+  if (!doc || doc.isUntitled || !doc.isDirty) return;
+  if (vscode.workspace.getConfiguration('ghostCoder').get('saveAfterEveryLine') === false) return;
+  Promise.resolve(doc.save()).catch(() => {});
+}
+
+function maybeSaveAfterLine(doc) {
+  const cur = session && session.cur;
+  const res = session && session.result;
+  if (!cur || cur.kind !== 'type' || !res || res.error) return;
+  const typed = cur.typed || '';
+  const end = res.done ? typed.length : Math.min(Math.max(0, res.holeAt), typed.length);
+  const lines = (typed.slice(0, end).match(/\n/g) || []).length;
+  if (lines <= (session.savedNewlines || 0)) return;
+  session.savedNewlines = lines;
+  saveSessionDoc(doc);
+}
+
 function evaluateType(doc) {
   const cur = session.cur;
   const step = currentStep();
@@ -961,6 +984,7 @@ function evaluateType(doc) {
   session.typedEndsWs = beforeHole.length === 0 || /\s$/.test(beforeHole);
   cur.done = res.done && !res.error;
   scheduleDone(cur.done);
+  maybeSaveAfterLine(doc);
   render();
   updatePanel();
 }
@@ -1315,6 +1339,9 @@ async function onPanelMessage(m) {
   } else if (m.type === 'setRecallMode' && typeof m.value === 'boolean') {
     await vscode.workspace.getConfiguration('ghostCoder').update('recallMode', m.value, vscode.ConfigurationTarget.Global);
     await postHostInfo();
+  } else if (m.type === 'setSaveAfterEveryLine' && typeof m.value === 'boolean') {
+    await vscode.workspace.getConfiguration('ghostCoder').update('saveAfterEveryLine', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
   } else if (m.type === 'listModels') await postModels();
   else if (m.type === 'setModel' && typeof m.id === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(m.id)) {
     await vscode.workspace.getConfiguration('ghostCoder').update('model', m.id, vscode.ConfigurationTarget.Global);
@@ -1466,6 +1493,7 @@ async function postHostInfo() {
     mcp: agent.endpoint(),
     hasApiKey: !!(await storedApiKey()),
     disableConflicting: vscode.workspace.getConfiguration('ghostCoder').get('disableConflictingFeatures') !== false,
+    saveAfterEveryLine: vscode.workspace.getConfiguration('ghostCoder').get('saveAfterEveryLine') !== false,
     openOnStartup: vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false,
     recallMode: vscode.workspace.getConfiguration('ghostCoder').get('recallMode') === true,
     ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode') || 'line',

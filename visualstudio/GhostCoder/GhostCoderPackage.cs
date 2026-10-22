@@ -59,6 +59,7 @@ namespace GhostCoder
         private const string AlwaysOnTopProperty = "PanelAlwaysOnTop";
         private const string GhostModeProperty = "GhostMode";
         private const string RecallModeProperty = "RecallMode";
+        private const string SaveAfterEveryLineProperty = "SaveAfterEveryLine";
         private const string ModelProperty = "ApiModel";
         private const string AgentOrderProperty = "AgentOrder";
         private const string EffortProperty = "ApiEffort";
@@ -87,6 +88,9 @@ namespace GhostCoder
 
         /// <summary>Recall mode: a plan started again gets fewer hints with every run (off by default).</summary>
         public bool RecallMode { get; private set; }
+
+        /// <summary>Save the file after each correctly typed line during a session (on by default).</summary>
+        public bool SaveAfterEveryLine { get; private set; } = true;
 
         /// <summary>The model Generate plan asks (API-key mode); the panel's picker changes it.</summary>
         public string Model { get; private set; } = LlmClient.DefaultModel;
@@ -132,6 +136,7 @@ namespace GhostCoder
             OpenOnStartup = _settings.GetBoolean(SettingsCollection, OpenOnStartupProperty, true);
             AlwaysOnTop = _settings.GetBoolean(SettingsCollection, AlwaysOnTopProperty, false);
             RecallMode = _settings.GetBoolean(SettingsCollection, RecallModeProperty, false);
+            SaveAfterEveryLine = _settings.GetBoolean(SettingsCollection, SaveAfterEveryLineProperty, true);
             AgentOrder = _settings.GetString(SettingsCollection, AgentOrderProperty, string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             string model = _settings.GetString(SettingsCollection, ModelProperty, LlmClient.DefaultModel);
             Model = IsModelId(model) ? model : LlmClient.DefaultModel;
@@ -302,6 +307,14 @@ namespace GhostCoder
             ThreadHelper.ThrowIfNotOnUIThread();
             RecallMode = value;
             _settings?.SetBoolean(SettingsCollection, RecallModeProperty, value);
+            SettingsChanged?.Invoke();
+        }
+
+        public void SetSaveAfterEveryLine(bool value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            SaveAfterEveryLine = value;
+            _settings?.SetBoolean(SettingsCollection, SaveAfterEveryLineProperty, value);
             SettingsChanged?.Invoke();
         }
 

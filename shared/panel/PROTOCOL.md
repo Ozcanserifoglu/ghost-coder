@@ -16,6 +16,7 @@ untrusted text from a model or an agent: the panel always escapes it and never i
   "mcp": "127.0.0.1:52814",         // agent endpoint, or null when not running
   "hasApiKey": true,                // an Anthropic API key is stored (direct mode)
   "disableConflicting": true,       // IntelliSense / inline suggestions / auto brackets off during a session
+  "saveAfterEveryLine": true,      // save the file after each correctly typed line during a session
   "ghostMode": "line",              // the hint mode new sessions start in: "line" | "word" | "off"
   "openOnStartup": true,            // optional: the panel opens when the editor starts
   "alwaysOnTop": false,             // optional: the panel's window stays above other apps (features.window hosts)
@@ -204,6 +205,7 @@ rules in `shared/testcases/history.json`).
 | `reveal` | | Show the current step's file in the file tree (only if `features.reveal`). |
 | `saveApiKey` | `key` | Store the API key (empty string removes it). |
 | `setDisableConflicting` | `value` | Turn the conflicting-features switch on or off. |
+| `setSaveAfterEveryLine` | `value` | Save after every correctly typed line on or off. |
 | `setRecallMode` | `value` | Recall mode on or off (only if the host sent `recallMode`). |
 | `listModels` | | Ask for the models of the API key (only if the host sent `model`); answered with `models`. |
 | `setModel` | `id` | The model Generate plan asks. When the new model does not take the current effort the panel also sends `setEffort` with an empty value. |

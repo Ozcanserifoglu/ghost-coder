@@ -49,7 +49,8 @@ GhostCoder/
    - `PathValidator` ensures AI-generated plans cannot access or modify files outside the project/solution root.
    - API keys are encrypted with Windows DPAPI (`ProtectedData.Protect`).
 7. **No clashes with Visual Studio's own assistance**: while a session runs, IntelliSense completion, parameter info, inline suggestions (IntelliCode / GitHub Copilot gray text) and automatic brace completion are turned off, and restored when the session ends (same as the VS Code extension's `disableConflictingFeatures`). Toggle it with the checkbox in the Ghost Coder panel.
-8. **Model Context Protocol (MCP)**:
+8. **Save after every line**: while a session runs, the file is saved after each correctly typed line and when a type or delete step completes (same as the VS Code extension's `saveAfterEveryLine`). Toggle it in the Ghost Coder panel (Settings → Editor).
+9. **Model Context Protocol (MCP)**:
    - Built-in loopback HTTP JSON-RPC 2.0 server (`127.0.0.1:<port>/mcp/<token>`).
    - Registers with `~/.ghost-coder/windows/vs_<pid>.json` so external agents (Cursor, Antigravity, Claude Code) can discover Visual Studio and send plans via `ghost_coder_start` and query progress via `ghost_coder_status`.
 

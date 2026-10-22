@@ -53,6 +53,7 @@ const STRINGS = {
   openOnStartup: 'Open Ghost Coder when the editor starts',
   alwaysOnTop: 'Keep the widget above other apps',
   recallMode: 'Recall mode: hints fade each time you start a recent plan again',
+  saveAfterEveryLine: 'Save the file after every correctly typed line',
   why: 'Why this step?',
   model: 'Model',
   modelNeedsKey: 'Add your API key to choose',
@@ -311,6 +312,7 @@ root.innerHTML = `
         </div>
         <span class="label">${esc(STRINGS.editorSection)}</span>
         <label class="check"><input type="checkbox" id="chkConflicting"><span>${esc(STRINGS.conflicting)}</span></label>
+        <label class="check"><input type="checkbox" id="chkSaveAfterLine"><span>${esc(STRINGS.saveAfterEveryLine)}</span></label>
         <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span>${esc(STRINGS.openOnStartup)}</span></label>
         <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span>${esc(STRINGS.recallMode)}</span></label>
         <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span>${esc(STRINGS.alwaysOnTop)}</span></label>
@@ -792,6 +794,7 @@ function renderChrome() {
   $('taskBox').hidden = !taskVisible;
 
   $('chkConflicting').checked = !!hostInfo.disableConflicting;
+  $('chkSaveAfterLine').checked = hostInfo.saveAfterEveryLine !== false;
   // Host options: a switch only for the ones the host sends.
   $('rowStartup').hidden = typeof hostInfo.openOnStartup !== 'boolean';
   $('chkStartup').checked = !!hostInfo.openOnStartup;
@@ -942,6 +945,7 @@ document.addEventListener('click', (e) => {
 });
 
 $('chkConflicting').addEventListener('change', (e) => host.post({ type: 'setDisableConflicting', value: e.target.checked }));
+$('chkSaveAfterLine').addEventListener('change', (e) => host.post({ type: 'setSaveAfterEveryLine', value: e.target.checked }));
 $('selModel').addEventListener('change', (e) => {
   const id = e.target.value;
   const picked = (modelList || []).find((x) => x.id === id);

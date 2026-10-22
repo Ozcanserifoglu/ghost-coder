@@ -71,6 +71,14 @@ namespace GhostCoder.Tests
 
         public Task SetStatusBarMessageAsync(string message, int timeoutMs = 3000) => Task.CompletedTask;
 
+        public List<string> SavedFiles = new List<string>();
+
+        public Task SaveDocumentAsync(string filePath)
+        {
+            SavedFiles.Add(filePath);
+            return Task.CompletedTask;
+        }
+
         public void RefreshDecorations() { }
     }
 

@@ -160,6 +160,13 @@ function startBridge(entry) {
   await sleep(50);
   assert.strictEqual(M.config.recallMode, true);
   assert.strictEqual(view.posted.filter((m) => m.type === 'host').pop().recallMode, true, 'the panel is told');
+  view.receive({ type: 'setSaveAfterEveryLine', value: false });
+  await sleep(50);
+  assert.strictEqual(M.config.saveAfterEveryLine, false);
+  assert.strictEqual(view.posted.filter((m) => m.type === 'host').pop().saveAfterEveryLine, false, 'save-after-line off');
+  view.receive({ type: 'setSaveAfterEveryLine', value: true });
+  await sleep(50);
+  assert.strictEqual(M.config.saveAfterEveryLine, true);
   view.receive({ type: 'replay', id: 'rc1' });
   await sleep(200);
   assert.deepStrictEqual([lastState().ghostMode, lastState().recall], ['word', 2], 'second run: the next word');

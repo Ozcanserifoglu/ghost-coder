@@ -85,6 +85,8 @@ Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in t
 
 **Recall mode** (panel settings → Editor, off by default): start a recent plan again with **Again** and the hints fade with every run (the next word, then only mistakes), so you end up writing it from memory. It never shows more than the hint mode you picked, and the step explanation hides behind **Why this step?** during those runs.
 
+**Save after every line** (panel settings → Editor, on by default): while a session runs, Ghost Coder saves the file each time you finish a correctly typed line (and when a type or delete step completes), so disk and watchers stay in sync without relying on the editor's own auto-save.
+
 ## In the editor
 
 In VS Code, Cursor and Antigravity Ghost Coder also guides you from the editor itself (turn each part off with `ghostCoder.editorGuide` and `ghostCoder.statusBar`):
@@ -134,6 +136,7 @@ Typing from left to right is always accepted too. To have the ghost suggest that
 
 - **Cursor Tab and the suggestion widget are turned off automatically during a session.** Cursor Tab is disabled for the language you're typing in (via the `cursor.cpp.disabledLanguages` setting) and the editor's IntelliSense popup is hidden. Everything goes back exactly as it was when the session ends or is stopped.
 - Brackets and quotes the editor closes by itself, and inline suggestions, are also paused during a session and restored afterwards (turn this off with `ghostCoder.disableConflictingFeatures`). If the editor crashes in the middle of a session, the settings come back on the next start.
+- During a session the file is saved after each correctly typed line (and when a type or delete step completes). Turn that off with `ghostCoder.saveAfterEveryLine` or the checkbox in panel settings → Editor.
 - **Antigravity:** at the start of a step, while the cursor is on an empty line, Antigravity's own `Ctrl+L for Agent` hint can cover the ghost text. It goes away as soon as you type the first character, and the step's code is always in the panel too. (Antigravity hides that hint only for its own suggestions and has no setting for it.)
 - Creating/deleting files needs a project folder open in Cursor. With a single file open, that file's folder is used as the root.
 - Renaming a file isn't a separate step: if needed it's planned as "create new file + type + delete old file".

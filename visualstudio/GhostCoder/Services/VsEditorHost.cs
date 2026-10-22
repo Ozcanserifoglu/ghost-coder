@@ -171,6 +171,17 @@ namespace GhostCoder.Services
             DecorationsInvalidated?.Invoke();
         }
 
+        public async Task SaveDocumentAsync(string filePath)
+        {
+            await _package.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (GhostCoderPackage.Instance != null && !GhostCoderPackage.Instance.SaveAfterEveryLine) return;
+            ITextBuffer? buffer = FindBuffer(filePath);
+            if (buffer == null) return;
+            if (!buffer.Properties.TryGetProperty(typeof(ITextDocument), out ITextDocument doc)) return;
+            if (!doc.IsDirty) return;
+            try { doc.Save(); } catch (Exception) { /* typing must not stop on save failure */ }
+        }
+
         private async Task ApplyEditAsync(ITextBuffer buffer, int offset, int length, string text)
         {
             await _package.JoinableTaskFactory.SwitchToMainThreadAsync();
