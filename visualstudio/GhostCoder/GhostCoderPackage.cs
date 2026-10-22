@@ -60,6 +60,7 @@ namespace GhostCoder
         private const string GhostModeProperty = "GhostMode";
         private const string RecallModeProperty = "RecallMode";
         private const string ModelProperty = "ApiModel";
+        private const string AgentOrderProperty = "AgentOrder";
         private const string EffortProperty = "ApiEffort";
 
         private static readonly string[] ExcludedDirectories = { ".git", ".vs", "bin", "obj", "node_modules", "packages", "TestResults" };
@@ -92,6 +93,9 @@ namespace GhostCoder
 
         /// <summary>The effort level for it, or empty: the model's own default.</summary>
         public string Effort { get; private set; } = string.Empty;
+
+        /// <summary>Ids of the connected agents in the order the user connected them (the panel's plan limits follow it).</summary>
+        public IReadOnlyList<string> AgentOrder { get; private set; } = new string[0];
 
         /// <summary>The hint mode the user chose (a recall run may show less while it lasts).</summary>
         private GhostMode _chosenGhostMode = GhostMode.Line;
@@ -128,6 +132,7 @@ namespace GhostCoder
             OpenOnStartup = _settings.GetBoolean(SettingsCollection, OpenOnStartupProperty, true);
             AlwaysOnTop = _settings.GetBoolean(SettingsCollection, AlwaysOnTopProperty, false);
             RecallMode = _settings.GetBoolean(SettingsCollection, RecallModeProperty, false);
+            AgentOrder = _settings.GetString(SettingsCollection, AgentOrderProperty, string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             string model = _settings.GetString(SettingsCollection, ModelProperty, LlmClient.DefaultModel);
             Model = IsModelId(model) ? model : LlmClient.DefaultModel;
             string effort = _settings.GetString(SettingsCollection, EffortProperty, string.Empty);
@@ -280,6 +285,16 @@ namespace GhostCoder
             string? apiKey = LoadApiKey();
             await TaskScheduler.Default;
             return string.IsNullOrEmpty(apiKey) ? new JArray() : await ModelCatalog.ListAsync(apiKey!, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>Remembers that the user connected (or disconnected) an agent: a new one goes last.</summary>
+        public void RememberAgent(string id, bool connected)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var order = AgentOrder.Where(x => x != id).ToList();
+            if (connected) order.Add(id);
+            AgentOrder = order;
+            _settings?.SetString(SettingsCollection, AgentOrderProperty, string.Join(",", order));
         }
 
         public void SetRecallMode(bool value)

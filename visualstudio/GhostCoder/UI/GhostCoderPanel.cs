@@ -51,7 +51,10 @@ namespace GhostCoder.UI
         private readonly Dictionary<string, string> _agentErrors = new Dictionary<string, string>();
         // UI thread only: the connected agents' plan limits (PROTOCOL.md, "usage"). Claude Code's come from its CLI (a few
         // seconds, no model call), so they are asked at most every few minutes and only while the panel is visible.
-        private static readonly TimeSpan UsageEvery = TimeSpan.FromMinutes(5);
+        private static readonly TimeSpan UsageEvery = TimeSpan.FromMinutes(1);
+        // The timer ticks more often than that: a tick exactly one interval after the last one would find the answer
+        // still too young and wait for the next.
+        private static readonly TimeSpan UsageTick = TimeSpan.FromSeconds(10);
         private JObject? _lastUsage;
         private DateTime _lastUsageAt = DateTime.MinValue;
         private bool _usageRunning;
@@ -84,7 +87,7 @@ namespace GhostCoder.UI
             if (_package != null) _package.HistoryChanged += OnHistoryChanged;
             if (_usageTimer == null)
             {
-                _usageTimer = new System.Windows.Threading.DispatcherTimer { Interval = UsageEvery };
+                _usageTimer = new System.Windows.Threading.DispatcherTimer { Interval = UsageTick };
                 _usageTimer.Tick += (s, a) => { if (IsVisible) PostUsage(false); };
             }
             _usageTimer.Start();
@@ -491,6 +494,7 @@ namespace GhostCoder.UI
             if (_usageRunning || (!force && _lastUsage != null && DateTime.UtcNow - _lastUsageAt < UsageEvery)) return;
             _usageRunning = true;
             string? first = _session?.Agent;
+            var order = package.AgentOrder;
             package.JoinableTaskFactory.RunAsync(async () =>
             {
                 JObject? message = null;
@@ -499,7 +503,7 @@ namespace GhostCoder.UI
                     await System.Threading.Tasks.TaskScheduler.Default;
                     string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                     var agents = GhostCoderPackage.CreateAgentConnections().List();
-                    message = AgentUsage.Message(agents, new ProcessAgentCli(userHome), userHome, first, DateTimeOffset.UtcNow);
+                    message = AgentUsage.Message(agents, new ProcessAgentCli(userHome), userHome, first, DateTimeOffset.UtcNow, order);
                 }
                 finally
                 {
@@ -543,6 +547,7 @@ namespace GhostCoder.UI
                 await package.JoinableTaskFactory.SwitchToMainThreadAsync();
                 _agentBusy = null;
                 if (error != null) _agentErrors[id] = error;
+                else package.RememberAgent(id, connect);
                 PostAgents();
                 PostUsage(true);
             }).FileAndForget("GhostCoder/ChangeAgent");

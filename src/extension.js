@@ -1194,7 +1194,7 @@ function attachPanel(view) {
   view.webview.html = panelHtml(view.webview);
   let unwatch = () => {};
   skins.ensureUserFolder().then(() => { if (panel) unwatch = watchSkins(); }, (err) => console.error(`Ghost Coder: ${err.message}`));
-  const usageTimer = setInterval(() => { if (view.visible) postUsage(false); }, USAGE_EVERY_MS);
+  const usageTimer = setInterval(() => { if (view.visible) postUsage(false); }, USAGE_TICK_MS);
   usageTimer.unref(); // like the skin watchers: never keeps the process alive
   view.onDidDispose(() => {
     if (sideView === view) sideView = null;
@@ -1385,9 +1385,17 @@ function postAgents() {
 }
 
 // Plan limits of the agents with a ghost-coder server (see shared/panel/PROTOCOL.md, "usage"; usage.js). Claude
-// Code's come from its CLI (a few seconds, no model call), so they are asked at most every few minutes, and only
-// while the panel is visible; in between the last answer is shown again.
-const USAGE_EVERY_MS = 5 * 60 * 1000;
+// Code's come from its CLI (a few seconds, no model call), so they are asked at most every minute, and only
+// while the panel is visible; in between the last answer is shown again. The timer ticks more often than that:
+// a tick exactly one interval after the last one would find the answer still too young and wait for the next.
+const USAGE_EVERY_MS = 60 * 1000;
+const AGENT_ORDER_KEY = 'agentOrder'; // ids of the connected agents, in the order the user connected them
+
+function agentOrder() {
+  const v = ctx && ctx.globalState.get(AGENT_ORDER_KEY);
+  return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+}
+const USAGE_TICK_MS = 10 * 1000;
 let lastUsage = null; // { at, msg }
 let usageRunning = null;
 
@@ -1403,7 +1411,7 @@ function postUsage(force) {
     return;
   }
   const first = session && session.tracker ? session.tracker.agent : null;
-  usageRunning = usage.usageMessage(list, { cli: agents.processCli(require('os').homedir()), first })
+  usageRunning = usage.usageMessage(list, { cli: agents.processCli(require('os').homedir()), first, order: agentOrder() })
     .then((msg) => { lastUsage = { at: Date.now(), msg }; postPanel(msg); })
     .catch((err) => console.error(`Ghost Coder: couldn't read the agents' limits: ${err.message}`))
     .finally(() => { usageRunning = null; });
@@ -1418,6 +1426,8 @@ async function changeAgent(connect, id) {
     if (connect) await agent.enableExternal(); // outside Cursor the agent server is opt-in: connecting turns it on
     await (connect ? agentConnections().connect(id) : agentConnections().disconnect(id));
     delete agentErrors[id];
+    const order = agentOrder().filter((x) => x !== id);
+    await ctx.globalState.update(AGENT_ORDER_KEY, connect ? [...order, id] : order);
   } catch (err) {
     if (!(err instanceof agents.AgentConfigError) && !(err && err.code)) console.error(err);
     agentErrors[id] = err.message || String(err);

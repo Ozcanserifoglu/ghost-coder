@@ -130,8 +130,9 @@ runs something else; Connect replaces it), `missing` (agent not found; no button
 with that agent, to show next to it.
 
 ### `usage` — the plan limits of the agents that have a `ghost-coder` server (state `connected` or `different`)
-After `ready`, when the panel becomes visible again and every few minutes while it is. Optional: without it the panel
-shows nothing. The agent whose plan is running comes first.
+After `ready`, when the panel becomes visible again and every minute while it is. Optional: without it the panel
+shows nothing. The agent whose plan is running comes first, then the agents in the order the user connected them (the
+first one connected stays on top).
 ```json
 {
   "type": "usage",
@@ -149,8 +150,9 @@ shows nothing. The agent whose plan is running comes first.
 }
 ```
 `used` is a percentage (0–100). A window says when it resets either as `resetsAt` (ms since the epoch; the panel
-formats it) or as `resets` (text as the agent wrote it). `groups`: windows per model group, each shown under its
-name (the panel warns about them like the others). `unavailable`: the agent has no readable limits (Gemini CLI).
+formats it) or as `resets` (text as the agent wrote it). `groups`: windows per model group; a group in use shows its
+name with its session and week side by side, groups at 0 % fold into one line (the panel warns about them like the
+others). With many agents and groups the list scrolls inside the section, under a fixed heading. `unavailable`: the agent has no readable limits (Gemini CLI).
 `error`: reading them failed this time.
 Sources (the same in both hosts, `shared/testcases/usage.json`): Claude Code = the output of
 `claude -p /usage --output-format text --no-session-persistence` (no model call); Codex = the last `rate_limits` in

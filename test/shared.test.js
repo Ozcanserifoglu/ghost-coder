@@ -115,6 +115,12 @@ for (const c of st.parse) {
   assert.deepStrictEqual(runs, [['-p', '/usage', '--output-format', 'json']]);
   assert.deepStrictEqual(msg.agents.map((a) => [a.id, !!a.groups, !!a.unavailable]), [['agy', true, false], ['antigravity', true, false], ['gemini', false, true]]);
 
+  // No plan running: the agents come in the order the user connected them (the first one stays on top).
+  const ordered = await require('../src/usage').usageMessage(
+    [{ id: 'antigravity', name: 'Antigravity' }, { id: 'agy', name: 'Antigravity CLI' }, { id: 'gemini', name: 'Gemini CLI' }],
+    { cli: fakeCli, now: u.agy[0].nowMs, order: ['gemini', 'agy'] });
+  assert.deepStrictEqual(ordered.agents.map((a) => a.id), ['gemini', 'agy', 'antigravity']);
+
   // ---------- The user message of a plan request ----------
   const { buildUserMessage } = require('../src/llm');
   for (const c of cases('user-message').cases) {

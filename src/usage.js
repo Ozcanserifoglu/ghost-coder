@@ -173,13 +173,17 @@ async function agentUsage(agent, opts) {
 
 /**
  * The usage message for these agents. `first`: the running plan's agent as the bridge named it ("Claude Code",
- * "codex-mcp-client", ...); the agent whose id it contains goes on top.
+ * "codex-mcp-client", ...); the agent whose id it contains goes on top. `order`: agent ids in the order the user
+ * connected them; they follow in that order.
  */
 async function usageMessage(agents, opts) {
   const o = { home: os.homedir(), now: Date.now(), ...opts };
   const list = await Promise.all(agents.map((a) => agentUsage(a, o)));
   const first = typeof o.first === 'string' ? o.first.toLowerCase() : '';
-  if (first) list.sort((a, b) => first.includes(b.id) - first.includes(a.id));
+  // The running plan's agent on top, then the agents in the order the user connected them (the first one stays put).
+  const order = Array.isArray(o.order) ? o.order : [];
+  const rank = (a) => (order.includes(a.id) ? order.indexOf(a.id) : order.length);
+  list.sort((a, b) => (first ? first.includes(b.id) - first.includes(a.id) : 0) || rank(a) - rank(b));
   return { type: 'usage', agents: list };
 }
 

@@ -243,15 +243,19 @@ namespace GhostCoder.Core.Agents
         /// <summary>
         /// The usage message for the agents that have a ghost-coder server. <paramref name="first"/>: the running plan's
         /// agent as the bridge named it ("Claude Code", "codex-mcp-client", ...); the agent whose id it contains goes on top.
+        /// <paramref name="order"/>: agent ids in the order the user connected them; they follow in that order.
         /// </summary>
-        public static JObject Message(IEnumerable<AgentStatus> agents, IAgentCli cli, string userHome, string? first, DateTimeOffset now)
+        public static JObject Message(IEnumerable<AgentStatus> agents, IAgentCli cli, string userHome, string? first, DateTimeOffset now,
+            IReadOnlyList<string>? order = null)
         {
             string top = (first ?? string.Empty).ToLowerInvariant();
+            var ranks = (order ?? new string[0]).ToList();
             var runs = new Dictionary<string, CliResult>();
             var list = agents
                 .Where(a => a.State == AgentState.Connected || a.State == AgentState.Different)
                 .Select(a => ForAgent(a, cli, userHome, now, runs))
                 .OrderByDescending(j => top.Length > 0 && top.Contains((string)j["id"]!))
+                .ThenBy(j => ranks.Contains((string)j["id"]!) ? ranks.IndexOf((string)j["id"]!) : ranks.Count)
                 .ToList();
             return new JObject { ["type"] = "usage", ["agents"] = new JArray(list) };
         }

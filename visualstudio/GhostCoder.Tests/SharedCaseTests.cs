@@ -383,6 +383,22 @@ namespace GhostCoder.Tests
             Assert.AreEqual(true, (bool)list[2]["unavailable"]!);
         }
 
+        [TestMethod]
+        public void Usage_AgentsFollowTheOrderTheUserConnectedThem()
+        {
+            var first = (JObject)JObject.Parse(File.ReadAllText(SharedPath("testcases", "usage.json")))["agy"]![0]!;
+            var cli = new AgyCli((string)first["text"]!);
+            var agents = new[]
+            {
+                new AgentStatus("antigravity", "Antigravity", AgentState.Connected, "a"),
+                new AgentStatus("agy", "Antigravity CLI", AgentState.Connected, "b"),
+                new AgentStatus("gemini", "Gemini CLI", AgentState.Connected, "c"),
+            };
+            var message = AgentUsage.Message(agents, cli, Path.GetTempPath(), null,
+                DateTimeOffset.FromUnixTimeMilliseconds((long)first["nowMs"]!), new[] { "gemini", "agy" });
+            CollectionAssert.AreEqual(new[] { "gemini", "agy", "antigravity" }, ((JArray)message["agents"]!).Select(a => (string)a["id"]!).ToArray());
+        }
+
         private sealed class AgyCli : IAgentCli
         {
             private readonly string _output;

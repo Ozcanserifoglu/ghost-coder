@@ -95,7 +95,7 @@ const STRINGS = {
   usageResets: (when) => `resets ${when}`,
   usageUnavailable: 'no limits to show',
   usageWarning: (name, win, used, when) => `${name}: ${win === 'session' ? 'session' : 'weekly'} limit ${used}% used${when ? ` · resets ${when}` : ''}.`,
-  usageGroupSub: (win, when) => `${win.toLowerCase()}${when ? ` · resets ${when}` : ''}`, // a model group's bar: the group is the label
+  usageIdle: (names) => `No use yet: ${names.join(', ')}`, // model groups at 0 % share one line
   agentState: { connected: 'Connected', off: 'Not connected', different: 'Has another ghost-coder server', missing: 'Not found' },
   connect: 'Connect',
   disconnect: 'Disconnect',
@@ -625,25 +625,38 @@ function renderUsage() {
   const list = usage && Array.isArray(usage.agents) ? usage.agents.filter((a) => a && typeof a.id === 'string') : [];
   const el = $('usage');
   if (!list.length) { el.innerHTML = ''; renderChrome(); return; }
+  const scrolled = el.querySelector('.usage-body');
+  const top = scrolled ? scrolled.scrollTop : 0;
   const when = (w) => (typeof w.resetsAt === 'number' ? fmtReset(w.resetsAt) : typeof w.resets === 'string' ? w.resets : '');
-  const bar = ({ key, group, w }) => {
+  const bar = ({ key, w }) => {
     const used = Math.max(0, Math.min(100, w.used));
     const level = used >= 90 ? 'red' : used >= 70 ? 'yellow' : 'good';
     const reset = when(w);
-    const label = group || STRINGS.usageWindow[key];
-    const sub = group ? STRINGS.usageGroupSub(STRINGS.usageWindow[key], reset) : reset ? STRINGS.usageResets(reset) : '';
+    const label = STRINGS.usageWindow[key];
     return `<div class="ubar"><div class="row metric-head"><span class="label ellipsis" title="${esc(label)}">${esc(label)}</span>
       <span class="metric-val">${esc(String(Math.round(used)))}%</span></div>
       <div class="thin"><div class="${level}" style="width:${used}%"></div></div>
-      ${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
+      ${reset ? `<div class="sub">${esc(STRINGS.usageResets(reset))}</div>` : ''}</div>`;
   };
-  el.innerHTML = `<span class="label">${esc(STRINGS.usageSection)}</span>` + list.map((a) => {
-    const bars = usageWindows(a).map(bar).join('');
-    const note = a.error || (!bars ? STRINGS.usageUnavailable : '');
+  const inUse = (g) => ['session', 'week'].some((key) => g[key] && typeof g[key].used === 'number' && g[key].used > 0);
+  el.innerHTML = `<span class="label">${esc(STRINGS.usageSection)}</span><div class="usage-body">` + list.map((a) => {
+    const all = usageWindows(a);
+    const own = all.filter((x) => !x.group).map(bar).join('');
+    const groups = (Array.isArray(a.groups) ? a.groups : []).filter((g) => g && typeof g === 'object');
+    const blocks = groups.filter(inUse).map((g) => {
+      const name = String(g.name || '');
+      return `<div class="ugroup"><span class="label ellipsis" title="${esc(name)}">${esc(name)}</span>
+        <div class="ubars">${all.filter((x) => x.group === name && x.w === g[x.key]).map(bar).join('')}</div></div>`;
+    }).join('');
+    const idle = groups.filter((g) => !inUse(g) && g.name && usageWindows({ groups: [g] }).length).map((g) => String(g.name));
+    const note = a.error || (!all.length ? STRINGS.usageUnavailable : '');
     return `<div class="usage-agent"><div class="row"><span class="name">${esc(a.name || a.id)}</span>
       ${note ? `<small class="${a.error ? 'agent-error' : 'dim'}">${esc(note)}</small>` : ''}</div>
-      ${bars ? `<div class="ubars">${bars}</div>` : ''}</div>`;
-  }).join('');
+      ${own ? `<div class="ubars">${own}</div>` : ''}${blocks}
+      ${idle.length ? `<div class="sub ugroup-idle">${esc(STRINGS.usageIdle(idle))}</div>` : ''}</div>`;
+  }).join('') + '</div>';
+  const body = el.querySelector('.usage-body');
+  if (body) body.scrollTop = top;
   renderChrome();
 }
 

@@ -289,12 +289,19 @@ button:disabled { cursor: default; }
 
 /* Plan limits of the connected agents (usage): a row per agent, a thin bar per window */
 #usage { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+/* The list scrolls inside, the heading stays: with many agents and model groups the panel does not grow, the first
+   agent shows whole and the next one peeks out. */
+.usage-body { max-height: 96px; overflow-y: auto; overflow-x: hidden; padding-right: 6px; }
+html.docked .usage-body { max-height: max(96px, 32vh); }
 .usage-agent { margin-top: 6px; }
 .usage-agent .name { font-size: 11px; color: var(--text); }
 .usage-agent small { font-size: 9px; }
 .ubars { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
 .ubar { min-width: 0; }
 .ubar .metric-head .label { min-width: 0; }
+.ugroup { margin-top: 6px; }
+.ugroup > .label { display: block; }
+.ugroup-idle { margin-top: 4px; font-size: 9px; color: var(--label); }
 .ubar .sub { font-size: 9px; color: var(--label); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thin > .good { background: var(--good); }
 .thin > .yellow { background: var(--yellow); }
