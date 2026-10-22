@@ -156,5 +156,33 @@ const state = (id) => conn.list().find((a) => a.id === id);
   claudeInstalled = false;
   assert.strictEqual(state('claude').state, 'missing');
 
+  // Claude Code installed only as an editor extension: its bundled binary is found (newest version wins)
+  {
+    const { _test: { bundledClaude }, processCli } = require('../src/agents');
+    const os = require('os');
+    const h = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-claude-ext-'));
+    assert.strictEqual(bundledClaude(h), null, 'nothing installed');
+    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const mk = (root, dir) => {
+      const d = path.join(h, root, 'extensions', dir, 'resources', 'native-binary');
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, exe), '#!/bin/sh\n');
+      fs.chmodSync(path.join(d, exe), 0o755);
+      return path.join(d, exe);
+    };
+    mk('.vscode', 'anthropic.claude-code-2.1.9-darwin-arm64');
+    const newest = mk('.vscode', 'anthropic.claude-code-2.1.308-darwin-arm64');
+    mk('.cursor', 'anthropic.claude-code-2.0.50-darwin-arm64');
+    assert.strictEqual(bundledClaude(h), newest, 'newest bundled claude wins (2.1.308 > 2.1.9)');
+    const saved = process.env.PATH;
+    process.env.PATH = '';
+    try {
+      // A real CLI in the usual folders still wins; otherwise the extension's binary is used.
+      const system = process.platform === 'win32' ? null : ['/opt/homebrew/bin', '/usr/local/bin'].map((d) => path.join(d, exe)).find((f) => fs.existsSync(f));
+      assert.strictEqual(processCli(h).find('claude'), system || newest, 'find("claude") falls back to the extension binary');
+      assert.strictEqual(processCli(h).find('codex'), null);
+    } finally { process.env.PATH = saved; }
+  }
+
   console.log('Connect agents test passed ✓');
 })().catch((e) => { console.error(e); process.exit(1); });

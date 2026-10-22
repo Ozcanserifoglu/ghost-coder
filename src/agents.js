@@ -323,6 +323,39 @@ function parseTomlString(raw) {
 /* Running an agent's own command line tool                             */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Claude Code's editor extension ships its own `claude` binary and doesn't put it on PATH, so people who
+ * only use the extension have no `claude` command. The extension and the CLI share ~/.claude.json, so the
+ * bundled binary can run `claude mcp add` just as well. Returns the newest one found, or null.
+ */
+function bundledClaude(home) {
+  const win = process.platform === 'win32';
+  const roots = ['.vscode', '.vscode-insiders', '.cursor', '.windsurf', '.antigravity', '.vscode-oss']
+    .map((d) => path.join(home, d, 'extensions'));
+  const ver = (n) => (/claude-code-(\d+(?:\.\d+)*)/.exec(n) || [, '0'])[1].split('.').map(Number);
+  const newer = (a, b) => {
+    const x = ver(a);
+    const y = ver(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+    return 0;
+  };
+  const found = [];
+  for (const root of roots) {
+    let dirs = [];
+    try { dirs = fs.readdirSync(root).filter((d) => /^anthropic\.claude-code-\d/.test(d)); } catch (_) { continue; }
+    for (const d of dirs) {
+      const bin = path.join(root, d, 'resources', 'native-binary', win ? 'claude.exe' : 'claude');
+      try {
+        if (!fs.statSync(bin).isFile()) continue;
+        if (!win) fs.accessSync(bin, fs.constants.X_OK);
+        found.push({ d, bin });
+      } catch (_) { /* not usable */ }
+    }
+  }
+  found.sort((a, b) => newer(b.d, a.d));
+  return found.length ? found[0].bin : null;
+}
+
 /** Finds tools on PATH (plus the usual per-user install folders) and runs them without a shell. */
 function processCli(home) {
   const win = process.platform === 'win32';
@@ -342,7 +375,7 @@ function processCli(home) {
           } catch (_) { /* not here */ }
         }
       }
-      return null;
+      return name === 'claude' ? bundledClaude(home) : null;
     },
     run: (file, args) => runCli(file, args, home),
   };
@@ -391,4 +424,4 @@ function quoteArg(arg) {
   return `${s}${'\\'.repeat(slashes * 2)}"`;
 }
 
-module.exports = { createConnections, processCli, AgentConfigError, SERVER_NAME, _test: { codexToml, quoteArg, setJsonServer } };
+module.exports = { createConnections, processCli, AgentConfigError, SERVER_NAME, _test: { codexToml, quoteArg, setJsonServer, bundledClaude } };
