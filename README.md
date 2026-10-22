@@ -160,7 +160,7 @@ Typing from left to right is always accepted too. To have the ghost suggest that
 npm test                      # unit + end-to-end tests (no dependencies needed)
 npx @vscode/vsce package      # builds ghost-coder-<version>.vsix
 ```
-Releases: pushes to `main` with conventional commits (`fix:`, `feat:`, or a breaking change) bump the version, build the VSIX, and publish a GitHub Release. Other commits (chore, docs, etc.) do not create a release.
+Releases: every push to `main` bumps the version, builds the VSIX and publishes a GitHub Release, with or without a commit prefix. `feat:` makes a minor version, a breaking change a major one, anything else a patch. Only commits with a prefix such as `feat:` or `fix:` show up in the release notes.
 
 | File | What it does |
 |---|---|

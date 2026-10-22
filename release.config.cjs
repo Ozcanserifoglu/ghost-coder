@@ -3,7 +3,18 @@ module.exports = {
   branches: ['main'],
   tagFormat: 'v${version}',
   plugins: [
-    '@semantic-release/commit-analyzer',
+    [
+      '@semantic-release/commit-analyzer',
+      {
+        // Every commit releases, with or without a prefix: feat is a minor version, a breaking change a major one,
+        // anything else (fix, docs, chore, no prefix at all) a patch.
+        releaseRules: [
+          { breaking: true, release: 'major' },
+          { type: 'feat', release: 'minor' },
+          { release: 'patch' },
+        ],
+      },
+    ],
     '@semantic-release/release-notes-generator',
     [
       '@semantic-release/npm',
