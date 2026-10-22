@@ -59,7 +59,8 @@ const STRINGS = {
   modelNeedsKey: 'Add your API key to choose',
   modelsLoading: 'Loading…',
   modelsFailed: (m) => `Couldn't load: ${m}`,
-  modelHelp: 'For Generate plan with your API key. Agents like Claude Code use their own model.',
+  keyHelp: 'The key is for Generate plan and works with Claude. Using Codex, Gemini or Antigravity? Connect it under Agents and ask it from its terminal, no key needed.',
+  modelHelp: 'Agents like Claude Code keep using their own model.',
   effortAuto: 'Automatic effort',
   effortNames: { low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Max effort' },
   whyMore: 'More',
@@ -305,6 +306,7 @@ root.innerHTML = `
           <input type="password" id="apiKey" placeholder="${esc(STRINGS.keyPlaceholder)}" autocomplete="off" spellcheck="false">
           <button class="link" data-a="saveKey">${esc(STRINGS.save)}</button>
         </div>
+        <div class="agents-help">${esc(STRINGS.keyHelp)}</div>
         <div id="modelBox" hidden>
           <div class="row"><span class="label">${esc(STRINGS.model)}</span><span class="dim" id="modelState" style="font-size:9px"></span></div>
           <div class="pickrow"><select id="selModel"></select><select id="selEffort"></select></div>
