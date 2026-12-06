@@ -2,123 +2,282 @@
 // Ghost Coder panel. Runs unchanged in a VS Code webview and in a Visual Studio WebView2;
 // talks to the editor with the messages in PROTOCOL.md. No dependencies.
 
-/* All UI text in one place: a translation is one more table. */
-const STRINGS = {
-  title: 'GHOST CODER',
-  settingsTitle: (v) => (v ? `SETTINGS · v${v}` : 'SETTINGS'),
-  back: 'Back',
-  tabs: { look: 'Look', agents: 'Agents', editor: 'Editor' },
-  themeSection: 'THEME',
-  themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk', auto: 'Match editor' },
-  settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
-  close: 'Close',
-  details: 'Details',
-  stepOf: (i, n, kind) => `Step ${i} of ${n} · ${kind}`,
-  hint: { line: 'Hint: rest of the line', word: 'Hint: next word', off: 'Hint: off (mistakes only)' },
-  hintShort: { line: 'line', word: 'word', off: 'off' },
-  hintPick: { line: 'Full line', word: 'Next word', off: 'Mistakes only' },
-  skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' },
-  stop: 'Stop session',
-  settings: 'Settings',
-  kind: { type: 'Type', delete_code: 'Delete code', create_file: 'Create file', delete_file: 'Delete file' },
-  phase: {
-    idle: 'Ready, waiting for a plan',
-    preparing: 'Preparing the solution…',
-    finished: 'All steps finished. Nice work!',
-    stopped: 'Session stopped',
+/* All UI text in one place: English and Turkish locale tables. */
+const LOCALES = {
+  en: {
+    title: 'GHOST CODER',
+    settingsTitle: (v) => (v ? `SETTINGS · v${v}` : 'SETTINGS'),
+    back: 'Back',
+    tabs: { look: 'Look', agents: 'Agents', editor: 'Editor' },
+    themeSection: 'THEME',
+    themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk', auto: 'Match editor' },
+    skySection: 'BACKGROUND SCENE',
+    skyNames: { auto: 'Theme default', none: 'None', oled: 'Night sky', cyberpunk: 'Cyberpunk', light: 'Daylight', voltage: 'Voltage', paper: 'Paper hills', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk' },
+    settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
+    close: 'Close',
+    details: 'Details',
+    stepOf: (i, n, kind) => `Step ${i} of ${n} · ${kind}`,
+    hint: { line: 'Hint: rest of the line', word: 'Hint: next word', off: 'Hint: off (mistakes only)' },
+    hintShort: { line: 'line', word: 'word', off: 'off' },
+    hintPick: { line: 'Full line', word: 'Next word', off: 'Mistakes only' },
+    skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' },
+    stop: 'Stop session',
+    settings: 'Settings',
+    kind: { type: 'Type', delete_code: 'Delete code', create_file: 'Create file', delete_file: 'Delete file' },
+    phase: {
+      idle: 'Ready, waiting for a plan',
+      preparing: 'Preparing the solution…',
+      finished: 'All steps finished. Nice work!',
+      stopped: 'Session stopped',
+    },
+    doneTitle: 'Plan complete',
+    doneTime: 'time',
+    doneWpm: 'wpm',
+    doneMistakes: 'mistakes',
+    doneSteps: 'typed',
+    deltaPrev: 'vs last run',
+    typeHelp: 'Type the code shown below into the editor.',
+    deleteHelp: 'Delete the code marked in red in the editor.',
+    createHelp: 'Create this empty file (missing folders are created when you type the full path):',
+    deleteFileHelp: 'Delete this file:',
+    wrongPlace: 'Something outside the marked code changed. Undo it with Ctrl+Z.',
+    backToEditor: 'Back to editor',
+    hideCode: 'Hide code',
+    showCode: 'Show code',
+    copyPath: 'Copy path',
+    reveal: 'Reveal in file tree',
+    doneCreated: 'Done, created',
+    doneDeleted: 'Done, deleted',
+    allSteps: (n) => `ALL STEPS · ${n}`,
+    stepPreviewHint: 'Click a step to preview',
+    ctrlEnter: 'Ctrl+Enter',
+    taskPlaceholder: 'What do you want to do?',
+    taskPlaceholderAgent: 'Ask your agent, or type a task…',
+    composerAgentMeta: 'Agent MCP ready · Ctrl+Enter',
+    composerApiMeta: 'API key mode · Ctrl+Enter',
+    generate: 'Generate plan',
+    generateShort: 'Plan',
+    cancel: 'Cancel',
+    languageSection: 'LANGUAGE',
+    languageNames: { en: 'English', tr: 'Türkçe' },
+    editorSection: 'EDITOR',
+    conflicting: 'Turn off IntelliSense, inline suggestions and auto brackets while a session runs',
+    openOnStartup: 'Open Ghost Coder when the editor starts',
+    alwaysOnTop: 'Keep the widget above other apps',
+    recallMode: 'Recall mode: hints fade each time you start a recent plan again',
+    saveAfterEveryLine: 'Save the file after every correctly typed line',
+    why: 'Why this step?',
+    model: 'Model',
+    modelNeedsKey: 'Add your API key to choose',
+    modelsLoading: 'Loading…',
+    modelsFailed: (m) => `Couldn't load: ${m}`,
+    modelUnavailable: 'unavailable',
+    keyHelp: 'The key is for Generate plan and works with Claude. Using Codex, Gemini or Antigravity? Connect it under Agents and ask it from its terminal, no key needed.',
+    modelHelp: 'Agents like Claude Code keep using their own model.',
+    effortAuto: 'Automatic effort',
+    effortNames: { low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Max effort' },
+    whyMore: 'More',
+    whyLess: 'Less',
+    recallRun: (n) => `Recall · run ${n}`,
+    apiKey: 'ANTHROPIC API KEY',
+    keySet: 'set',
+    keyNotSet: 'not set',
+    save: 'Save',
+    keyPlaceholder: 'sk-ant-…',
+    mcpOff: 'MCP Off',
+    mcpConnected: 'MCP Connected',
+    mcp: (e) => `MCP · ${e}`,
+    dismiss: 'Dismiss',
+    resetAndRetry: 'Reset files & retry',
+    affectedFiles: (files) => `Affected: ${files.join(', ')}`,
+    ghost: 'Ghost',
+    ghostSection: 'GHOST\'S SKIN',
+    yours: 'yours',
+    yourOwn: 'Your own…',
+    yourOwnHint: 'Open the skins folder: drop a .txt there (see README.md)',
+    skinError: (e) => `This skin can't be used: ${e}`,
+    today: 'TODAY',
+    todayShort: 'Today',
+    week: '7 DAYS',
+    weekShort: '7d',
+    chars: 'chars',
+    accShort: 'acc',
+    sessionsShort: 'sessions',
+    nothingTyped: 'nothing typed yet',
+    activeSub: (dur) => `${dur} active`,
+    statsSub: (t) => (t.accuracy == null ? 'nothing typed yet' : `${t.accuracy}% accuracy · ${fmtDuration(t.activeSeconds)} active`),
+    streak: (n) => (n ? `${n}-day streak` : 'No streak yet'),
+    weekFoot: (w) => `${fmtNum(w.lines)} line${w.lines === 1 ? '' : 's'} · ${fmtNum(w.sessions)} session${w.sessions === 1 ? '' : 's'}`,
+    agentsSection: 'AGENTS',
+    agentsHelp: 'Lets the agent hand its plans to Ghost Coder. Restart the agent after a change.',
+    historySection: 'RECENT PLANS',
+    again: 'Again',
+    againHelp: 'Start this plan again from the first step (undo its changes first, e.g. with git)',
+    historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} steps`, p.runs > 1 ? `${p.runs} runs` : '', when].filter(Boolean).join(' · ')}`,
+    usageSection: 'PLAN LIMITS',
+    usageWindow: { session: 'Session', week: 'Week' },
+    usageResets: (when) => `resets ${when}`,
+    usageUnavailable: 'no limits to show',
+    usageWarning: (name, win, used, when) => `${name}: ${win === 'session' ? 'session' : 'weekly'} limit ${used}% used${when ? ` · resets ${when}` : ''}.`,
+    usageIdle: (names) => `No use yet: ${names.join(', ')}`,
+    agentState: { connected: 'Connected', off: 'Not connected', different: 'Has another ghost-coder server', missing: 'Not found' },
+    connect: 'Connect',
+    disconnect: 'Disconnect',
+    replace: 'Replace',
+    working: 'Working…',
+    connectedTo: (a) => `Connected: ${a}`,
+    planBy: (a) => `Plan by ${a}`,
+    hintBadge: (m) => `hint · ${m}`,
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    agentNames: {
+      mcp: 'your agent',
+      'claude-code': 'Claude Code',
+      'codex-mcp-client': 'Codex',
+      'gemini-cli-mcp-client': 'Gemini CLI',
+    },
   },
-  doneTitle: 'Plan complete',
-  doneTime: 'time',
-  doneMistakes: 'mistakes',
-  doneSteps: 'typed',
-  typeHelp: 'Type the code shown below into the editor.',
-  deleteHelp: 'Delete the code marked in red in the editor.',
-  createHelp: 'Create this empty file (missing folders are created when you type the full path):',
-  deleteFileHelp: 'Delete this file:',
-  wrongPlace: 'Something outside the marked code changed. Undo it with Ctrl+Z.',
-  backToEditor: 'Back to editor',
-  hideCode: 'Hide code',
-  showCode: 'Show code',
-  copyPath: 'Copy path',
-  reveal: 'Reveal in file tree',
-  doneCreated: 'Done, created',
-  doneDeleted: 'Done, deleted',
-  allSteps: (n) => `ALL STEPS · ${n}`,
-  ctrlEnter: 'Ctrl+Enter',
-  taskPlaceholder: 'What do you want to do?',
-  generate: 'Generate plan',
-  cancel: 'Cancel',
-  editorSection: 'EDITOR',
-  conflicting: 'Turn off IntelliSense, inline suggestions and auto brackets while a session runs',
-  openOnStartup: 'Open Ghost Coder when the editor starts',
-  alwaysOnTop: 'Keep the widget above other apps',
-  recallMode: 'Recall mode: hints fade each time you start a recent plan again',
-  saveAfterEveryLine: 'Save the file after every correctly typed line',
-  why: 'Why this step?',
-  model: 'Model',
-  modelNeedsKey: 'Add your API key to choose',
-  modelsLoading: 'Loading…',
-  modelsFailed: (m) => `Couldn't load: ${m}`,
-  keyHelp: 'The key is for Generate plan and works with Claude. Using Codex, Gemini or Antigravity? Connect it under Agents and ask it from its terminal, no key needed.',
-  modelHelp: 'Agents like Claude Code keep using their own model.',
-  effortAuto: 'Automatic effort',
-  effortNames: { low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Max effort' },
-  whyMore: 'More',
-  whyLess: 'Less',
-  recallRun: (n) => `Recall · run ${n}`,
-  apiKey: 'ANTHROPIC API KEY',
-  keySet: 'set',
-  keyNotSet: 'not set',
-  save: 'Save',
-  keyPlaceholder: 'sk-ant-…',
-  mcpOff: 'MCP · not running',
-  mcp: (e) => `MCP · ${e}`,
-  dismiss: 'Dismiss',
-  ghost: 'Ghost',
-  ghostSection: 'GHOST\'S SKIN',
-  yours: 'yours',
-  yourOwn: 'Your own…',
-  yourOwnHint: 'Open the skins folder: drop a .txt there (see README.md)',
-  skinError: (e) => `This skin can't be used: ${e}`,
-  today: 'TODAY',
-  week: '7 DAYS',
-  chars: 'chars',
-  statsSub: (t) => (t.accuracy == null ? 'nothing typed yet' : `${t.accuracy}% accuracy · ${fmtDuration(t.activeSeconds)} active`),
-  streak: (n) => (n ? `${n}-day streak` : 'No streak yet'),
-  weekFoot: (w) => `${fmtNum(w.lines)} line${w.lines === 1 ? '' : 's'} · ${fmtNum(w.sessions)} session${w.sessions === 1 ? '' : 's'}`,
-  agentsSection: 'AGENTS',
-  agentsHelp: 'Lets the agent hand its plans to Ghost Coder. Restart the agent after a change.',
-  historySection: 'RECENT PLANS',
-  again: 'Again',
-  againHelp: 'Start this plan again from the first step (undo its changes first, e.g. with git)',
-  historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} steps`, p.runs > 1 ? `${p.runs} runs` : '', when].filter(Boolean).join(' · ')}`,
-  usageSection: 'PLAN LIMITS',
-  usageWindow: { session: 'Session', week: 'Week' },
-  usageResets: (when) => `resets ${when}`,
-  usageUnavailable: 'no limits to show',
-  usageWarning: (name, win, used, when) => `${name}: ${win === 'session' ? 'session' : 'weekly'} limit ${used}% used${when ? ` · resets ${when}` : ''}.`,
-  usageIdle: (names) => `No use yet: ${names.join(', ')}`, // model groups at 0 % share one line
-  agentState: { connected: 'Connected', off: 'Not connected', different: 'Has another ghost-coder server', missing: 'Not found' },
-  connect: 'Connect',
-  disconnect: 'Disconnect',
-  replace: 'Replace',
-  working: 'Working…',
-  connectedTo: (a) => `Connected: ${a}`,
-  planBy: (a) => `Plan by ${a}`,
-  // MCP clientInfo names → display names ("mcp": an agent that did not name itself). Others are shown as sent.
-  agentNames: {
-    mcp: 'your agent',
-    'claude-code': 'Claude Code',
-    'codex-mcp-client': 'Codex',
-    'gemini-cli-mcp-client': 'Gemini CLI',
+  tr: {
+    title: 'GHOST CODER',
+    settingsTitle: (v) => (v ? `AYARLAR · v${v}` : 'AYARLAR'),
+    back: 'Geri',
+    tabs: { look: 'Görünüm', agents: 'Ajanlar', editor: 'Editör' },
+    themeSection: 'TEMA',
+    themeNames: { oled: 'OLED siyah', cyberpunk: 'Cyberpunk', light: 'Açık', voltage: 'Voltage', paper: 'Kağıt', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi masa', auto: 'Editöre uyumlu' },
+    skySection: 'ARKA PLAN SAHNESİ',
+    skyNames: { auto: 'Tema varsayılanı', none: 'Yok', oled: 'Gece gökyüzü', cyberpunk: 'Cyberpunk', light: 'Gündüz', voltage: 'Voltage', paper: 'Kağıt tepeler', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi masa' },
+    settingsFoot: 'Kendi kostümlerin ~/.ghost-coder/skins klasöründe durur',
+    close: 'Kapat',
+    details: 'Detaylar',
+    stepOf: (i, n, kind) => `Adım ${i}/${n} · ${kind}`,
+    hint: { line: 'İpucu: satırın devamı', word: 'İpucu: sonraki kelime', off: 'İpucu: kapalı (sadece hatalar)' },
+    hintShort: { line: 'satır', word: 'kelime', off: 'kapalı' },
+    hintPick: { line: 'Tam satır', word: 'Sonraki kelime', off: 'Sadece hatalar' },
+    skip: { type: 'Bu adımı benim yerime yaz', delete_code: 'Benim yerime sil', create_file: 'Benim yerime oluştur', delete_file: 'Silmeden atla' },
+    stop: 'Oturumu durdur',
+    settings: 'Ayarlar',
+    kind: { type: 'Yaz', delete_code: 'Kod sil', create_file: 'Dosya oluştur', delete_file: 'Dosya sil' },
+    phase: {
+      idle: 'Hazır, plan bekleniyor',
+      preparing: 'Çözüm hazırlanıyor…',
+      finished: 'Tüm adımlar tamamlandı. Eline sağlık!',
+      stopped: 'Oturum durduruldu',
+    },
+    doneTitle: 'Plan tamamlandı',
+    doneTime: 'süre',
+    doneWpm: 'wpm',
+    doneMistakes: 'hata',
+    doneSteps: 'yazılan',
+    deltaPrev: 'önceki denemeye göre',
+    typeHelp: 'Aşağıdaki kodu editöre yaz.',
+    deleteHelp: 'Editörde kırmızıyla işaretlenen kodu sil.',
+    createHelp: 'Bu boş dosyayı oluştur (tam yolu yazdığında eksik klasörler de oluşur):',
+    deleteFileHelp: 'Bu dosyayı sil:',
+    wrongPlace: 'İşaretli alanın dışında bir değişiklik oldu. Ctrl+Z ile geri al.',
+    backToEditor: 'Editöre dön',
+    hideCode: 'Kodu gizle',
+    showCode: 'Kodu göster',
+    copyPath: 'Yolu kopyala',
+    reveal: 'Dosya ağacında göster',
+    doneCreated: 'Oluşturdum',
+    doneDeleted: 'Sildim',
+    allSteps: (n) => `TÜM ADIMLAR · ${n}`,
+    stepPreviewHint: 'Önizlemek için adıma tıkla',
+    ctrlEnter: 'Ctrl+Enter',
+    taskPlaceholder: 'Ne yapmak istiyorsun?',
+    taskPlaceholderAgent: 'Ajanına sor veya bir görev yaz…',
+    composerAgentMeta: 'Ajan MCP hazır · Ctrl+Enter',
+    composerApiMeta: 'API anahtarı modu · Ctrl+Enter',
+    generate: 'Plan oluştur',
+    generateShort: 'Plan',
+    cancel: 'İptal',
+    languageSection: 'DİL',
+    languageNames: { en: 'English', tr: 'Türkçe' },
+    editorSection: 'EDİTÖR',
+    conflicting: 'Oturum sırasında IntelliSense, satır içi öneriler ve otomatik parantezi kapat',
+    openOnStartup: 'Editör açıldığında Ghost Coder\'ı aç',
+    alwaysOnTop: 'Pencereyi diğer uygulamaların üstünde tut',
+    recallMode: 'Hatırlama modu: eski bir planı tekrar açtıkça ipuçları azalır',
+    saveAfterEveryLine: 'Doğru yazılan her satırdan sonra dosyayı kaydet',
+    why: 'Neden bu adım?',
+    model: 'Model',
+    modelNeedsKey: 'Seçmek için API anahtarını ekle',
+    modelsLoading: 'Yükleniyor…',
+    modelsFailed: (m) => `Yüklenemedi: ${m}`,
+    modelUnavailable: 'kullanılamıyor',
+    keyHelp: 'Anahtar sadece Plan oluştur (Claude) içindir. Codex, Gemini veya Antigravity kullanıyorsan Ajanlar sekmesinden bağla; anahtar gerekmez.',
+    modelHelp: 'Claude Code gibi ajanlar kendi modellerini kullanmaya devam eder.',
+    effortAuto: 'Otomatik efor',
+    effortNames: { low: 'Düşük efor', medium: 'Orta efor', high: 'Yüksek efor', xhigh: 'Çok yüksek efor', max: 'Maksimum efor' },
+    whyMore: 'Daha fazla',
+    whyLess: 'Daha az',
+    recallRun: (n) => `Hatırlama · ${n}. deneme`,
+    apiKey: 'ANTHROPIC API ANAHTARI',
+    keySet: 'kayıtlı',
+    keyNotSet: 'yok',
+    save: 'Kaydet',
+    keyPlaceholder: 'sk-ant-…',
+    mcpOff: 'MCP Kapalı',
+    mcpConnected: 'MCP Bağlı',
+    mcp: (e) => `MCP · ${e}`,
+    dismiss: 'Kapat',
+    resetAndRetry: 'Dosyaları sıfırla ve dene',
+    affectedFiles: (files) => `Etkilenen: ${files.join(', ')}`,
+    ghost: 'Hayalet',
+    ghostSection: 'HAYALET KOSTÜMÜ',
+    yours: 'senin',
+    yourOwn: 'Kendi kostümün…',
+    yourOwnHint: 'Kostüm klasörünü aç: içine .txt dosyası bırak (README.md)',
+    skinError: (e) => `Bu kostüm kullanılamıyor: ${e}`,
+    today: 'BUGÜN',
+    todayShort: 'Bugün',
+    week: '7 GÜN',
+    weekShort: '7g',
+    chars: 'karakter',
+    accShort: 'doğruluk',
+    sessionsShort: 'oturum',
+    nothingTyped: 'henüz yazılan yok',
+    activeSub: (dur) => `${dur} aktif`,
+    statsSub: (t) => (t.accuracy == null ? 'henüz yazılan yok' : `%${t.accuracy} doğruluk · ${fmtDuration(t.activeSeconds)} aktif`),
+    streak: (n) => (n ? `${n} günlük seri` : 'Henüz seri yok'),
+    weekFoot: (w) => `${fmtNum(w.lines)} satır · ${fmtNum(w.sessions)} oturum`,
+    agentsSection: 'AJANLAR',
+    agentsHelp: 'Ajanın planlarını Ghost Coder\'a aktarmasını sağlar. Değişiklikten sonra ajanı yeniden başlat.',
+    historySection: 'SON PLANLAR',
+    again: 'Tekrar',
+    againHelp: 'Bu planı ilk adımdan tekrar başlat (önce değişiklikleri git ile geri al)',
+    historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} adım`, p.runs > 1 ? `${p.runs} deneme` : '', when].filter(Boolean).join(' · ')}`,
+    usageSection: 'PLAN LİMİTLERİ',
+    usageWindow: { session: 'Oturum', week: 'Haftalık' },
+    usageResets: (when) => `yenilenme ${when}`,
+    usageUnavailable: 'gösterilecek limit yok',
+    usageWarning: (name, win, used, when) => `${name}: ${win === 'session' ? 'oturum' : 'haftalık'} limitinin %${used} kadarı doldu${when ? ` · yenilenme ${when}` : ''}.`,
+    usageIdle: (names) => `Henüz kullanım yok: ${names.join(', ')}`,
+    agentState: { connected: 'Bağlı', off: 'Bağlı değil', different: 'Başka bir ghost-coder sunucusu var', missing: 'Bulunamadı' },
+    connect: 'Bağla',
+    disconnect: 'Bağlantıyı kes',
+    replace: 'Değiştir',
+    working: 'İşleniyor…',
+    connectedTo: (a) => `Bağlı: ${a}`,
+    planBy: (a) => `Plan: ${a}`,
+    hintBadge: (m) => `ipucu · ${m}`,
+    months: ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'],
+    agentNames: {
+      mcp: 'ajanın',
+      'claude-code': 'Claude Code',
+      'codex-mcp-client': 'Codex',
+      'gemini-cli-mcp-client': 'Gemini CLI',
+    },
   },
 };
+let lang = 'en';
+let STRINGS = LOCALES.en;
 
 const ICONS = {
   skip: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5l8 5.5-8 5.5z" stroke-linejoin="round"/><path d="M13.5 2.5v11"/></svg>',
   stop: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>',
   chevron: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
   close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  send: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
 };
 
@@ -149,9 +308,14 @@ let modelsAsked = false;
 let modelSig = '';
 let state = { phase: 'idle', steps: [], stepIdx: 0, ghostMode: 'line', progress: 0, error: false, wrongPlace: false };
 // detailsOpen: null until the user toggles it (then open by default only in a docked view, where there is room).
-const ui = Object.assign({ settingsOpen: false, hideCode: false, detailsOpen: null, task: '' }, host.getState());
+const ui = Object.assign({ settingsOpen: false, hideCode: false, detailsOpen: null, task: '', previewStep: null }, host.getState());
 ui.settingsOpen = false; // a (re)opened panel always starts on the main view
+ui.previewStep = null;
+lang = ui.lang === 'tr' ? 'tr' : 'en';
+STRINGS = LOCALES[lang];
 let errorMessage = null;
+let errorDetails = [];
+let errorReplayFix = null;
 let usageNotice = null; // a plan limit nearly reached (yellow banner below an error)
 const USAGE_WARN_AT = 90; // % of a window
 let stats = null; // last "stats" message; the section stays hidden until one arrives
@@ -228,8 +392,10 @@ function percent() {
 
 /* ------------------------------------------------------------ skeleton ---- */
 
-// The panel's colour themes (panel.css: html[data-theme]); each has its own sky scene (ghost.js, sky()).
+// The panel's colour themes (panel.css: html[data-theme]). "auto" (Match editor) is the calm IDE-native default;
+// the other themes each have their own palette and animated sky scene (ghost.js, sky()).
 const THEMES = [
+  { id: 'auto', dot: 'linear-gradient(135deg, #27272a 50%, #f4f4f5 50%)' },
   { id: 'oled', dot: '#a1a1aa' },
   { id: 'cyberpunk', dot: '#00e5ff' },
   { id: 'light', dot: '#fbbf24' },
@@ -238,7 +404,18 @@ const THEMES = [
   { id: 'aurora', dot: '#34d399' },
   { id: 'sakura', dot: '#f9a8d4' },
   { id: 'lofi', dot: '#c4b5fd' },
-  { id: 'auto', dot: 'linear-gradient(135deg, #18181b 50%, #f4f4f5 50%)' },
+];
+const SKIES = [
+  { id: 'auto', dot: 'linear-gradient(135deg, #27272a 50%, #f4f4f5 50%)' },
+  { id: 'none', dot: 'transparent;box-shadow:inset 0 0 0 1px var(--muted)' },
+  { id: 'oled', dot: '#818cf8' },
+  { id: 'cyberpunk', dot: '#00e5ff' },
+  { id: 'light', dot: '#fbbf24' },
+  { id: 'voltage', dot: 'linear-gradient(135deg, #fcee0c 50%, #03d8f3 50%)' },
+  { id: 'paper', dot: '#e8b98a' },
+  { id: 'aurora', dot: '#34d399' },
+  { id: 'sakura', dot: '#f9a8d4' },
+  { id: 'lofi', dot: '#c4b5fd' },
 ];
 // A light theme gives every ghost a thin outline (its white body would disappear on the page).
 const OUTLINES = { light: '#a1a1aa', paper: '#b9b2a2' };
@@ -260,67 +437,89 @@ root.innerHTML = `
   <div id="mainView">
     <div class="hero">
       <canvas class="scene" id="scene"></canvas>
-      <div class="pct empty" id="pct">0<small>%</small></div>
+      <div class="hero-left">
+        <div class="pct empty" id="pct">0<small>%</small></div>
+        <span class="wpm-badge" id="wpmBadge" hidden></span>
+      </div>
       <div class="sky" id="sky"></div>
     </div>
     <div class="bar"><div id="bar"></div></div>
-    <div class="line" id="line"></div>
+    <div class="line-row">
+      <div class="line ellipsis" id="line"></div>
+      <button class="mini-stats" id="miniStats" data-a="details" title="${esc(STRINGS.details)}" hidden></button>
+    </div>
     <div class="seg" id="hintSeg">
       ${['line', 'word', 'off'].map((m) => `<button data-a="ghostMode" data-mode="${m}" title="${esc(STRINGS.hint[m])}">${esc(STRINGS.hintPick[m])}</button>`).join('')}
     </div>
     <section id="session"></section>
     <section id="taskBox">
-      <textarea id="task" rows="1" placeholder="${esc(STRINGS.taskPlaceholder)}"></textarea>
-      <button class="primary" id="btnGenerate" data-a="generate">${esc(STRINGS.generate)}</button>
+      <div class="composer" id="composer">
+        <textarea id="task" rows="1" placeholder="${esc(STRINGS.taskPlaceholder)}"></textarea>
+        <div class="composer-foot">
+          <span class="composer-meta ellipsis" id="composerMeta"></span>
+          <button class="composer-send" id="btnGenerate" data-a="generate" title="${esc(`${STRINGS.generate} (${STRINGS.ctrlEnter})`)}" aria-label="${esc(STRINGS.generate)}"><span>${esc(STRINGS.generateShort)}</span>${ICONS.send}</button>
+        </div>
+      </div>
     </section>
     <section id="details" hidden>
-      <div id="stats"></div>
-      <div id="stepList"></div>
-      <div id="historyList"></div>
+      <div class="details-inner">
+        <div id="stats"></div>
+        <div id="stepList"></div>
+        <div id="historyList"></div>
+      </div>
     </section>
   </div>
   <section id="usage" hidden></section>
   <div id="settingsView" hidden>
     <div class="header side-head" id="sideHead">
       <span class="title" id="sideTitle"></span>
-      <div class="icons"><button class="icon" data-a="settings" title="${esc(STRINGS.close)}">${ICONS.close}</button></div>
+      <div class="icons"><button class="icon" data-a="settings" id="btnSideClose" title="${esc(STRINGS.close)}">${ICONS.close}</button></div>
     </div>
     <div class="tabs">
       ${['look', 'agents', 'editor'].map((t) => `<button class="tab" data-a="tab" data-tab="${t}" id="tab-${t}">${esc(STRINGS.tabs[t])}</button>`).join('')}
     </div>
     <div class="settings-body" id="settingsBody">
       <div class="pane" id="pane-look">
-        <span class="label">${esc(STRINGS.themeSection)}</span>
+        <span class="label" id="lblTheme">${esc(STRINGS.themeSection)}</span>
         <div class="chips" id="themes"></div>
-        <span class="label">${esc(STRINGS.ghostSection)}</span>
+        <span class="label" id="lblSky">${esc(STRINGS.skySection)}</span>
+        <div class="chips" id="skies"></div>
+        <span class="label" id="lblGhost">${esc(STRINGS.ghostSection)}</span>
         <div class="skins" id="skins"></div>
       </div>
       <div class="pane" id="pane-agents">
-        <span class="label">${esc(STRINGS.agentsSection)}</span>
+        <span class="label" id="lblAgents">${esc(STRINGS.agentsSection)}</span>
         <div class="agents" id="agents"></div>
-        <div class="agents-help">${esc(STRINGS.agentsHelp)}</div>
+        <div class="agents-help" id="lblAgentsHelp">${esc(STRINGS.agentsHelp)}</div>
       </div>
       <div class="pane" id="pane-editor">
-        <div class="row"><span class="label">${esc(STRINGS.apiKey)}</span><span class="dim" id="keyState" style="font-size:9px"></span></div>
+        <span class="label" id="lblLang">${esc(STRINGS.languageSection)}</span>
+        <div class="pickrow" id="langRow">
+          <select id="selLang">
+            <option value="en"${lang === 'en' ? ' selected' : ''}>${esc(STRINGS.languageNames.en)}</option>
+            <option value="tr"${lang === 'tr' ? ' selected' : ''}>${esc(STRINGS.languageNames.tr)}</option>
+          </select>
+        </div>
+        <div class="row"><span class="label" id="lblApiKey">${esc(STRINGS.apiKey)}</span><span class="dim" id="keyState" style="font-size:9px"></span></div>
         <div class="keyrow">
           <input type="password" id="apiKey" placeholder="${esc(STRINGS.keyPlaceholder)}" autocomplete="off" spellcheck="false">
-          <button class="link" data-a="saveKey">${esc(STRINGS.save)}</button>
+          <button class="link" data-a="saveKey" id="btnSaveKey">${esc(STRINGS.save)}</button>
         </div>
-        <div class="agents-help">${esc(STRINGS.keyHelp)}</div>
+        <div class="agents-help" id="lblKeyHelp">${esc(STRINGS.keyHelp)}</div>
         <div id="modelBox" hidden>
-          <div class="row"><span class="label">${esc(STRINGS.model)}</span><span class="dim" id="modelState" style="font-size:9px"></span></div>
+          <div class="row"><span class="label" id="lblModel">${esc(STRINGS.model)}</span><span class="dim" id="modelState" style="font-size:9px"></span></div>
           <div class="pickrow"><select id="selModel"></select><select id="selEffort"></select></div>
-          <div class="agents-help">${esc(STRINGS.modelHelp)}</div>
+          <div class="agents-help" id="lblModelHelp">${esc(STRINGS.modelHelp)}</div>
         </div>
-        <span class="label">${esc(STRINGS.editorSection)}</span>
-        <label class="check"><input type="checkbox" id="chkConflicting"><span>${esc(STRINGS.conflicting)}</span></label>
-        <label class="check"><input type="checkbox" id="chkSaveAfterLine"><span>${esc(STRINGS.saveAfterEveryLine)}</span></label>
-        <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span>${esc(STRINGS.openOnStartup)}</span></label>
-        <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span>${esc(STRINGS.recallMode)}</span></label>
-        <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span>${esc(STRINGS.alwaysOnTop)}</span></label>
+        <span class="label" id="lblEditor">${esc(STRINGS.editorSection)}</span>
+        <label class="check"><input type="checkbox" id="chkConflicting"><span id="lblConflicting">${esc(STRINGS.conflicting)}</span></label>
+        <label class="check"><input type="checkbox" id="chkSaveAfterLine"><span id="lblSaveAfterLine">${esc(STRINGS.saveAfterEveryLine)}</span></label>
+        <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span id="lblStartup">${esc(STRINGS.openOnStartup)}</span></label>
+        <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span id="lblRecall">${esc(STRINGS.recallMode)}</span></label>
+        <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span id="lblOnTop">${esc(STRINGS.alwaysOnTop)}</span></label>
       </div>
     </div>
-    <div class="settings-foot">${esc(STRINGS.settingsFoot)}</div>
+    <div class="settings-foot" id="lblSettingsFoot">${esc(STRINGS.settingsFoot)}</div>
   </div>
   <div class="footer" id="footer"><span id="mcp" class="ellipsis"></span><span id="hintMode"></span></div>`;
 
@@ -343,33 +542,103 @@ ghostCanvas.addEventListener('click', () => { if (ghost) ghost.poke(); });
 
 // The chosen theme comes with the "skins" message (settings.json, shared by all editors). The last one is kept in
 // the panel's own state too, so a reopened panel starts in it instead of flashing the default.
-let theme = 'oled';
+const DEFAULT_THEME = 'auto';
+let theme = DEFAULT_THEME;
+let skyScene = 'auto'; // 'auto' (theme default), 'none', or one of Ghost.THEMES
+let hostTheme = null; // Visual Studio's live VSColorTheme palette (PROTOCOL.md, "hostTheme")
 
-// "Match editor" follows the editor's light or dark colours (VS Code puts vscode-light / vscode-dark on the body, other
-// hosts don't: the chip is hidden there). Any other theme stays as picked, whatever the editor does.
+const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
+const HOST_THEME_VARS = {
+  bg: '--host-bg',
+  card: '--host-card',
+  cardOn: '--host-card-on',
+  input: '--host-input',
+  line: '--host-line',
+  edge: '--host-edge',
+  track: '--host-track',
+  text: '--host-text',
+  muted: '--host-muted',
+  dim: '--host-dim',
+  bright: '--host-bright',
+  accent: '--host-accent',
+  accentHover: '--host-accent-hover',
+  onAccent: '--host-on-accent',
+  focus: '--host-focus',
+};
+
+// "Match editor" follows the editor's live theme tokens: --vscode-* in Antigravity/VS Code/Cursor, and
+// --host-* pushed by Visual Studio 2026 via VSColorTheme.
 const editorColors = () => ['vscode-light', 'vscode-dark', 'vscode-high-contrast', 'vscode-high-contrast-light']
   .find((c) => document.body.classList.contains(c)) || null;
-const resolveTheme = (id) => (id === 'auto' ? (/light/.test(editorColors() || '') ? 'light' : 'oled') : id);
+const isHostLight = () => (hostTheme ? !!hostTheme.light : /light/.test(editorColors() || ''));
+
+function applyHostTheme(palette) {
+  if (!palette || typeof palette !== 'object') return;
+  hostTheme = palette;
+  const style = document.documentElement.style;
+  for (const [k, cssVar] of Object.entries(HOST_THEME_VARS)) {
+    const v = palette[k];
+    if (typeof v === 'string' && SAFE_COLOR.test(v.trim())) style.setProperty(cssVar, v.trim());
+  }
+  applyTheme(theme);
+}
+
 if (typeof MutationObserver === 'function') {
   new MutationObserver(() => { if (theme === 'auto') applyTheme('auto'); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
+function resolveSky() {
+  if (skyScene === 'none') return null;
+  if (skyScene && skyScene !== 'auto') return skyScene;
+  return theme === 'auto' ? null : theme;
+}
+
+function syncSky() {
+  const activeSky = resolveSky();
+  document.documentElement.classList.toggle('has-sky', !!activeSky);
+  if (scene) {
+    if (scene.setActive) scene.setActive(!!activeSky);
+    if (activeSky) scene.setTheme(activeSky);
+  }
+}
+
+function applySky(id) {
+  skyScene = SKIES.some((s) => s.id === id) ? id : 'auto';
+  syncSky();
+  if (ui.sky !== skyScene) { ui.sky = skyScene; saveUi(); }
+  renderSkies();
+}
+
+function renderSkies() {
+  $('skies').innerHTML = SKIES.map((s) => `<button class="chip${s.id === skyScene ? ' on' : ''}" data-a="sky" data-id="${s.id}">
+    <i style="background:${s.dot}"></i>${esc(STRINGS.skyNames[s.id])}</button>`).join('');
+}
+
 function applyTheme(id) {
-  theme = THEMES.some((t) => t.id === id) ? id : 'oled';
-  const shown = resolveTheme(theme);
-  document.documentElement.dataset.theme = shown;
-  if (scene) scene.setTheme(shown);
-  if (typeof Ghost !== 'undefined') Ghost.setOutline(OUTLINES[shown] || null);
+  theme = THEMES.some((t) => t.id === id) ? id : DEFAULT_THEME;
+  const native = theme === 'auto';
+  const light = native ? isHostLight() : !!OUTLINES[theme];
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.classList.toggle('host-light', native && light);
+  syncSky();
+  if (ghost) {
+    if (ghost.setScale) ghost.setScale(2);
+    if (ghost.setWander) ghost.setWander(true);
+  }
+  if (typeof Ghost !== 'undefined') Ghost.setOutline(native ? (light ? '#a1a1aa' : null) : (OUTLINES[theme] || null));
+  if (ghost && ghost.redraw) ghost.redraw();
   if (ui.theme !== theme) { ui.theme = theme; saveUi(); }
   renderThemes();
 }
 
 function renderThemes() {
-  $('themes').innerHTML = THEMES.filter((t) => t.id !== 'auto' || editorColors()).map((t) => `<button class="chip${t.id === theme ? ' on' : ''}" data-a="theme" data-id="${t.id}">
+  const supportsAuto = !!(editorColors() || hostTheme || theme === 'auto');
+  $('themes').innerHTML = THEMES.filter((t) => t.id !== 'auto' || supportsAuto).map((t) => `<button class="chip${t.id === theme ? ' on' : ''}" data-a="theme" data-id="${t.id}">
     <i style="background:${t.dot}"></i>${esc(STRINGS.themeNames[t.id])}</button>`).join('');
 }
 
-applyTheme(ui.theme);
+applySky(ui.sky || 'auto');
+applyTheme(ui.theme || DEFAULT_THEME);
 
 /* --------------------------------------------------------------- skins ---- */
 
@@ -378,6 +647,67 @@ let skinList = [];
 let selectedSkin = 'classic';
 let cardGhosts = []; // the ghosts running in the open settings' cards
 let cardsShown = false;
+
+function applyLang(id) {
+  const next = id === 'tr' ? 'tr' : 'en';
+  if (lang === next && STRINGS === LOCALES[next]) return;
+  lang = next;
+  STRINGS = LOCALES[lang];
+  if (ui.lang !== lang) { ui.lang = lang; saveUi(); }
+  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = lang;
+  const setText = (elId, text) => { const el = $(elId); if (el) el.textContent = text; };
+  const setTitle = (elId, text) => { const el = $(elId); if (el) el.title = text; };
+  setTitle('btnStop', STRINGS.stop);
+  setTitle('btnDetails', STRINGS.details);
+  setTitle('btnSettings', STRINGS.settings);
+  setTitle('btnBack', STRINGS.back);
+  setTitle('btnClose', STRINGS.close);
+  setTitle('btnSideClose', STRINGS.close);
+  setTitle('miniStats', STRINGS.details);
+  setTitle('btnGenerate', `${STRINGS.generate} (${STRINGS.ctrlEnter})`);
+  const genBtn = $('btnGenerate');
+  if (genBtn) {
+    genBtn.setAttribute('aria-label', STRINGS.generate);
+    const sp = genBtn.querySelector('span');
+    if (sp) sp.textContent = STRINGS.generateShort;
+  }
+  ghostCanvas.title = STRINGS.ghost;
+  for (const b of $('hintSeg').children) {
+    const m = b.dataset.mode;
+    b.textContent = STRINGS.hintPick[m] || m;
+    b.title = STRINGS.hint[m] || '';
+  }
+  for (const t of ['look', 'agents', 'editor']) setText(`tab-${t}`, STRINGS.tabs[t]);
+  setText('lblTheme', STRINGS.themeSection);
+  setText('lblSky', STRINGS.skySection);
+  setText('lblGhost', STRINGS.ghostSection);
+  setText('lblAgents', STRINGS.agentsSection);
+  setText('lblAgentsHelp', STRINGS.agentsHelp);
+  setText('lblLang', STRINGS.languageSection);
+  setText('lblApiKey', STRINGS.apiKey);
+  setText('btnSaveKey', STRINGS.save);
+  setText('lblKeyHelp', STRINGS.keyHelp);
+  setText('lblModel', STRINGS.model);
+  setText('lblModelHelp', STRINGS.modelHelp);
+  setText('lblEditor', STRINGS.editorSection);
+  setText('lblConflicting', STRINGS.conflicting);
+  setText('lblSaveAfterLine', STRINGS.saveAfterEveryLine);
+  setText('lblStartup', STRINGS.openOnStartup);
+  setText('lblRecall', STRINGS.recallMode);
+  setText('lblOnTop', STRINGS.alwaysOnTop);
+  setText('lblSettingsFoot', STRINGS.settingsFoot);
+  if ($('selLang')) $('selLang').value = lang;
+  modelSig = ''; // refresh localized effort/model labels
+  renderThemes();
+  renderSkies();
+  renderSkins(true);
+  renderAgents();
+  renderSession();
+  renderStats();
+  renderHistory();
+  renderUsage();
+  renderChrome();
+}
 
 function readSkins(m) {
   skinList = (Array.isArray(m.skins) ? m.skins : []).filter((s) => s && typeof s.id === 'string').map((s) => {
@@ -390,7 +720,9 @@ function readSkins(m) {
   });
   if (typeof m.selected === 'string') selectedSkin = m.selected;
   applySkin();
-  applyTheme(typeof m.theme === 'string' ? m.theme : 'oled');
+  applySky(typeof m.sky === 'string' ? m.sky : 'auto');
+  applyTheme(typeof m.theme === 'string' ? m.theme : DEFAULT_THEME);
+  if (m.lang === 'en' || m.lang === 'tr') applyLang(m.lang);
 }
 
 function applySkin() {
@@ -423,9 +755,13 @@ function renderSkins(force) {
     card.append(art, label);
     if (s.user) card.append(Object.assign(document.createElement('small'), { textContent: STRINGS.yours }));
     if (s.skin) {
-      const g = Ghost.mount(art, 2, s.skin);
+      // Static until hovered/focused: avoids running 30+ 20fps timers at once while settings are open.
+      const g = Ghost.mount(art, 2, s.skin, { static: true });
       cardGhosts.push(g);
-      card.addEventListener('mouseenter', () => g.poke());
+      card.addEventListener('mouseenter', () => { g.setAnimated(true); g.poke(); });
+      card.addEventListener('mouseleave', () => g.setAnimated(false));
+      card.addEventListener('focus', () => g.setAnimated(true));
+      card.addEventListener('blur', () => g.setAnimated(false));
     } else {
       art.className = 'skin-ph';
       art.style.width = `${Ghost.W * 2}px`;
@@ -501,7 +837,48 @@ function explanationHtml(cur) {
 const CONFETTI = ['#fcee0c', '#03d8f3', '#ff3b5c', '#a78bfa', '#4ade80', '#fb923c'];
 let celebrated = ''; // the finished plan whose confetti already fell
 
-/** The card when a plan is done: the numbers, confetti once, and "Again" for the plan that was just finished. */
+// Live typing speed (WPM) tracker: counts active typing intervals (gaps <= 15s) across the current session.
+const WPM_IDLE_MS = 15 * 1000;
+let wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, finalWpm: null };
+
+function updateWpm(s) {
+  if (s.phase !== 'in_progress') {
+    if (s.phase === 'finished') {
+      const cur = currentWpm();
+      if (cur != null) wpm.finalWpm = cur;
+    } else {
+      wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, finalWpm: null };
+    }
+    return;
+  }
+  const key = `${s.summary || ''}|${s.steps.length}`;
+  const now = Date.now();
+  if (wpm.planKey !== key) {
+    wpm = { planKey: key, lastAt: 0, activeMs: 0, chars: 0, stepIdx: s.stepIdx, progress: s.progress || 0, finalWpm: null };
+    return;
+  }
+  const prog = s.progress || 0;
+  if (s.stepIdx === wpm.stepIdx && prog > wpm.progress) {
+    const delta = prog - wpm.progress;
+    // Ignore large jumps from skipping a step
+    if (delta <= 12) {
+      if (wpm.lastAt && now - wpm.lastAt <= WPM_IDLE_MS) wpm.activeMs += now - wpm.lastAt;
+      else if (!wpm.lastAt) wpm.activeMs += 400;
+      wpm.chars += delta;
+      wpm.lastAt = now;
+    }
+  }
+  wpm.stepIdx = s.stepIdx;
+  wpm.progress = prog;
+}
+
+function currentWpm() {
+  if (wpm.chars < 10 || wpm.activeMs < 2000) return null;
+  const val = Math.round((wpm.chars / 5) / (wpm.activeMs / 60000));
+  return Math.max(1, Math.min(300, val));
+}
+
+/** The card when a plan is done: the numbers, recall deltas vs previous run, confetti once, and "Again". */
 function doneCard(s) {
   const r = s.result;
   const total = s.steps.length;
@@ -512,10 +889,38 @@ function doneCard(s) {
   celebrated = key;
   const streak = stats ? Math.max(0, Math.floor(stats.streak || 0)) : 0;
   const tile = (value, label) => `<div class="tile"><b>${esc(value)}</b><small>${esc(label)}</small></div>`;
+  const speed = (typeof r.wpm === 'number' && r.wpm > 0) ? r.wpm : wpm.finalWpm;
+  const speedTile = speed ? tile(speed, STRINGS.doneWpm) : '';
+
+  let deltasHtml = '';
+  if (r.prev && typeof r.prev === 'object') {
+    const pills = [];
+    if (speed && typeof r.prev.wpm === 'number' && r.prev.wpm > 0) {
+      const d = speed - r.prev.wpm;
+      const cls = d > 0 ? 'good' : d < 0 ? 'bad' : 'flat';
+      pills.push(`<span class="delta-pill ${cls}">${d > 0 ? '▲ +' : d < 0 ? '▼ ' : ''}${d} WPM</span>`);
+    }
+    if (typeof r.prev.errors === 'number') {
+      const d = r.errors - r.prev.errors;
+      const cls = d < 0 ? 'good' : d > 0 ? 'bad' : 'flat';
+      pills.push(`<span class="delta-pill ${cls}">${d < 0 ? '▼ ' : d > 0 ? '▲ +' : ''}${d} ${esc(STRINGS.doneMistakes)}</span>`);
+    }
+    if (typeof r.prev.secs === 'number') {
+      const d = r.secs - r.prev.secs;
+      const cls = d < 0 ? 'good' : d > 0 ? 'bad' : 'flat';
+      const label = d === 0 ? '0s' : `${d < 0 ? '▼ -' : '▲ +'}${fmtDuration(Math.abs(d))}`;
+      pills.push(`<span class="delta-pill ${cls}">${esc(label)}</span>`);
+    }
+    if (pills.length) {
+      deltasHtml = `<div class="done-deltas"><span class="delta-label">${esc(STRINGS.deltaPrev)}</span>${pills.join('')}</div>`;
+    }
+  }
+
   return '<div class="done-card">'
     + (burst ? CONFETTI.concat(CONFETTI, CONFETTI).map((c, i) => `<i class="confetti" style="--x:${(i * 37) % 100}%;--d:${(i % 6) * 0.12}s;--c:${c};--r:${(i * 53) % 360}deg"></i>`).join('') : '')
     + `<div class="done-title">${esc(STRINGS.doneTitle)}</div>`
-    + `<div class="tiles">${tile(fmtDuration(r.secs), STRINGS.doneTime)}${tile(r.errors, STRINGS.doneMistakes)}${tile(`${total - (r.skipped || 0)}/${total}`, STRINGS.doneSteps)}</div>`
+    + `<div class="tiles">${tile(fmtDuration(r.secs), STRINGS.doneTime)}${speedTile}${tile(r.errors, STRINGS.doneMistakes)}${tile(`${total - (r.skipped || 0)}/${total}`, STRINGS.doneSteps)}</div>`
+    + deltasHtml
     + (streak ? `<div class="done-streak">${esc(STRINGS.streak(streak))}</div>` : '')
     + (again ? `<button class="link strong" data-a="replay" data-id="${esc(first.id)}" title="${esc(STRINGS.againHelp)}">${esc(STRINGS.again)}</button>` : '')
     + '</div>';
@@ -530,6 +935,9 @@ function renderSession() {
   // Number and bar share the phase's colour: green while typing, blue when finished, dim when idle.
   $('pct').className = `pct ${pct == null ? 'empty' : esc(s.phase)}`;
   $('pct').innerHTML = `${pct == null ? 0 : pct}<small>%</small>`;
+  const liveWpm = active ? currentWpm() : null;
+  $('wpmBadge').hidden = liveWpm == null;
+  if (liveWpm != null) $('wpmBadge').textContent = `${liveWpm} WPM`;
   $('bar').className = esc(s.phase);
   $('bar').style.width = `${pct || 0}%`;
   $('line').textContent = lineText(cur);
@@ -537,7 +945,6 @@ function renderSession() {
   let h = '';
   if (active) {
     h += `<div class="step-title">${esc(cur.title)}</div>`;
-    if (cur.file) h += `<div class="file ellipsis">${esc(cur.file)}</div>`;
     h += explanationHtml(cur);
     h += stepBody(cur);
     if (cur.kind === 'delete_code' && s.wrongPlace) h += `<div class="warn">⚠ ${esc(STRINGS.wrongPlace)}</div>`;
@@ -568,33 +975,81 @@ function renderSession() {
   renderChrome();
 }
 
-/* Details: every step of the plan, ticked off. */
+/* Details: every step of the plan, ticked off; clicking any step peeks at its explanation and code without changing active typing. */
+function stepPreviewHtml(st) {
+  const plain = st.kind === 'type' || st.kind === 'delete_code' ? dedent(st.code || '').text : (st.file || '');
+  const codeBlock = st.kind === 'type' || st.kind === 'delete_code'
+    ? `<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code${st.kind === 'delete_code' ? ' del' : ''}">${esc(plain)}</pre></div>`
+    : `<div class="code-body"><pre class="code">${esc(plain)}</pre></div>`;
+  return `<div class="step-preview">
+    ${st.explanation ? `<div class="preview-exp">${esc(st.explanation)}</div>` : ''}
+    <div class="code-card">${codeHeaderHtml(st)}${codeBlock}</div>
+  </div>`;
+}
+
 function renderStepList() {
   const s = state;
-  if (!s.steps.length || s.phase === 'idle') { $('stepList').innerHTML = ''; return; }
-  $('stepList').innerHTML = `<div class="row metric-head"><span class="label">${esc(STRINGS.allSteps(s.steps.length))}</span></div>`
+  if (!s.steps.length || s.phase === 'idle') { ui.previewStep = null; $('stepList').innerHTML = ''; return; }
+  const pIdx = typeof ui.previewStep === 'number' && ui.previewStep >= 0 && ui.previewStep < s.steps.length ? ui.previewStep : null;
+  $('stepList').innerHTML = `<div class="row metric-head"><span class="label">${esc(STRINGS.allSteps(s.steps.length))}</span><span class="dim" style="font-size:9px">${esc(STRINGS.stepPreviewHint)}</span></div>`
     + '<ol class="steps">' + s.steps.map((st, i) => {
       const isCur = i === s.stepIdx && s.phase === 'in_progress';
-      const cls = st.skipped ? 'done skipped' : st.done ? 'done' : isCur ? 'current' : '';
+      const isOpen = pIdx === i;
+      const cls = [st.skipped ? 'done skipped' : st.done ? 'done' : isCur ? 'current' : '', 'clickable', isOpen ? 'preview-open' : ''].filter(Boolean).join(' ');
       const mark = st.skipped ? '↷' : st.done ? '✓' : isCur ? '›' : '';
-      return `<li class="${cls}"><span class="n">${i + 1}.</span><span class="mark">${mark}</span>
-        <span class="grow ellipsis">${esc(st.title)}</span></li>`;
+      return `<li class="${cls}"><button class="step-btn" data-a="previewStep" data-idx="${i}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="n">${i + 1}.</span><span class="mark">${mark}</span>
+        <span class="grow ellipsis">${esc(st.title)}</span><span class="step-caret">${isOpen ? '▴' : '▾'}</span></button>${isOpen ? stepPreviewHtml(st) : ''}</li>`;
     }).join('') + '</ol>';
 }
 
-/* Details: TODAY / 7 DAYS, what the user typed themselves (from the shared stats file). Thin bars = accuracy. */
+function sparklineHtml(daily) {
+  if (!Array.isArray(daily) || !daily.length) return '';
+  const max = Math.max(1, ...daily.map((d) => Number(d && d.chars) || 0));
+  return '<div class="sparkline" aria-hidden="true">' + daily.map((d, idx) => {
+    const chars = Math.max(0, Math.floor(Number(d && d.chars) || 0));
+    const h = chars > 0 ? Math.max(18, Math.round((chars / max) * 100)) : 8;
+    const isToday = idx === daily.length - 1;
+    const acc = d && d.accuracy != null ? ` · ${d.accuracy}%` : '';
+    const tip = `${d && d.day ? d.day : ''}: ${fmtNum(chars)} ${STRINGS.chars}${acc}`;
+    return `<span class="spark-col" title="${esc(tip)}"><i class="spark-bar${chars === 0 ? ' zero' : ''}${isToday ? ' today' : ''}" style="height:${h}%"></i></span>`;
+  }).join('') + '</div>';
+}
+
+/* Details: Bento 2-column cards for TODAY / 7 DAYS (with 7-day sparkline) + streak strip + collapsed mini pill strip. */
 function renderStats() {
   const el = $('stats');
-  if (!stats || !stats.today || !stats.week) { el.innerHTML = ''; renderChrome(); return; }
-  const metric = (label, t, color) => `<div class="metric">
-      <div class="row metric-head"><span class="label">${esc(label)}</span>
-        <span class="metric-val">${esc(fmtNum(t.chars))} ${esc(STRINGS.chars)}</span></div>
-      <div class="thin"><div class="${color}" style="width:${Math.max(0, Math.min(100, Number(t.accuracy) || 0))}%"></div></div>
-      <div class="sub">${esc(STRINGS.statsSub(t))}</div></div>`;
+  const mini = $('miniStats');
+  if (!stats || !stats.today || !stats.week) {
+    el.innerHTML = '';
+    mini.innerHTML = '';
+    renderChrome();
+    return;
+  }
+  const card = (label, t, color, extra = '') => {
+    const acc = t.accuracy == null ? null : Math.max(0, Math.min(100, Number(t.accuracy) || 0));
+    const sub = acc == null ? STRINGS.nothingTyped : STRINGS.activeSub(fmtDuration(t.activeSeconds));
+    return `<div class="stat-card">
+      <div class="stat-top"><span class="label">${esc(label)}</span>
+        <span class="stat-acc${acc != null ? ` ${color}` : ''}">${acc != null ? `${acc}%` : '—'}</span></div>
+      <div class="stat-big">${esc(fmtNum(t.chars))}<small>${esc(STRINGS.chars)}</small></div>
+      ${extra || `<div class="thin"><div class="${color}" style="width:${acc || 0}%"></div></div>`}
+      <div class="stat-sub" title="${esc(sub)}">${esc(sub)}</div>
+    </div>`;
+  };
   const n = Math.max(0, Math.floor(stats.streak || 0));
-  el.innerHTML = metric(STRINGS.today, stats.today, 'blue') + metric(STRINGS.week, stats.week, 'violet')
-    + `<div class="row stats-foot"><span class="streak${n ? ' on' : ''}">${esc(STRINGS.streak(n))}</span>
-      <span>${esc(STRINGS.weekFoot(stats.week))}</span></div>`;
+  const spark = sparklineHtml(stats.daily);
+  el.innerHTML = `<div class="stats-grid">${card(STRINGS.today, stats.today, 'blue')}${card(STRINGS.week, stats.week, 'violet', spark)}</div>`
+    + `<div class="stats-strip"><span class="streak-pill${n ? ' on' : ''}">${n ? '🔥 ' : ''}${esc(STRINGS.streak(n))}</span>`
+    + `<span>${esc(STRINGS.weekFoot(stats.week))}</span></div>`;
+
+  // Collapsed mini summary strip: shows today's activity if any, otherwise 7-day summary.
+  const src = stats.today.chars > 0 ? { tag: STRINGS.todayShort, t: stats.today } : { tag: STRINGS.weekShort, t: stats.week };
+  const pills = [];
+  if (src.t.chars > 0) pills.push(`<span class="mini-pill">${esc(src.tag)} <b>${esc(fmtNum(src.t.chars))}</b> ${esc(STRINGS.chars)}</span>`);
+  if (src.t.accuracy != null) pills.push(`<span class="mini-pill acc"><b>${esc(String(src.t.accuracy))}%</b> ${esc(STRINGS.accShort)}</span>`);
+  if (n > 0) pills.push(`<span class="mini-pill streak">🔥 <b>${n}d</b></span>`);
+  else if (stats.week.sessions > 0) pills.push(`<span class="mini-pill"><b>${esc(fmtNum(stats.week.sessions))}</b> ${esc(STRINGS.sessionsShort)}</span>`);
+  mini.innerHTML = pills.join('');
   renderChrome();
 }
 
@@ -654,7 +1109,8 @@ function renderUsage() {
     }).join('');
     const idle = groups.filter((g) => !inUse(g) && g.name && usageWindows({ groups: [g] }).length).map((g) => String(g.name));
     const note = a.error || (!all.length ? STRINGS.usageUnavailable : '');
-    return `<div class="usage-agent"><div class="row"><span class="name">${esc(a.name || a.id)}</span>
+    const dotCls = a.error ? 'err' : all.length ? 'ok' : '';
+    return `<div class="usage-agent"><div class="row"><span class="usage-head"><i class="usage-dot ${dotCls}"></i><span class="name ellipsis">${esc(a.name || a.id)}</span></span>
       ${note ? `<small class="${a.error ? 'agent-error' : 'dim'}">${esc(note)}</small>` : ''}</div>
       ${own ? `<div class="ubars">${own}</div>` : ''}${blocks}
       ${idle.length ? `<div class="sub ugroup-idle">${esc(STRINGS.usageIdle(idle))}</div>` : ''}</div>`;
@@ -692,12 +1148,13 @@ function warnUsage() {
   renderChrome();
 }
 
-/* A reset time from the epoch, written like Claude Code writes its own ("6:10pm", "Oct 27, 8pm"): the UI is English. */
+/* A reset time from the epoch, localized month name ("6:10pm", "Oct 27, 8pm"). */
 function fmtReset(ms) {
   const d = new Date(ms);
   const h = d.getHours() % 12 || 12;
   const time = `${h}${d.getMinutes() ? `:${String(d.getMinutes()).padStart(2, '0')}` : ''}${d.getHours() < 12 ? 'am' : 'pm'}`;
-  const day = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getDate()}`;
+  const months = STRINGS.months || LOCALES.en.months;
+  const day = `${months[d.getMonth()]} ${d.getDate()}`;
   return d.toDateString() === new Date().toDateString() ? time : `${day}, ${time}`;
 }
 
@@ -705,18 +1162,31 @@ function defaultHelp(kind) {
   return { type: STRINGS.typeHelp, delete_code: STRINGS.deleteHelp, create_file: STRINGS.createHelp, delete_file: STRINGS.deleteFileHelp }[kind] || '';
 }
 
+function lineNumbers(text) {
+  const count = Math.max(1, String(text || '').split('\n').length);
+  return Array.from({ length: count }, (_, i) => String(i + 1)).join('\n');
+}
+
+function codeHeaderHtml(cur) {
+  const kindLabel = STRINGS.kind[cur.kind] || cur.kind;
+  const fileLabel = cur.file || kindLabel;
+  return `<div class="code-head"><span class="code-file ellipsis" title="${esc(fileLabel)}">${esc(fileLabel)}</span><span class="kind-pill ${esc(cur.kind)}">${esc(kindLabel)}</span></div>`;
+}
+
 function stepBody(cur) {
   if (cur.kind === 'type') {
-    return `<pre class="code${ui.hideCode ? ' hidden' : ''}">${typedCodeHtml(cur.code || '', state.progress, state.error)}</pre>
+    const plain = dedent(cur.code || '').text;
+    return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code${ui.hideCode ? ' hidden' : ''}">${typedCodeHtml(cur.code || '', state.progress, state.error)}</pre></div></div>
       <div class="links"><button class="link strong" data-a="focusEditor">${esc(STRINGS.backToEditor)}</button>
       <button class="link" data-a="toggleCode">${esc(ui.hideCode ? STRINGS.showCode : STRINGS.hideCode)}</button></div>`;
   }
   if (cur.kind === 'delete_code') {
-    return `<pre class="code del">${esc(dedent(cur.code || '').text)}</pre>
+    const plain = dedent(cur.code || '').text;
+    return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code del">${esc(plain)}</pre></div></div>
       <div class="links"><button class="link strong" data-a="focusEditor">${esc(STRINGS.backToEditor)}</button></div>`;
   }
   const create = cur.kind === 'create_file';
-  return `<pre class="code">${esc(cur.file || '')}</pre>
+  return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><pre class="code">${esc(cur.file || '')}</pre></div></div>
     <div class="links"><button class="link" data-a="copyPath">${esc(STRINGS.copyPath)}</button>
     ${!create && hostInfo.features && hostInfo.features.reveal ? `<button class="link" data-a="reveal">${esc(STRINGS.reveal)}</button>` : ''}
     <button class="link strong" data-a="check">${esc(create ? STRINGS.doneCreated : STRINGS.doneDeleted)}</button></div>`;
@@ -730,12 +1200,21 @@ function renderModels() {
   if (!has) return;
   if (!hostInfo.hasApiKey) { modelsAsked = false; modelList = null; modelsError = ''; }
   else if (!modelsAsked) { modelsAsked = true; host.post({ type: 'listModels' }); }
-  const cur = hostInfo.model;
+  let cur = hostInfo.model;
   const eff = hostInfo.effort || '';
   const list = modelList || [];
-  const models = list.some((x) => x.id === cur) ? list : [{ id: cur, name: cur, efforts: [] }].concat(list);
+  // If the default (or empty) model is not available on this API key, automatically fall back to the newest available Sonnet (or first model).
+  if (list.length > 0 && !list.some((x) => x.id === cur) && (!cur || cur === 'claude-sonnet-5-5')) {
+    const pick = list.find((x) => /sonnet/i.test(x.id)) || list[0];
+    cur = pick.id;
+    hostInfo = Object.assign({}, hostInfo, { model: cur });
+    host.post({ type: 'setModel', id: cur });
+  }
+  const hasCur = list.some((x) => x.id === cur);
+  const missingLabel = list.length > 0 && cur ? `${cur} (${STRINGS.modelUnavailable})` : cur;
+  const models = hasCur ? list : (cur ? [{ id: cur, name: missingLabel, efforts: [] }].concat(list) : list);
   const levels = (models.find((x) => x.id === cur) || {}).efforts || [];
-  const sig = JSON.stringify([cur, eff, models, !!hostInfo.hasApiKey, modelsError, modelList === null]);
+  const sig = JSON.stringify([cur, eff, models, !!hostInfo.hasApiKey, modelsError, modelList === null, lang]);
   if (sig === modelSig) return; // an open drop-down stays open while other messages arrive
   modelSig = sig;
   $('selModel').innerHTML = models.map((x) => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -786,7 +1265,9 @@ function renderChrome() {
   $('btnDetails').hidden = page || !hasDetails;
   const detailsOpen = ui.detailsOpen == null ? dockedMode : ui.detailsOpen;
   $('btnDetails').classList.toggle('on', detailsOpen);
-  $('details').hidden = !detailsOpen || !hasDetails;
+  $('details').hidden = !hasDetails;
+  $('details').classList.toggle('open', detailsOpen && hasDetails);
+  $('miniStats').hidden = page || detailsOpen || !$('miniStats').innerHTML;
   $('btnSettings').hidden = page;
   $('btnSettings').classList.toggle('on', side);
   renderSkins(false);
@@ -794,6 +1275,19 @@ function renderChrome() {
   // The task box is for starting something new: hidden while a plan is prepared or typed.
   const taskVisible = !active && !preparing;
   $('taskBox').hidden = !taskVisible;
+  const wasClosed = document.documentElement.classList.contains('details-closed');
+  const nowClosed = (!detailsOpen || !hasDetails) && taskVisible;
+  document.documentElement.classList.toggle('details-closed', nowClosed);
+  if (wasClosed !== nowClosed) fitTask();
+  const hasConnectedAgent = !!(agents && Array.isArray(agents.agents) && agents.agents.some((a) => a && a.state === 'connected'));
+  const quietComposer = !hostInfo.hasApiKey && hasConnectedAgent;
+  $('composer').classList.toggle('quiet', quietComposer);
+  $('composer').classList.toggle('has-text', !!$('task').value.trim());
+  $('task').placeholder = quietComposer ? STRINGS.taskPlaceholderAgent : STRINGS.taskPlaceholder;
+  const metaText = hostInfo.hasApiKey && hostInfo.model
+    ? hostInfo.model
+    : quietComposer ? STRINGS.composerAgentMeta : STRINGS.composerApiMeta;
+  $('composerMeta').textContent = metaText;
 
   $('chkConflicting').checked = !!hostInfo.disableConflicting;
   $('chkSaveAfterLine').checked = hostInfo.saveAfterEveryLine !== false;
@@ -806,13 +1300,31 @@ function renderChrome() {
   $('chkOnTop').checked = !!hostInfo.alwaysOnTop;
   $('keyState').textContent = hostInfo.hasApiKey ? STRINGS.keySet : STRINGS.keyNotSet;
   renderModels();
-  $('mcp').textContent = hostInfo.mcp ? STRINGS.mcp(hostInfo.mcp) : STRINGS.mcpOff;
-  $('hintMode').textContent = active ? `hint · ${STRINGS.hintShort[s.ghostMode] || ''}` : taskVisible && !page ? STRINGS.ctrlEnter : '';
+  $('mcp').innerHTML = hostInfo.mcp
+    ? `<span class="mcp-pill on" title="${esc(STRINGS.mcp(hostInfo.mcp))}"><i class="mcp-dot"></i>${esc(STRINGS.mcpConnected)}</span>`
+    : `<span class="mcp-pill off" title="${esc(STRINGS.mcpOff)}"><i class="mcp-dot"></i>${esc(STRINGS.mcpOff)}</span>`;
+  $('hintMode').innerHTML = active
+    ? `<span class="hint-pill">${esc(STRINGS.hintBadge(STRINGS.hintShort[s.ghostMode] || ''))}</span>`
+    : taskVisible && !page
+      ? '<span class="kbd-group"><kbd class="kbd">Ctrl</kbd><span class="kbd-plus">+</span><kbd class="kbd">Enter</kbd></span>'
+      : '';
 
   const notice = errorMessage || usageNotice;
-  $('banner').innerHTML = notice
-    ? `<div class="banner${errorMessage ? '' : ' notice'}"><span class="grow">${esc(notice)}</span><button class="link" data-a="dismiss">${esc(STRINGS.dismiss)}</button></div>`
-    : '';
+  if (!notice) {
+    $('banner').innerHTML = '';
+  } else if (errorMessage) {
+    const extraDetails = errorDetails.length > 1
+      ? `<ul class="banner-details">${errorDetails.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`
+      : '';
+    const fix = errorReplayFix && errorReplayFix.canGitReset && errorReplayFix.id;
+    const files = fix && Array.isArray(errorReplayFix.files) ? errorReplayFix.files : [];
+    const fixHtml = fix
+      ? `<div class="banner-actions"><button class="banner-btn" data-a="replayReset" data-id="${esc(errorReplayFix.id)}" title="${esc(files.length ? STRINGS.affectedFiles(files) : '')}">${esc(STRINGS.resetAndRetry)}</button>${files.length ? `<span class="banner-files ellipsis" title="${esc(files.join(', '))}">${esc(STRINGS.affectedFiles(files))}</span>` : ''}</div>`
+      : '';
+    $('banner').innerHTML = `<div class="banner"><div class="grow"><div>${esc(notice)}</div>${extraDetails}${fixHtml}</div><button class="link" data-a="dismiss">${esc(STRINGS.dismiss)}</button></div>`;
+  } else {
+    $('banner').innerHTML = `<div class="banner notice"><span class="grow">${esc(notice)}</span><button class="link" data-a="dismiss">${esc(STRINGS.dismiss)}</button></div>`;
+  }
   reportHeight();
 }
 
@@ -907,8 +1419,14 @@ document.addEventListener('click', (e) => {
     case 'settings': ui.settingsOpen = !ui.settingsOpen; saveUi(); renderChrome(); return;
     case 'why': { const k = `${state.stepIdx}:${state.summary || ''}`; ui.whyFor = ui.whyFor === k ? null : k; renderSession(); return; }
     case 'toggleCode': ui.hideCode = !ui.hideCode; saveUi(); renderSession(); return;
-    case 'details': ui.detailsOpen = $('details').hidden; saveUi(); renderChrome(); return;
-    case 'dismiss': if (errorMessage) errorMessage = null; else usageNotice = null; renderChrome(); return;
+    case 'details': {
+      const curOpen = ui.detailsOpen == null ? dockedMode : ui.detailsOpen;
+      ui.detailsOpen = !curOpen;
+      saveUi();
+      renderChrome();
+      return;
+    }
+    case 'dismiss': if (errorMessage) { errorMessage = null; errorDetails = []; errorReplayFix = null; } else usageNotice = null; renderChrome(); return;
     case 'generate': generate(); return;
     case 'ghostMode':
       host.post({ type: 'setGhostMode', mode: el.dataset.mode });
@@ -921,6 +1439,10 @@ document.addEventListener('click', (e) => {
       applyTheme(el.dataset.id);
       host.post({ type: 'setTheme', id: theme });
       return;
+    case 'sky':
+      applySky(el.dataset.id);
+      host.post({ type: 'setSky', id: skyScene });
+      return;
     case 'skin':
       selectedSkin = el.dataset.id;
       applySkin();
@@ -930,6 +1452,17 @@ document.addEventListener('click', (e) => {
     case 'replay':
       host.post({ type: 'replay', id: el.dataset.id });
       return;
+    case 'replayReset':
+      host.post({ type: 'replayReset', id: el.dataset.id });
+      return;
+    case 'previewStep': {
+      const idx = Number(el.dataset.idx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= state.steps.length) return;
+      ui.previewStep = ui.previewStep === idx ? null : idx;
+      renderStepList();
+      reportHeight();
+      return;
+    }
     case 'connectAgent':
     case 'disconnectAgent':
       host.post({ type: a, id: el.dataset.id });
@@ -946,6 +1479,11 @@ document.addEventListener('click', (e) => {
   }
 });
 
+$('selLang').addEventListener('change', (e) => {
+  const next = e.target.value === 'tr' ? 'tr' : 'en';
+  applyLang(next);
+  host.post({ type: 'setLang', id: next });
+});
 $('chkConflicting').addEventListener('change', (e) => host.post({ type: 'setDisableConflicting', value: e.target.checked }));
 $('chkSaveAfterLine').addEventListener('change', (e) => host.post({ type: 'setSaveAfterEveryLine', value: e.target.checked }));
 $('selModel').addEventListener('change', (e) => {
@@ -966,16 +1504,26 @@ $('chkRecall').addEventListener('change', (e) => host.post({ type: 'setRecallMod
 $('chkStartup').addEventListener('change', (e) => host.post({ type: 'setOpenOnStartup', value: e.target.checked }));
 $('chkOnTop').addEventListener('change', (e) => host.post({ type: 'setAlwaysOnTop', value: e.target.checked }));
 
-/* In the compact look the task box starts one line tall and grows with the text (up to ~6 lines). */
+/* The task box starts one line tall (24px, centered with the send button) and grows with the text (up to ~5 lines). */
 function fitTask() {
   const t = $('task');
-  if (!compactMode) return;
+  if (!t.value || document.documentElement.classList.contains('details-closed')) {
+    t.style.height = '';
+    t.style.overflowY = 'hidden';
+    return;
+  }
   t.style.height = 'auto';
-  t.style.height = `${Math.min(t.scrollHeight + 2, 110)}px`;
-  t.style.overflowY = t.scrollHeight + 2 > 110 ? 'auto' : 'hidden';
+  const next = Math.min(Math.max(t.scrollHeight, 24), 110);
+  t.style.height = `${next}px`;
+  t.style.overflowY = t.scrollHeight > 110 ? 'auto' : 'hidden';
 }
 
-$('task').addEventListener('input', (e) => { ui.task = e.target.value; saveUi(); fitTask(); });
+$('task').addEventListener('input', (e) => {
+  ui.task = e.target.value;
+  saveUi();
+  $('composer').classList.toggle('has-text', !!e.target.value.trim());
+  fitTask();
+});
 $('task').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); generate(); }
 });
@@ -985,9 +1533,13 @@ host.listen((m) => {
   switch (m.type) {
     case 'host':
       hostInfo = Object.assign({}, hostInfo, m);
+      if (m.hostTheme) applyHostTheme(m.hostTheme);
       if (hostInfo.features && hostInfo.features.window) enterWindowMode();
       else if (hostInfo.features && hostInfo.features.compact) enterCompactMode(true);
       renderChrome();
+      break;
+    case 'hostTheme':
+      if (m.theme) applyHostTheme(m.theme);
       break;
     case 'models':
       modelList = Array.isArray(m.models)
@@ -1000,14 +1552,19 @@ host.listen((m) => {
       modelsError = typeof m.error === 'string' ? m.error : '';
       renderChrome();
       break;
-    case 'state':
+    case 'state': {
+      const prevStep = state.stepIdx;
+      const prevPhase = state.phase;
       state = Object.assign({ steps: [], stepIdx: 0, ghostMode: 'line', progress: 0, error: false, wrongPlace: false }, m);
       if (!Array.isArray(state.steps)) state.steps = [];
-      if (state.phase === 'in_progress') errorMessage = null;
+      if (state.phase === 'in_progress') { errorMessage = null; errorDetails = []; errorReplayFix = null; }
+      if (state.stepIdx !== prevStep || state.phase !== prevPhase) ui.previewStep = null;
+      updateWpm(state);
       if (ghost) ghost.observe(state);
       renderSession();
       if (historyMsg) renderHistory(); // Again is off during a session
       break;
+    }
     case 'stats':
       stats = m;
       renderStats();
@@ -1036,6 +1593,14 @@ host.listen((m) => {
       break;
     case 'error':
       errorMessage = String(m.message || '');
+      errorDetails = Array.isArray(m.details) ? m.details.map((d) => String(d || '')).filter(Boolean).slice(0, 4) : [];
+      errorReplayFix = m.replayFix && typeof m.replayFix === 'object' && typeof m.replayFix.id === 'string'
+        ? {
+          id: m.replayFix.id,
+          canGitReset: !!m.replayFix.canGitReset,
+          files: Array.isArray(m.replayFix.files) ? m.replayFix.files.map(String) : [],
+        }
+        : null;
       renderChrome();
       break;
     case 'focusTask':
@@ -1045,6 +1610,23 @@ host.listen((m) => {
       break;
   }
 });
+
+// Auto-hide scrollbars: reveal the slim thumb only while actively scrolling, then hide after 900 ms.
+const scrollTimers = new WeakMap();
+function markScrolling(target) {
+  const el = target === document || target === window ? document.documentElement : target;
+  if (!el || !el.classList) return;
+  el.classList.add('is-scrolling');
+  if (el === document.documentElement) document.body.classList.add('is-scrolling');
+  clearTimeout(scrollTimers.get(el));
+  scrollTimers.set(el, setTimeout(() => {
+    el.classList.remove('is-scrolling');
+    if (el === document.documentElement) document.body.classList.remove('is-scrolling');
+  }, 900));
+}
+window.addEventListener('scroll', () => markScrolling(document.documentElement), { passive: true });
+document.addEventListener('scroll', (e) => markScrolling(e.target), { capture: true, passive: true });
+$('details').addEventListener('transitionend', () => reportHeight());
 
 renderSession();
 host.post({ type: 'ready' });

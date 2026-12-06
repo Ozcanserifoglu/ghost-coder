@@ -44,6 +44,8 @@ namespace GhostCoder.Core.Mcp
         /// <summary>Header the bridge adds to forwarded calls: the agent's name, percent-encoded.</summary>
         public const string ClientHeader = "X-Ghost-Client";
         private const int MaxClientNameLength = 64;
+        private const int MaxBodyBytes = 5 * 1024 * 1024;
+        private const int MaxPortRetries = 5;
 
         private HttpListener? _listener;
         private CancellationTokenSource? _cts;
@@ -108,24 +110,48 @@ namespace GhostCoder.Core.Mcp
         {
             if (IsRunning) return;
 
-            _cts = new CancellationTokenSource();
-            _listener = new HttpListener();
+            bool dynamicPort = Port == 0;
+            int attempts = dynamicPort ? MaxPortRetries : 1;
+            HttpListenerException? lastEx = null;
 
-            if (Port == 0)
+            for (int attempt = 0; attempt < attempts; attempt++)
             {
-                // Dynamic port allocation on loopback
-                var tcpListener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-                tcpListener.Start();
-                Port = ((IPEndPoint)tcpListener.LocalEndpoint).Port;
-                tcpListener.Stop();
+                HttpListener? listener = null;
+                try
+                {
+                    if (dynamicPort)
+                    {
+                        var tcpListener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+                        tcpListener.Start();
+                        Port = ((IPEndPoint)tcpListener.LocalEndpoint).Port;
+                        tcpListener.Stop();
+                    }
+
+                    listener = new HttpListener();
+                    string prefix = $"http://127.0.0.1:{Port}/";
+                    listener.Prefixes.Add(prefix);
+                    listener.Start();
+
+                    _cts = new CancellationTokenSource();
+                    _listener = listener;
+                    LogMessage?.Invoke($"Ghost Coder MCP Server started at {prefix}mcp/<redacted>");
+                    _listenTask = Task.Run(() => ListenLoopAsync(_cts.Token));
+                    return;
+                }
+                catch (HttpListenerException ex) when (dynamicPort && attempt + 1 < attempts)
+                {
+                    lastEx = ex;
+                    try { listener?.Close(); } catch { }
+                    Port = 0;
+                }
+                catch
+                {
+                    try { listener?.Close(); } catch { }
+                    throw;
+                }
             }
 
-            string prefix = $"http://127.0.0.1:{Port}/";
-            _listener.Prefixes.Add(prefix);
-            _listener.Start();
-
-            LogMessage?.Invoke($"Ghost Coder MCP Server started at {prefix}mcp/{Token}");
-            _listenTask = Task.Run(() => ListenLoopAsync(_cts.Token));
+            if (lastEx != null) throw lastEx;
         }
 
         public void Stop()
@@ -177,10 +203,13 @@ namespace GhostCoder.Core.Mcp
 
             try
             {
+                res.Headers.Add("X-Content-Type-Options", "nosniff");
+                res.Headers.Add("Cache-Control", "no-store");
+
                 string rawPath = (req.Url?.AbsolutePath ?? string.Empty).TrimEnd('/');
                 string expectedPath = $"/mcp/{Token}".TrimEnd('/');
 
-                if (!string.Equals(rawPath, expectedPath, StringComparison.Ordinal))
+                if (!FixedTimeEquals(rawPath, expectedPath))
                 {
                     res.StatusCode = (int)HttpStatusCode.NotFound;
                     res.Close();
@@ -212,10 +241,12 @@ namespace GhostCoder.Core.Mcp
 
                 var call = new McpCallInfo(ClientFromHeader(req.Headers[ClientHeader]));
 
-                string body;
-                using (var reader = new StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8))
+                var (tooLarge, body) = await ReadBodyWithLimitAsync(req.InputStream, req.ContentEncoding ?? Encoding.UTF8, MaxBodyBytes);
+                if (tooLarge)
                 {
-                    body = await reader.ReadToEndAsync();
+                    res.StatusCode = (int)HttpStatusCode.RequestEntityTooLarge;
+                    res.Close();
+                    return;
                 }
 
                 JToken token;
@@ -414,6 +445,31 @@ namespace GhostCoder.Core.Mcp
                     ["message"] = message
                 }
             };
+        }
+
+        private static bool FixedTimeEquals(string a, string b)
+        {
+            byte[] ba = Encoding.UTF8.GetBytes(a);
+            byte[] bb = Encoding.UTF8.GetBytes(b);
+            if (ba.Length != bb.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < ba.Length; i++) diff |= ba[i] ^ bb[i];
+            return diff == 0;
+        }
+
+        private static async Task<(bool TooLarge, string Body)> ReadBodyWithLimitAsync(Stream input, Encoding encoding, int maxBytes)
+        {
+            using var ms = new MemoryStream();
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = await input.ReadAsync(buffer, 0, buffer.Length)) > 0)
+            {
+                total += read;
+                if (total > maxBytes) return (true, string.Empty);
+                ms.Write(buffer, 0, read);
+            }
+            return (false, encoding.GetString(ms.GetBuffer(), 0, (int)ms.Length));
         }
 
         private static async Task SendJsonAsync(HttpListenerResponse res, int statusCode, JToken data)

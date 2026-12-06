@@ -24,8 +24,8 @@ Works in **VS Code, Cursor, Antigravity** (and other VS Code based editors) and 
 |:---:|:---:|
 | <img src="docs/screenshot-vs2026.png" alt="Visual Studio 2026: the floating Ghost Coder widget during a session" /> | <img src="docs/screenshot-home.png" width="300" alt="The panel between sessions: typing stats, recent plans with Again, and the plan limits of the connected agents" /> |
 | Visual Studio 2026: a floating widget | Typing stats, recent plans, plan limits |
-| <img src="docs/screenshot-themes.png" alt="The panel in eight themes: OLED black, Cyberpunk, Light, Voltage, Paper, Aurora, Sakura and Lofi desk" /> | <img src="docs/screenshot-settings.png" alt="Settings: connect agents, themes and ghost skins" /> |
-| Eight themes: OLED black, Cyberpunk, Light, Voltage, Paper, Aurora, Sakura, Lofi desk | Settings: agents, themes, skins |
+| <img src="docs/screenshot-themes.png" alt="The panel in nine themes: Match editor, OLED black, Cyberpunk, Light, Voltage, Paper, Aurora, Sakura and Lofi desk" /> | <img src="docs/screenshot-settings.png" alt="Settings: connect agents, themes, background scenes and ghost skins" /> |
+| Nine themes: Match editor (default), OLED black, Cyberpunk, Light, Voltage, Paper, Aurora, Sakura, Lofi desk | Settings: agents, themes, background scenes, skins |
 
 </details>
 
@@ -94,7 +94,7 @@ In VS Code, Cursor and Antigravity Ghost Coder also guides you from the editor i
 - The status bar shows "Ghost 2/5 ▰▰▱▱▱ · 43%" and turns red on a mistake. Hover it for the step, its explanation and links to **Skip**, **Hint** and **Stop**. Between sessions it opens the panel.
 - A lens above the step has its title, **Why?**, **Skip** and the hint mode, right where you type. A small ghost marks the gutter, and hovering the step's code shows its explanation.
 - The button in the panel title (or **Ghost Coder: Open the panel as a floating window**) opens the panel as a tab and moves it to a window of its own, next to your editor.
-- In panel settings → Look, **Match editor** makes the panel follow your editor's light or dark colours. Any other theme you pick stays, whatever the editor does.
+- In panel settings → Look, **Match editor** (default) follows your editor's light or dark colours in VS Code, Cursor, Antigravity and Visual Studio 2026. You can also pair it with any **Background scene** (Night sky, Cyberpunk, Daylight, Aurora, etc.) or switch to one of the eight fixed themes.
 - A wide, short view (the bottom panel) lays the panel out in two columns, and a finished plan ends with a small summary card.
 
 ## Step types: you do all of them

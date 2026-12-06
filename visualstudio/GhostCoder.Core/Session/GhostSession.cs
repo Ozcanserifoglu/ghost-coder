@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using GhostCoder.Core.Matcher;
 using GhostCoder.Core.Models;
@@ -49,6 +50,8 @@ namespace GhostCoder.Core.Session
         // > 0 while the session itself is editing a document. Real editors raise their change
         // events synchronously from inside the edit call, so those events must not be treated as typing.
         private int _selfEditDepth;
+        // Serializes overlapping async document-change notifications so fast typing never mutates offsets out of order.
+        private readonly SemaphoreSlim _changeLock = new SemaphoreSlim(1, 1);
 
         // Daily stats for the running session; null when no session runs.
         private StatsTracker? _tracker;
@@ -68,8 +71,11 @@ namespace GhostCoder.Core.Session
         public int PriorRuns { get; private set; }
         /// <summary>Recall mode: the run number of this plan (hints fade with every run), or 0 when it does not apply.</summary>
         public int Recall { get; private set; }
-        public SessionState State { get; private set; } = SessionState.Idle
-;
+        /// <summary>Previous finished run metrics when replaying a plan from history.</summary>
+        public RunMetrics? PrevResult { get; private set; }
+        /// <summary>Metrics of the run that just finished, or null if not finished.</summary>
+        public RunMetrics? LastRunResult { get; private set; }
+        public SessionState State { get; private set; } = SessionState.Idle;
         public SessionStats Stats { get; } = new SessionStats();
         public GhostMode GhostMode { get; set; } = GhostMode.Line;
         public BracketOrder BracketOrder { get; set; } = BracketOrder.OutsideIn;
@@ -100,7 +106,7 @@ namespace GhostCoder.Core.Session
         /// <param name="agent">Who made the plan (stats and panel): "api" (Ctrl+Alt+G), the agent's name from the bridge,
         /// or "mcp" (an agent that did not name itself).</param>
         public async Task StartAsync(Plan plan, string? projectRoot, string? originFilePath = null, int? originCursorOffset = null, string agent = "api",
-            string? historyId = null, int priorRuns = 0, bool recall = false)
+            string? historyId = null, int priorRuns = 0, bool recall = false, RunMetrics? prevResult = null)
         {
             if (State == SessionState.InProgress) EndStats("stopped"); // replaced by a new plan
             Plan = plan ?? throw new ArgumentNullException(nameof(plan));
@@ -122,6 +128,8 @@ namespace GhostCoder.Core.Session
             HistoryId = historyId;
             PriorRuns = priorRuns;
             Recall = recall ? priorRuns + 1 : 0;
+            PrevResult = prevResult;
+            LastRunResult = null;
             _tracker = new StatsTracker(agent, Clock());
 
             await BeginStepAsync(0);
@@ -338,7 +346,8 @@ namespace GhostCoder.Core.Session
             int pos = docText.Length;
             if (!string.IsNullOrEmpty(step.Anchor))
             {
-                int anchorLine = FindAnchorLine(docText, step.Anchor!);
+                int nearLine = _lastEnd.TryGetValue(filePath, out int lastOff) ? LineNumberAtOffset(docText, Math.Min(lastOff, docText.Length)) : 0;
+                int anchorLine = FindAnchorLine(docText, step.Anchor!, nearLine);
                 if (anchorLine >= 0)
                 {
                     pos = GetLineEndOffset(docText, anchorLine);
@@ -456,79 +465,89 @@ namespace GhostCoder.Core.Session
         {
             // Must stay before the first await: the editor raises this synchronously from inside our own edits.
             if (IsApplyingEdit) return;
-            if (State != SessionState.InProgress || CurrentStepState == null) return;
 
-            string norm = PathValidator.Normalize(filePath);
-            if (norm != PathValidator.Normalize(CurrentStepState.FilePath)) return;
-
-            var cur = CurrentStepState;
-            var step = CurrentStep;
-            if (step == null) return;
-
-            _tracker?.Input(Clock());
-            string currentDoc = await _host.GetDocumentTextAsync(filePath) ?? string.Empty;
-
-            if (cur.Kind == StepKind.Type)
+            await _changeLock.WaitAsync();
+            try
             {
-                // Bulk edit outside ghost region check
-                if (insertedText.Length > 20 && (changeStart < cur.Start - 2 || changeStart > cur.End + 2))
-                {
-                    await StopAsync("Document modified outside Ghost Coder session.");
-                    return;
-                }
+                if (IsApplyingEdit) return;
+                if (State != SessionState.InProgress || CurrentStepState == null) return;
 
-                var adj = CodeMatcher.AdjustRegion(new TextRegion(cur.Start, cur.End), changeStart, changeStart + changeLength, insertedText.Length);
-                cur.Start = adj.Start;
-                cur.End = adj.End;
+                string norm = PathValidator.Normalize(filePath);
+                if (norm != PathValidator.Normalize(CurrentStepState.FilePath)) return;
 
-                EvaluateTypeStep(currentDoc);
-                await MaybeSaveAfterLineAsync(filePath, currentDoc);
+                var cur = CurrentStepState;
+                var step = CurrentStep;
+                if (step == null) return;
 
-                if (cur.MatchResult != null && cur.MatchResult.Done)
-                {
-                    _lastEnd[filePath] = cur.End;
-                    await CompleteStepAsync();
-                }
-            }
-            else if (cur.Kind == StepKind.DeleteCode)
-            {
-                // A real change outside the marked code (whitespace doesn't count): one mistake, a warning until it is
-                // undone. Like the VS Code extension; the offsets are in the document before this change.
-                string before = cur.Snapshot ?? currentDoc;
-                bool outside = changeStart + changeLength <= cur.Start || changeStart >= cur.End;
-                int from = Math.Min(Math.Max(0, changeStart), before.Length);
-                string removed = before.Substring(from, Math.Min(changeLength, before.Length - from));
-                if (outside && (removed.Trim().Length > 0 || insertedText.Trim().Length > 0) && !cur.WrongPlaceWarning)
-                {
-                    cur.WrongPlaceWarning = true;
-                    cur.GoodSnapshot = before;
-                    Stats.Errors++;
-                    _tracker?.Mistake();
-                }
-                if (cur.WrongPlaceWarning && currentDoc == cur.GoodSnapshot) cur.WrongPlaceWarning = false; // undone with Ctrl+Z
-                cur.Snapshot = currentDoc;
+                _tracker?.Input(Clock());
+                string currentDoc = await _host.GetDocumentTextAsync(filePath) ?? string.Empty;
 
-                // Check if deleted
-                var found = CodeMatcher.FindLoose(currentDoc, step.Code, cur.Start);
-                if (found == null)
+                if (cur.Kind == StepKind.Type)
                 {
-                    _openAbove[filePath] = true;
-                    _lastEnd[filePath] = cur.Start;
-                    if (cur.WrongPlaceWarning)
+                    // Bulk edit outside ghost region check
+                    if (insertedText.Length > 20 && (changeStart < cur.Start - 2 || changeStart > cur.End + 2))
                     {
-                        await _host.ShowMessageAsync("Ghost Coder: you also changed something outside the red area, you may want to check it.", "warning");
+                        await StopAsync("Document modified outside Ghost Coder session.");
+                        return;
                     }
-                    await CompleteStepAsync();
-                }
-                else
-                {
-                    cur.Start = found.Start;
-                    cur.End = found.End;
-                }
-            }
 
-            _host.RefreshDecorations();
-            SessionChanged?.Invoke();
+                    var adj = CodeMatcher.AdjustRegion(new TextRegion(cur.Start, cur.End), changeStart, changeStart + changeLength, insertedText.Length);
+                    cur.Start = adj.Start;
+                    cur.End = adj.End;
+
+                    EvaluateTypeStep(currentDoc);
+                    await MaybeSaveAfterLineAsync(filePath, currentDoc);
+
+                    if (cur.MatchResult != null && cur.MatchResult.Done && !cur.MatchResult.Error)
+                    {
+                        _lastEnd[filePath] = cur.End;
+                        await CompleteStepAsync();
+                    }
+                }
+                else if (cur.Kind == StepKind.DeleteCode)
+                {
+                    // A real change outside the marked code (whitespace doesn't count): one mistake, a warning until it is
+                    // undone. Like the VS Code extension; the offsets are in the document before this change.
+                    string before = cur.Snapshot ?? currentDoc;
+                    bool outside = changeStart + changeLength <= cur.Start || changeStart >= cur.End;
+                    int from = Math.Min(Math.Max(0, changeStart), before.Length);
+                    string removed = before.Substring(from, Math.Min(changeLength, before.Length - from));
+                    if (outside && (removed.Trim().Length > 0 || insertedText.Trim().Length > 0) && !cur.WrongPlaceWarning)
+                    {
+                        cur.WrongPlaceWarning = true;
+                        cur.GoodSnapshot = before;
+                        Stats.Errors++;
+                        _tracker?.Mistake();
+                    }
+                    if (cur.WrongPlaceWarning && currentDoc == cur.GoodSnapshot) cur.WrongPlaceWarning = false; // undone with Ctrl+Z
+                    cur.Snapshot = currentDoc;
+
+                    // Check if deleted
+                    var found = CodeMatcher.FindLoose(currentDoc, step.Code, cur.Start);
+                    if (found == null)
+                    {
+                        _openAbove[filePath] = true;
+                        _lastEnd[filePath] = cur.Start;
+                        if (cur.WrongPlaceWarning)
+                        {
+                            await _host.ShowMessageAsync("Ghost Coder: you also changed something outside the red area, you may want to check it.", "warning");
+                        }
+                        await CompleteStepAsync();
+                    }
+                    else
+                    {
+                        cur.Start = found.Start;
+                        cur.End = found.End;
+                    }
+                }
+
+                _host.RefreshDecorations();
+                SessionChanged?.Invoke();
+            }
+            finally
+            {
+                _changeLock.Release();
+            }
         }
 
         private static int CountNewlines(string s)
@@ -605,7 +624,20 @@ namespace GhostCoder.Core.Session
         {
             var tracker = _tracker;
             _tracker = null;
-            if (tracker != null) SessionEnded?.Invoke(tracker.End(outcome, Clock()));
+            if (tracker != null)
+            {
+                var summary = tracker.End(outcome, Clock());
+                if (outcome == "finished")
+                {
+                    int secs = Math.Max(0, (int)Math.Round((DateTime.UtcNow - Stats.StartedAt).TotalSeconds));
+                    long wpmSecs = summary.ActiveSeconds >= 2 ? summary.ActiveSeconds : secs;
+                    int wpm = summary.Chars >= 10 && wpmSecs >= 2
+                        ? Math.Max(1, Math.Min(300, (int)Math.Round((summary.Chars / 5.0) / (wpmSecs / 60.0))))
+                        : 0;
+                    LastRunResult = new RunMetrics { Secs = secs, Errors = Stats.Errors, Wpm = wpm };
+                }
+                SessionEnded?.Invoke(summary);
+            }
         }
 
         private async Task SelfEditAsync(Func<Task> edit)
@@ -663,37 +695,54 @@ namespace GhostCoder.Core.Session
                 return OriginFilePath ?? string.Empty;
             }
 
-            if (Path.IsPathRooted(file))
-            {
-                return file!;
-            }
-
             if (!string.IsNullOrEmpty(ProjectRoot))
             {
-                if (PathValidator.IsSafePath(ProjectRoot!, file!, out string resolved))
-                {
-                    return resolved;
-                }
+                return PathValidator.IsSafePath(ProjectRoot!, file!, out string resolved)
+                    ? resolved
+                    : string.Empty;
             }
 
-            return file!;
+            return Path.IsPathRooted(file) ? file! : string.Empty;
         }
 
-        private static int FindAnchorLine(string text, string anchor)
+        private static int LineNumberAtOffset(string text, int offset)
+        {
+            int line = 0;
+            int limit = Math.Min(Math.Max(0, offset), text.Length);
+            for (int i = 0; i < limit; i++) if (text[i] == '\n') line++;
+            return line;
+        }
+
+        private static int FindAnchorLine(string text, string anchor, int nearLine = 0)
         {
             string want = CodeMatcher.StripWs(anchor);
             if (string.IsNullOrEmpty(want)) return -1;
 
             string[] lines = text.Split('\n');
+            var exact = new List<int>();
+            var partial = new List<int>();
             for (int i = 0; i < lines.Length; i++)
             {
                 string s = CodeMatcher.StripWs(lines[i]);
-                if (s == want || s.Contains(want))
+                if (string.IsNullOrEmpty(s)) continue;
+                if (s == want) exact.Add(i);
+                else if (s.Contains(want)) partial.Add(i);
+            }
+            var pool = exact.Count > 0 ? exact : partial;
+            if (pool.Count == 0) return -1;
+            int best = pool[0];
+            double bestScore = Math.Abs(best - nearLine) + (best < nearLine ? 0.5 : 0.0);
+            for (int i = 1; i < pool.Count; i++)
+            {
+                int l = pool[i];
+                double score = Math.Abs(l - nearLine) + (l < nearLine ? 0.5 : 0.0);
+                if (score < bestScore)
                 {
-                    return i;
+                    best = l;
+                    bestScore = score;
                 }
             }
-            return -1;
+            return best;
         }
 
         private static int GetLineEndOffset(string text, int lineIndex)

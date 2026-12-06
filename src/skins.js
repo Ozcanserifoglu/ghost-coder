@@ -59,7 +59,7 @@ async function listSkins(builtInDir = BUILT_IN, userDir = userSkinsDir()) {
 /** The settings object; a missing or unreadable file reads as {} (an unreadable one is not overwritten silently). */
 async function readSettings(file = settingsFile()) {
   try {
-    const v = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    const v = JSON.parse((await fs.promises.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
     return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch (_) {
     return {};
@@ -71,7 +71,7 @@ async function writeSetting(key, value, file = settingsFile()) {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   let current = {};
   try {
-    const raw = await fs.promises.readFile(file, 'utf8');
+    const raw = (await fs.promises.readFile(file, 'utf8')).replace(/^\uFEFF/, '');
     try {
       const v = JSON.parse(raw);
       if (v && typeof v === 'object' && !Array.isArray(v)) current = v;
@@ -94,6 +94,12 @@ const selectedSkin = (settings) => (typeof settings.skin === 'string' && ID.test
 /** The panel's colour theme id from the settings, or null (missing or not a valid id): the panel picks its default. */
 const selectedTheme = (settings) => (typeof settings.theme === 'string' && ID.test(settings.theme) ? settings.theme : null);
 
+/** The hero's background scene (sky) id from the settings, or null (theme default). */
+const selectedSky = (settings) => (typeof settings.sky === 'string' && ID.test(settings.sky) ? settings.sky : null);
+
+/** The panel UI language ("en" or "tr"), defaulting to "en". */
+const selectedLang = (settings) => (settings.lang === 'tr' || settings.lang === 'en' ? settings.lang : 'en');
+
 /** Creates the user's skins folder with a short README (shared/skins/README.md) the first time. */
 async function ensureUserFolder(dir = userSkinsDir()) {
   await fs.promises.mkdir(dir, { recursive: true });
@@ -103,5 +109,5 @@ async function ensureUserFolder(dir = userSkinsDir()) {
 }
 
 module.exports = {
-  listSkins, readSettings, writeSetting, selectedSkin, selectedTheme, ensureUserFolder, userSkinsDir, settingsFile, home, ID, DEFAULT_SKIN,
+  listSkins, readSettings, writeSetting, selectedSkin, selectedTheme, selectedSky, selectedLang, ensureUserFolder, userSkinsDir, settingsFile, home, ID, DEFAULT_SKIN,
 };

@@ -936,7 +936,8 @@ const Ghost = (() => {
 
   /**
    * Draws sky(theme) on a canvas as wide as its parent element, crisp like the ghost. `scale` is CSS pixels per
-   * art pixel. Honors prefers-reduced-motion (a still scene).
+   * art pixel. Honors prefers-reduced-motion (a still scene), pauses while hidden, and can be deactivated in
+   * IDE-native mode so idle panels burn zero CPU.
    */
   function mountSky(canvas, scale) {
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
@@ -945,8 +946,11 @@ const Ghost = (() => {
     const reduce = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let theme = THEMES[0];
     let width = 0;
+    let active = true;
+    let timer = null;
 
     function tick() {
+      if (!active) return;
       const w = Math.max(1, Math.floor((canvas.parentElement ? canvas.parentElement.clientWidth : 0) / scale));
       if (w !== width) {
         width = w;
@@ -964,11 +968,33 @@ const Ghost = (() => {
       }
       ctx.globalAlpha = 1;
     }
-    const timer = setInterval(tick, 50);
-    tick();
+    const isHidden = () => typeof document !== 'undefined' && document.hidden;
+    function syncTimer() {
+      const want = active && !reduce && !isHidden();
+      if (want && !timer) {
+        timer = setInterval(tick, 50);
+        tick();
+      } else if (!want && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+    const onVis = () => syncTimer();
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    syncTimer();
+    if (active && reduce) tick();
     return {
-      setTheme(next) { theme = THEMES.includes(next) ? next : THEMES[0]; tick(); },
-      stop() { clearInterval(timer); },
+      setTheme(next) { theme = THEMES.includes(next) ? next : THEMES[0]; if (active) tick(); },
+      setActive(next) {
+        active = !!next;
+        if (!active) ctx.clearRect(0, 0, canvas.width, canvas.height);
+        syncTimer();
+        if (active && reduce) tick();
+      },
+      stop() {
+        if (timer) { clearInterval(timer); timer = null; }
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+      },
     };
   }
 
@@ -1124,13 +1150,18 @@ const Ghost = (() => {
 
   function mount(canvas, scale, skin, opts) {
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    const s = Math.max(1, Math.round(scale * dpr));
-    canvas.width = W * s;
-    canvas.height = H * s;
-    canvas.style.width = `${(W * s) / dpr}px`;
-    canvas.style.height = `${(H * s) / dpr}px`;
+    let curScale = scale;
+    let s = Math.max(1, Math.round(curScale * dpr));
     const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingEnabled = false;
+    function applyCanvasSize() {
+      s = Math.max(1, Math.round(curScale * dpr));
+      canvas.width = W * s;
+      canvas.height = H * s;
+      canvas.style.width = `${(W * s) / dpr}px`;
+      canvas.style.height = `${(H * s) / dpr}px`;
+      ctx.imageSmoothingEnabled = false;
+    }
+    applyCanvasSize();
     const reduce = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const mem = { last: null, activeAt: Date.now(), typedAt: null, doneAt: null, limit: 0 };
@@ -1140,20 +1171,22 @@ const Ghost = (() => {
     const play = (state, now) => { shot = { state, since: now, until: now + SHOT_MS[state] }; current = null; };
     let current = null;
     let since = 0;
-    const roams = !!(opts && opts.wander) && !reduce;
+    let roams = !!(opts && opts.wander) && !reduce;
+    let animated = !(opts && opts.static);
     let walk = null;
+    let timer = null;
 
     function tick() {
       const now = Date.now();
       if (shot && now >= shot.until) shot = null;
       // Now and then, while idle and awake, a little fidget (not with reduced motion).
-      if (!shot && !reduce && now >= fidgetAt) {
+      if (!shot && !reduce && animated && now >= fidgetAt) {
         fidgetAt = now + FIDGET_MIN_MS + Math.random() * FIDGET_SPAN_MS;
         if (mood(mem, now) === 'idle') play(FIDGETS[Math.floor(Math.random() * FIDGETS.length)], now);
       }
       const state = shot ? shot.state : mood(mem, now);
       if (state !== current) { current = state; since = shot ? shot.since : now; }
-      const f = frame(state, now - since, reduce);
+      const f = frame(state, now - since, reduce || !animated);
       if (roams && canvas.parentElement) {
         walk = wander(walk, state, canvas.parentElement.clientWidth - canvas.offsetWidth, Math.random);
         // Whole device pixels only, or the pixel art blurs while it moves.
@@ -1162,12 +1195,27 @@ const Ghost = (() => {
           f.look = [walk.dir, 0];
           f.hem = SWAY[Math.floor(now / (state === 'type' ? 110 : 180)) % 4];
         }
+      } else {
+        canvas.style.transform = '';
       }
       const h = heartAt == null || reduce ? null : heart(now - heartAt);
       if (h) f.glyphs.push(h);
       draw(ctx, s, f, skin);
     }
-    const timer = setInterval(tick, 50); // 20 fps is plenty for pixel art
+    const isHidden = () => typeof document !== 'undefined' && document.hidden;
+    function syncTimer() {
+      const want = animated && !reduce && !isHidden();
+      if (want && !timer) {
+        timer = setInterval(tick, 50); // 20 fps is plenty for pixel art
+        tick();
+      } else if (!want && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+    const onVis = () => syncTimer();
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    syncTimer();
     tick();
 
     return {
@@ -1179,6 +1227,7 @@ const Ghost = (() => {
           shot = { state: st, since: now, until: now + SHOT_MS[st] };
           current = null;
         }
+        if (reduce || !timer) tick();
       },
       poke() { // clicked: a heart and a random trick (a hop, a wave, a spin, a vanishing act or a yawn)
         const now = Date.now();
@@ -1186,11 +1235,19 @@ const Ghost = (() => {
         heartAt = now;
         const tricks = ['done', ...FIDGETS];
         play(tricks[Math.floor(Math.random() * tricks.length)], now);
+        tick();
       },
       /** The fullest plan limit of the connected agents, in % (the panel's usage message): tired at 90, spent at 100. */
-      setLimit(pct) { mem.limit = typeof pct === 'number' && Number.isFinite(pct) ? pct : 0; },
+      setLimit(pct) { mem.limit = typeof pct === 'number' && Number.isFinite(pct) ? pct : 0; if (reduce || !timer) tick(); },
       setSkin(next) { skin = next || null; tick(); },
-      stop() { clearInterval(timer); },
+      setScale(next) { if (next > 0 && next !== curScale) { curScale = next; applyCanvasSize(); tick(); } },
+      setWander(next) { roams = !!next && !reduce; if (!roams) { walk = null; canvas.style.transform = ''; } tick(); },
+      setAnimated(next) { animated = !!next; syncTimer(); tick(); },
+      redraw() { tick(); },
+      stop() {
+        if (timer) { clearInterval(timer); timer = null; }
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+      },
     };
   }
 

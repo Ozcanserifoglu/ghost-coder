@@ -27,7 +27,7 @@ namespace GhostCoder.UI
 
         public GhostCoderPanel Panel { get; }
 
-        private int _border = 0x00333333; // COLORREF (BGR) of the DWM border: 20% white over the OLED background
+        private int _border; // COLORREF (BGR) of the DWM border
 
         public GhostCoderWindow()
         {
@@ -38,7 +38,9 @@ namespace GhostCoder.UI
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Background = new SolidColorBrush(Color.FromRgb(0x00, 0x00, 0x00));
+            var initial = VsThemePalette.Current();
+            Background = new SolidColorBrush(initial.Background);
+            _border = initial.BorderColorRef;
             // No frame or caption, but DWM still draws the system shadow (it needs a sliver of glass frame).
             WindowChrome.SetWindowChrome(this, new WindowChrome
             {
@@ -182,19 +184,32 @@ namespace GhostCoder.UI
             return new Rect(fromDevice.Transform(new Point(r.Left, r.Top)), fromDevice.Transform(new Point(r.Right, r.Bottom)));
         }
 
-        /// <summary>The window's own colours for a panel theme (the page paints the rest); null or unknown: OLED.</summary>
+        /// <summary>The window's own colours for a panel theme (the page paints the rest); null or "auto": live Visual Studio theme.</summary>
         public void ApplyTheme(string? theme)
         {
-            (Color bg, int border) = theme switch
+            Color bg;
+            int border;
+            if (string.IsNullOrEmpty(theme) || string.Equals(theme, "auto", StringComparison.OrdinalIgnoreCase))
             {
-                "cyberpunk" => (Color.FromRgb(0x0C, 0x0B, 0x16), 0x006B5E0E), // cyan rim
-                "light" => (Color.FromRgb(0xF7, 0xF7, 0xF8), 0x00D8D4D4),
-                "voltage" => (Color.FromRgb(0x05, 0x0A, 0x1C), 0x00675204), // cyan rim
-                "paper" => (Color.FromRgb(0xF4, 0xF1, 0xEA), 0x00C3D2D9),
-                "aurora" => (Color.FromRgb(0x04, 0x0D, 0x0D), 0x00555E1B), // teal rim
-                "sakura" => (Color.FromRgb(0x12, 0x0A, 0x10), 0x00472A5E), // plum rim
-                _ => (Color.FromRgb(0x00, 0x00, 0x00), 0x00333333)
-            };
+                var vs = VsThemePalette.Current();
+                bg = vs.Background;
+                border = vs.BorderColorRef;
+            }
+            else
+            {
+                (bg, border) = theme switch
+                {
+                    "oled" => (Color.FromRgb(0x00, 0x00, 0x00), 0x00333333),
+                    "lofi" => (Color.FromRgb(0x00, 0x00, 0x00), 0x00333333),
+                    "cyberpunk" => (Color.FromRgb(0x0C, 0x0B, 0x16), 0x006B5E0E), // cyan rim
+                    "light" => (Color.FromRgb(0xF7, 0xF7, 0xF8), 0x00D8D4D4),
+                    "voltage" => (Color.FromRgb(0x05, 0x0A, 0x1C), 0x00675204), // cyan rim
+                    "paper" => (Color.FromRgb(0xF4, 0xF1, 0xEA), 0x00C3D2D9),
+                    "aurora" => (Color.FromRgb(0x04, 0x0D, 0x0D), 0x00555E1B), // teal rim
+                    "sakura" => (Color.FromRgb(0x12, 0x0A, 0x10), 0x00472A5E), // plum rim
+                    _ => (VsThemePalette.Current().Background, VsThemePalette.Current().BorderColorRef)
+                };
+            }
             Background = new SolidColorBrush(bg);
             Panel.SetBackground(bg);
             _border = border;

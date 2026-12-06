@@ -11,6 +11,7 @@ const skins = require('./skins');
 const agents = require('./agents');
 const usage = require('./usage');
 const history = require('./history');
+const git = require('./git');
 
 const SECRET_KEY = 'ghostCoder.anthropicApiKey';
 const SAVED_SETTINGS_KEY = 'ghostCoder.savedSettings';
@@ -49,6 +50,7 @@ let lastOutcome = null; // summary of the last finished/stopped session (for age
 let lastPanelState = null; // what the panel shows after a session ended (finished / stopped)
 let preparing = null; // { prompt, abort } while a plan is being requested
 let lastEditor = null; // the last focused text editor (the panel takes the focus away from it)
+let idleTimer = null; // resets the status bar after a finished session
 
 const keyOf = (uri) => (process.platform === 'win32' && uri.scheme === 'file' ? uri.fsPath.toLowerCase() : uri.toString());
 const relOf = (uri) => vscode.workspace.asRelativePath(uri, false);
@@ -203,16 +205,35 @@ function activate(context) {
 }
 
 async function deactivate() {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   await agent.teardown();
   await restoreOverrides();
 }
 
-/** Resolves a file path against a root folder (also used by agent validation). */
+function isInsideRoot(rootFsPath, targetFsPath) {
+  const norm = (p) => {
+    const resolved = path.resolve(p).replace(/[\\/]+$/, '');
+    return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+  };
+  const base = norm(rootFsPath);
+  const full = norm(targetFsPath);
+  return full === base || full.startsWith(base + path.sep);
+}
+
+/** Resolves a file path against a root folder and enforces containment inside root (also used by agent validation). */
 function resolveIn(root, file) {
-  if (/^([a-zA-Z]:[\\/]|\/)/.test(file)) return vscode.Uri.file(file);
-  if (!root) return null;
-  const parts = file.replace(/\\/g, '/').replace(/^\.\//, '').split('/').filter(Boolean);
-  return vscode.Uri.joinPath(root, ...parts);
+  if (typeof file !== 'string' || !file.trim() || file.includes('\0')) return null;
+  const isAbs = /^([a-zA-Z]:[\\/]|\/)/.test(file);
+  if (root) {
+    const rootFs = root.fsPath || root.path || '';
+    if (!rootFs) return null;
+    const candidateFs = isAbs ? path.resolve(file) : path.resolve(rootFs, file);
+    if (!isInsideRoot(rootFs, candidateFs)) return null;
+    if (isAbs) return vscode.Uri.file(file);
+    const parts = file.replace(/\\/g, '/').replace(/^\.\//, '').split('/').filter(Boolean);
+    return vscode.Uri.joinPath(root, ...parts);
+  }
+  return isAbs ? vscode.Uri.file(file) : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -366,6 +387,7 @@ async function startCommand(taskFromPanel) {
  * lastEnd: file key -> offset where the first "type" step starts (end of file if absent).
  */
 async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, agentName = 'api', replayOf = null }) {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   if (session) await stopSession(null);
   const config = vscode.workspace.getConfiguration('ghostCoder');
   const chosenMode = config.get('ghostMode') || 'line';
@@ -388,6 +410,7 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
     recall: recallOn ? priorRuns + 1 : 0, // the run number of a plan practised again in recall mode
     historyId: replayOf ? replayOf.id : null, // a plan started again keeps its history entry (and its run count)
     priorRuns,
+    prevResult: replayOf && replayOf.lastResult ? replayOf.lastResult : null,
     finished: false,
     stats: { errors: 0, skipped: 0, startedAt: Date.now() },
     tracker: new StatsTracker(agentName, Date.now()), // daily stats (stats.js)
@@ -751,10 +774,14 @@ async function completeStep() {
   session.finished = true;
   const secs = Math.round((Date.now() - session.stats.startedAt) / 1000);
   const { errors, skipped } = session.stats;
+  const summary = session.tracker.end('finished', Date.now());
+  const wpmSecs = summary.activeSeconds >= 2 ? summary.activeSeconds : secs;
+  const wpm = summary.chars >= 10 && wpmSecs >= 2 ? Math.max(1, Math.min(300, Math.round((summary.chars / 5) / (wpmSecs / 60)))) : 0;
+  const runResult = { secs, errors, wpm };
   clearDecorations();
   lastPanelState = Object.assign(panelState(), {
     phase: 'finished',
-    result: { secs, errors, skipped },
+    result: Object.assign({ secs, errors, skipped, wpm }, session.prevResult ? { prev: session.prevResult } : {}),
   });
   lastPanelState.steps.forEach((s) => { s.done = true; });
   statusItem.text = '$(check) Ghost Coder: done';
@@ -769,12 +796,13 @@ async function completeStep() {
     `Ghost Coder: all steps done 🎉 (${secs}s, ${errors} mistakes${skipped ? `, ${skipped} steps skipped` : ''})`,
   );
   saveStats(session, 'finished');
-  saveHistory(session, 'finished');
+  saveHistory(session, 'finished', runResult);
   session = null;
   await restoreOverrides();
   updatePanel();
   statusItem.backgroundColor = undefined;
-  setTimeout(() => { if (!session) idleStatus(); }, 8000);
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { idleTimer = null; if (!session) idleStatus(); }, 8000);
 }
 
 let statsWrite = Promise.resolve();
@@ -788,7 +816,7 @@ function saveStats(s, outcome) {
 
 let historyWrite = Promise.resolve();
 /** Adds the ended session's plan to the recent plans (history.js, shared with Visual Studio) in the background. */
-function saveHistory(s, outcome) {
+function saveHistory(s, outcome, lastResult = null) {
   const entry = {
     id: s.historyId || history.newPlanId(),
     at: Date.now(),
@@ -801,6 +829,8 @@ function saveHistory(s, outcome) {
     runs: s.priorRuns + (outcome === 'finished' ? 1 : 0),
     steps: s.plan.steps,
   };
+  if (lastResult) entry.lastResult = lastResult;
+  else if (s.prevResult) entry.lastResult = s.prevResult;
   historyWrite = historyWrite.then(() => history.recordPlan(entry))
     .then(() => postHistory(), (err) => console.error(`Ghost Coder: couldn't save the plan to the history: ${err.message}`));
 }
@@ -839,10 +869,59 @@ async function replayPlan(id) {
   const root = vscode.Uri.file(entry.root);
   const errors = await agent.validatePlan(plan, root, null);
   if (errors.length) {
-    fail(`This plan doesn't fit the files any more (${errors[0]}). Undo its changes first (e.g. with git) to practise it again.`);
+    const gs = await git.inspectPlanGitStatus(entry.root, plan.steps);
+    const resetFiles = [...gs.trackedChanged, ...gs.untrackedCreated];
+    postPanel({
+      type: 'error',
+      message: `This plan doesn't fit the files any more (${errors[0]}).${gs.canReset ? '' : ' Undo its changes first (e.g. with git) to practise it again.'}`,
+      details: errors.slice(0, 4),
+      replayFix: gs.canReset ? { id: entry.id, files: resetFiles, canGitReset: true } : null,
+    });
     return;
   }
-  await startSession({ plan, prompt: entry.task || entry.summary, root, originUri: resolveIn(root, plan.steps[0].file), lastEnd: {}, agentName: entry.agent, replayOf: { id: entry.id, runs: entry.runs } });
+  await startSession({ plan, prompt: entry.task || entry.summary, root, originUri: resolveIn(root, plan.steps[0].file), lastEnd: {}, agentName: entry.agent, replayOf: { id: entry.id, runs: entry.runs, lastResult: entry.lastResult || null } });
+}
+
+/** Confirmed git reset for only the files touched by a recent plan, then immediately starts replayPlan(id). */
+async function resetAndReplayPlan(id) {
+  const fail = (message) => postPanel({ type: 'error', message });
+  let entry;
+  try {
+    entry = (await history.loadHistory()).plans.find((p) => p.id === id);
+  } catch (err) {
+    fail(`Couldn't read the history (${err.message}).`);
+    return;
+  }
+  if (!entry || !entry.root) { fail('That plan is not in the history any more.'); return; }
+  const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
+  if (!history.historyMessage({ plans: [entry] }, folders).plans[0].here) { fail('Open the project of that plan in this window to start it again.'); return; }
+  let plan;
+  try {
+    plan = normalizePlan({ summary: entry.summary, steps: entry.steps });
+  } catch (err) {
+    fail(`That plan can't be started: ${err.message}`);
+    return;
+  }
+  const gs = await git.inspectPlanGitStatus(entry.root, plan.steps);
+  if (!gs.canReset) {
+    fail('No uncommitted git changes found for this plan\'s files. Undo changes manually and click Again.');
+    return;
+  }
+  const lines = [];
+  if (gs.trackedChanged.length) lines.push(`Revert via git checkout:\n• ${gs.trackedChanged.join('\n• ')}`);
+  if (gs.untrackedCreated.length) lines.push(`Delete untracked file(s) created by this plan:\n• ${gs.untrackedCreated.join('\n• ')}`);
+  const choice = await vscode.window.showWarningMessage(
+    `Reset these files and restart the plan?\n\n${lines.join('\n\n')}`,
+    { modal: true },
+    'Reset & Retry',
+  );
+  if (choice !== 'Reset & Retry') return;
+  const res = await git.resetPlanFiles(entry.root, gs);
+  if (!res.ok) {
+    fail(`Couldn't reset files (${res.error}).`);
+    return;
+  }
+  await replayPlan(id);
 }
 
 /** The panel's TODAY / 7 DAYS numbers (see shared/panel/PROTOCOL.md, "stats"). Other editors write the file too. */
@@ -902,11 +981,12 @@ function onDocChange(e) {
     return;
   }
 
+  let region = { start: cur.start, end: cur.end };
   if (cur.kind === 'delete_code') {
     for (const ch of e.contentChanges) {
       const a = ch.rangeOffset;
       const b = a + ch.rangeLength;
-      const outside = b <= cur.start || a >= cur.end;
+      const outside = b <= region.start || a >= region.end;
       const removed = cur.snapshot.slice(a, b);
       if (outside && (removed.trim() || ch.text.trim()) && !cur.wrongPlace) {
         cur.wrongPlace = true;
@@ -914,12 +994,12 @@ function onDocChange(e) {
         session.stats.errors++;
         session.tracker.mistake();
       }
+      region = adjustRegion(region, a, b, ch.text.length);
     }
-  }
-
-  let region = { start: cur.start, end: cur.end };
-  for (const ch of e.contentChanges) {
-    region = adjustRegion(region, ch.rangeOffset, ch.rangeOffset + ch.rangeLength, ch.text.length);
+  } else {
+    for (const ch of e.contentChanges) {
+      region = adjustRegion(region, ch.rangeOffset, ch.rangeOffset + ch.rangeLength, ch.text.length);
+    }
   }
   cur.start = region.start;
   cur.end = region.end;
@@ -1312,6 +1392,7 @@ async function onPanelMessage(m) {
   else if (m.type === 'mode') cycleGhostMode();
   else if (m.type === 'ready') { await postHostInfo(); updatePanel(); await postStats(); await postSkins(); postAgents(); postUsage(false); postHistory(); }
   else if (m.type === 'replay' && typeof m.id === 'string') await replayPlan(m.id);
+  else if (m.type === 'replayReset' && typeof m.id === 'string') await resetAndReplayPlan(m.id);
   else if ((m.type === 'connectAgent' || m.type === 'disconnectAgent') && typeof m.id === 'string') {
     await changeAgent(m.type === 'connectAgent', m.id);
   }
@@ -1319,6 +1400,15 @@ async function onPanelMessage(m) {
     await skins.writeSetting('skin', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the skin (${err.message}).`));
   } else if (m.type === 'setTheme' && typeof m.id === 'string' && skins.ID.test(m.id)) {
     await skins.writeSetting('theme', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the theme (${err.message}).`));
+  } else if (m.type === 'setSky' && typeof m.id === 'string' && skins.ID.test(m.id)) {
+    await skins.writeSetting('sky', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the background scene (${err.message}).`));
+  } else if (m.type === 'setLang' && (m.id === 'en' || m.id === 'tr')) {
+    await skins.writeSetting('lang', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the language (${err.message}).`));
+    const cfg = vscode.workspace.getConfiguration('ghostCoder');
+    const curExp = cfg.get('explanationLanguage') || 'English';
+    if (curExp === 'English' || curExp === 'Turkish') {
+      await cfg.update('explanationLanguage', m.id === 'tr' ? 'Turkish' : 'English', vscode.ConfigurationTarget.Global);
+    }
   } else if (m.type === 'openSkinsFolder') {
     vscode.env.openExternal(vscode.Uri.file(await skins.ensureUserFolder()));
   }
@@ -1385,7 +1475,7 @@ async function postSkins() {
   if (!panel) return;
   try {
     const [list, settings] = await Promise.all([skins.listSkins(), skins.readSettings()]);
-    postPanel({ type: 'skins', skins: list, selected: skins.selectedSkin(settings), theme: skins.selectedTheme(settings) });
+    postPanel({ type: 'skins', skins: list, selected: skins.selectedSkin(settings), theme: skins.selectedTheme(settings), sky: skins.selectedSky(settings), lang: skins.selectedLang(settings) });
   } catch (err) {
     console.error(`Ghost Coder: couldn't read skins: ${err.message}`);
   }

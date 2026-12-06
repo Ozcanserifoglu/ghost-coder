@@ -126,6 +126,20 @@ namespace GhostCoder.Core.Skins
             return IsValidId(id) ? id : null;
         }
 
+        /// <summary>The hero's background scene (sky) id, or null (missing or not a valid id): theme default.</summary>
+        public static string? SelectedSky(JObject settings)
+        {
+            string? id = settings["sky"]?.Type == JTokenType.String ? (string?)settings["sky"] : null;
+            return IsValidId(id) ? id : null;
+        }
+
+        /// <summary>The panel UI language ("en" or "tr"), defaulting to "en".</summary>
+        public static string SelectedLang(JObject settings)
+        {
+            string? id = settings["lang"]?.Type == JTokenType.String ? (string?)settings["lang"] : null;
+            return id == "tr" || id == "en" ? id! : "en";
+        }
+
         /// <summary>Creates the user's skins folder with the README (from the built-in folder) the first time.</summary>
         public static string EnsureUserFolder(string builtInDir, string? dir = null)
         {

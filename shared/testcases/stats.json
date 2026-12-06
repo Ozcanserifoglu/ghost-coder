@@ -130,6 +130,15 @@
       "expect": { "type": "stats",
         "today": { "sessions": 2, "finished": 1, "stopped": 1, "steps": 3, "skippedSteps": 1, "chars": 40, "lines": 2, "mistakes": 0, "activeSeconds": 25, "agents": { "api": 2 }, "accuracy": 100 },
         "week": { "sessions": 3, "finished": 2, "stopped": 1, "steps": 5, "skippedSteps": 1, "chars": 100, "lines": 6, "mistakes": 4, "activeSeconds": 55, "agents": { "api": 2, "mcp": 1 }, "accuracy": 96 },
+        "daily": [
+          { "day": "2026-10-15", "chars": 0, "accuracy": null },
+          { "day": "2026-10-16", "chars": 0, "accuracy": null },
+          { "day": "2026-10-17", "chars": 0, "accuracy": null },
+          { "day": "2026-10-18", "chars": 0, "accuracy": null },
+          { "day": "2026-10-19", "chars": 0, "accuracy": null },
+          { "day": "2026-10-20", "chars": 60, "accuracy": 94 },
+          { "day": "2026-10-21", "chars": 40, "accuracy": 100 }
+        ],
         "streak": 2 } }
   ],
   "parse": [

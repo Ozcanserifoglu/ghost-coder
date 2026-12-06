@@ -85,5 +85,36 @@ namespace GhostCoder.Tests
             server.Stop();
             Assert.IsFalse(server.IsRunning);
         }
+
+        [TestMethod]
+        public async Task TestMcpServerSecurity_RedactsTokenAndEnforcesBodyLimit()
+        {
+            using var server = new McpServer(name: "ghost-coder-sec", version: "0.13.0");
+            var logs = new System.Collections.Generic.List<string>();
+            server.LogMessage += msg => logs.Add(msg);
+            server.Start();
+
+            Assert.IsTrue(logs.Count > 0, "Server should emit a startup log");
+            foreach (var line in logs)
+            {
+                Assert.IsFalse(line.Contains(server.Token), "MCP token must never be written to logs");
+            }
+
+            using var http = new HttpClient();
+            string endpoint = $"http://127.0.0.1:{server.Port}/mcp/{server.Token}";
+
+            var pingReq = new JObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "ping" };
+            var pingRes = await http.PostAsync(endpoint, new StringContent(pingReq.ToString(), Encoding.UTF8, "application/json"));
+            Assert.AreEqual(System.Net.HttpStatusCode.OK, pingRes.StatusCode);
+            Assert.IsTrue(pingRes.Headers.TryGetValues("X-Content-Type-Options", out var nosniff));
+            Assert.AreEqual("nosniff", System.Linq.Enumerable.First(nosniff));
+
+            // > 5 MB body must be rejected with 413 RequestEntityTooLarge
+            string huge = new string('a', 5 * 1024 * 1024 + 128);
+            var hugeRes = await http.PostAsync(endpoint, new StringContent(huge, Encoding.UTF8, "application/json"));
+            Assert.AreEqual(System.Net.HttpStatusCode.RequestEntityTooLarge, hugeRes.StatusCode);
+
+            server.Stop();
+        }
     }
 }

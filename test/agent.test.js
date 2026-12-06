@@ -79,6 +79,18 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   assert.ok(/Add a create_file step/.test(errText), errText);
   assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'idle');
 
+  // Path traversal / outside-root paths must be rejected
+  r = await call('ghost_coder_start', {
+    project_root: '/proj',
+    summary: 'escape attempt',
+    steps: [
+      { kind: 'create_file', file: '../../outside.js', title: 'escape rel' },
+      { kind: 'create_file', file: '/other-dir/escape.js', title: 'escape abs' },
+    ],
+  });
+  assert.strictEqual(r.isError, true, 'path traversal plan must fail validation');
+  assert.ok(/outside the project root/.test(r.content[0].text), r.content[0].text);
+
   // Valid plan -> the user types it
   r = await call('ghost_coder_start', {
     project_root: '/proj',
