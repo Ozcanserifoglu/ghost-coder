@@ -322,7 +322,8 @@ button:disabled { cursor: default; }
 .bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; margin: 0 0 7px; }
 .bar > div { height: 100%; border-radius: 3px; background: var(--good); transition: width .35s ease; }
 .bar > div.finished { background: var(--blue); }
-.line { font-size: 11px; color: var(--text); margin: 0 0 9px; }
+.line-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin: 0 0 9px; }
+.line { font-size: 11px; color: var(--text); margin: 0; min-width: 0; flex: 1 1 auto; }
 
 /* Details: smooth collapsible grid (metric rows + step list + recent plans) */
 #details {
@@ -382,14 +383,14 @@ button:disabled { cursor: default; }
 .streak-pill { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
 .streak-pill.on { color: var(--yellow); }
 
-/* Mini summary strip shown when Details is collapsed */
+/* Mini summary strip shown beside the status line (above Mistakes only) when Details is collapsed */
 .mini-stats {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px;
-  margin: 0 0 6px; padding: 0; width: 100%; text-align: right;
+  display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px;
+  margin: 0 0 0 auto; padding: 0; width: auto; flex: 0 1 auto; text-align: right;
 }
 .mini-pill {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 7px; border-radius: 99px; font-size: 9.5px; font-variant-numeric: tabular-nums;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1.5px 6px; border-radius: 99px; font-size: 9px; font-variant-numeric: tabular-nums;
   background: var(--card); border: 1px solid var(--line); color: var(--muted);
   transition: border-color .12s ease, color .12s ease;
 }
@@ -768,7 +769,7 @@ html.compact .header { user-select: none; cursor: default; position: relative; z
 html.compact .hero { height: 48px; }
 html.compact[data-theme="auto"] .hero { height: 50px; }
 html.compact .footer { margin-top: 7px; }
-html.compact .line { margin-bottom: 7px; }
+html.compact .line-row { margin-bottom: 7px; }
 html.compact .composer textarea { min-height: 24px; height: 24px; resize: none; overflow: hidden; }
 html.compact .primary { padding: 5px 10px; margin-top: 6px; }
 html.compact #settingsView { margin-top: 6px; }
@@ -811,7 +812,7 @@ html.docked.details-closed #usage:not([hidden]) { margin-top: 6px; }
     grid-template-areas: "hero session" "bar session" "line task" "seg task" "details details"; align-content: start; }
   html.docked:not(.side-open) .hero { grid-area: hero; }
   html.docked:not(.side-open) .bar { grid-area: bar; }
-  html.docked:not(.side-open) .line { grid-area: line; }
+  html.docked:not(.side-open) .line-row { grid-area: line; }
   html.docked:not(.side-open) #hintSeg { grid-area: seg; }
   html.docked:not(.side-open) #session { grid-area: session; }
   html.docked:not(.side-open) #taskBox { grid-area: task; }

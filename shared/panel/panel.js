@@ -444,11 +444,13 @@ root.innerHTML = `
       <div class="sky" id="sky"></div>
     </div>
     <div class="bar"><div id="bar"></div></div>
-    <div class="line" id="line"></div>
+    <div class="line-row">
+      <div class="line ellipsis" id="line"></div>
+      <button class="mini-stats" id="miniStats" data-a="details" title="${esc(STRINGS.details)}" hidden></button>
+    </div>
     <div class="seg" id="hintSeg">
       ${['line', 'word', 'off'].map((m) => `<button data-a="ghostMode" data-mode="${m}" title="${esc(STRINGS.hint[m])}">${esc(STRINGS.hintPick[m])}</button>`).join('')}
     </div>
-    <button class="mini-stats" id="miniStats" data-a="details" title="${esc(STRINGS.details)}" hidden></button>
     <section id="session"></section>
     <section id="taskBox">
       <div class="composer" id="composer">
