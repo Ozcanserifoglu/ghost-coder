@@ -10,6 +10,8 @@ const STRINGS = {
   tabs: { look: 'Look', agents: 'Agents', editor: 'Editor' },
   themeSection: 'THEME',
   themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk', auto: 'Match editor' },
+  skySection: 'BACKGROUND SCENE',
+  skyNames: { auto: 'Theme default', none: 'None', oled: 'Night sky', cyberpunk: 'Cyberpunk', light: 'Daylight', voltage: 'Voltage', paper: 'Paper hills', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk' },
   settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
   close: 'Close',
   details: 'Details',
@@ -29,6 +31,7 @@ const STRINGS = {
   },
   doneTitle: 'Plan complete',
   doneTime: 'time',
+  doneWpm: 'wpm',
   doneMistakes: 'mistakes',
   doneSteps: 'typed',
   typeHelp: 'Type the code shown below into the editor.',
@@ -46,7 +49,9 @@ const STRINGS = {
   allSteps: (n) => `ALL STEPS · ${n}`,
   ctrlEnter: 'Ctrl+Enter',
   taskPlaceholder: 'What do you want to do?',
+  taskPlaceholderAgent: 'Ask your agent, or type a task…',
   generate: 'Generate plan',
+  generateShort: 'Plan',
   cancel: 'Cancel',
   editorSection: 'EDITOR',
   conflicting: 'Turn off IntelliSense, inline suggestions and auto brackets while a session runs',
@@ -71,7 +76,8 @@ const STRINGS = {
   keyNotSet: 'not set',
   save: 'Save',
   keyPlaceholder: 'sk-ant-…',
-  mcpOff: 'MCP · not running',
+  mcpOff: 'MCP Off',
+  mcpConnected: 'MCP Connected',
   mcp: (e) => `MCP · ${e}`,
   dismiss: 'Dismiss',
   ghost: 'Ghost',
@@ -119,6 +125,7 @@ const ICONS = {
   stop: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>',
   chevron: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
   close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  send: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
 };
 
@@ -228,8 +235,10 @@ function percent() {
 
 /* ------------------------------------------------------------ skeleton ---- */
 
-// The panel's colour themes (panel.css: html[data-theme]); each has its own sky scene (ghost.js, sky()).
+// The panel's colour themes (panel.css: html[data-theme]). "auto" (Match editor) is the calm IDE-native default;
+// the other themes each have their own palette and animated sky scene (ghost.js, sky()).
 const THEMES = [
+  { id: 'auto', dot: 'linear-gradient(135deg, #27272a 50%, #f4f4f5 50%)' },
   { id: 'oled', dot: '#a1a1aa' },
   { id: 'cyberpunk', dot: '#00e5ff' },
   { id: 'light', dot: '#fbbf24' },
@@ -238,7 +247,18 @@ const THEMES = [
   { id: 'aurora', dot: '#34d399' },
   { id: 'sakura', dot: '#f9a8d4' },
   { id: 'lofi', dot: '#c4b5fd' },
-  { id: 'auto', dot: 'linear-gradient(135deg, #18181b 50%, #f4f4f5 50%)' },
+];
+const SKIES = [
+  { id: 'auto', dot: 'linear-gradient(135deg, #27272a 50%, #f4f4f5 50%)' },
+  { id: 'none', dot: 'transparent;box-shadow:inset 0 0 0 1px var(--muted)' },
+  { id: 'oled', dot: '#818cf8' },
+  { id: 'cyberpunk', dot: '#00e5ff' },
+  { id: 'light', dot: '#fbbf24' },
+  { id: 'voltage', dot: 'linear-gradient(135deg, #fcee0c 50%, #03d8f3 50%)' },
+  { id: 'paper', dot: '#e8b98a' },
+  { id: 'aurora', dot: '#34d399' },
+  { id: 'sakura', dot: '#f9a8d4' },
+  { id: 'lofi', dot: '#c4b5fd' },
 ];
 // A light theme gives every ghost a thin outline (its white body would disappear on the page).
 const OUTLINES = { light: '#a1a1aa', paper: '#b9b2a2' };
@@ -260,7 +280,10 @@ root.innerHTML = `
   <div id="mainView">
     <div class="hero">
       <canvas class="scene" id="scene"></canvas>
-      <div class="pct empty" id="pct">0<small>%</small></div>
+      <div class="hero-left">
+        <div class="pct empty" id="pct">0<small>%</small></div>
+        <span class="wpm-badge" id="wpmBadge" hidden></span>
+      </div>
       <div class="sky" id="sky"></div>
     </div>
     <div class="bar"><div id="bar"></div></div>
@@ -268,15 +291,23 @@ root.innerHTML = `
     <div class="seg" id="hintSeg">
       ${['line', 'word', 'off'].map((m) => `<button data-a="ghostMode" data-mode="${m}" title="${esc(STRINGS.hint[m])}">${esc(STRINGS.hintPick[m])}</button>`).join('')}
     </div>
+    <button class="mini-stats" id="miniStats" data-a="details" title="${esc(STRINGS.details)}" hidden></button>
     <section id="session"></section>
     <section id="taskBox">
-      <textarea id="task" rows="1" placeholder="${esc(STRINGS.taskPlaceholder)}"></textarea>
-      <button class="primary" id="btnGenerate" data-a="generate">${esc(STRINGS.generate)}</button>
+      <div class="composer" id="composer">
+        <textarea id="task" rows="1" placeholder="${esc(STRINGS.taskPlaceholder)}"></textarea>
+        <div class="composer-foot">
+          <span class="composer-meta ellipsis" id="composerMeta"></span>
+          <button class="composer-send" id="btnGenerate" data-a="generate" title="${esc(`${STRINGS.generate} (${STRINGS.ctrlEnter})`)}" aria-label="${esc(STRINGS.generate)}"><span>${esc(STRINGS.generateShort)}</span>${ICONS.send}</button>
+        </div>
+      </div>
     </section>
     <section id="details" hidden>
-      <div id="stats"></div>
-      <div id="stepList"></div>
-      <div id="historyList"></div>
+      <div class="details-inner">
+        <div id="stats"></div>
+        <div id="stepList"></div>
+        <div id="historyList"></div>
+      </div>
     </section>
   </div>
   <section id="usage" hidden></section>
@@ -292,6 +323,8 @@ root.innerHTML = `
       <div class="pane" id="pane-look">
         <span class="label">${esc(STRINGS.themeSection)}</span>
         <div class="chips" id="themes"></div>
+        <span class="label">${esc(STRINGS.skySection)}</span>
+        <div class="chips" id="skies"></div>
         <span class="label">${esc(STRINGS.ghostSection)}</span>
         <div class="skins" id="skins"></div>
       </div>
@@ -343,33 +376,103 @@ ghostCanvas.addEventListener('click', () => { if (ghost) ghost.poke(); });
 
 // The chosen theme comes with the "skins" message (settings.json, shared by all editors). The last one is kept in
 // the panel's own state too, so a reopened panel starts in it instead of flashing the default.
-let theme = 'oled';
+const DEFAULT_THEME = 'auto';
+let theme = DEFAULT_THEME;
+let skyScene = 'auto'; // 'auto' (theme default), 'none', or one of Ghost.THEMES
+let hostTheme = null; // Visual Studio's live VSColorTheme palette (PROTOCOL.md, "hostTheme")
 
-// "Match editor" follows the editor's light or dark colours (VS Code puts vscode-light / vscode-dark on the body, other
-// hosts don't: the chip is hidden there). Any other theme stays as picked, whatever the editor does.
+const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
+const HOST_THEME_VARS = {
+  bg: '--host-bg',
+  card: '--host-card',
+  cardOn: '--host-card-on',
+  input: '--host-input',
+  line: '--host-line',
+  edge: '--host-edge',
+  track: '--host-track',
+  text: '--host-text',
+  muted: '--host-muted',
+  dim: '--host-dim',
+  bright: '--host-bright',
+  accent: '--host-accent',
+  accentHover: '--host-accent-hover',
+  onAccent: '--host-on-accent',
+  focus: '--host-focus',
+};
+
+// "Match editor" follows the editor's live theme tokens: --vscode-* in Antigravity/VS Code/Cursor, and
+// --host-* pushed by Visual Studio 2026 via VSColorTheme.
 const editorColors = () => ['vscode-light', 'vscode-dark', 'vscode-high-contrast', 'vscode-high-contrast-light']
   .find((c) => document.body.classList.contains(c)) || null;
-const resolveTheme = (id) => (id === 'auto' ? (/light/.test(editorColors() || '') ? 'light' : 'oled') : id);
+const isHostLight = () => (hostTheme ? !!hostTheme.light : /light/.test(editorColors() || ''));
+
+function applyHostTheme(palette) {
+  if (!palette || typeof palette !== 'object') return;
+  hostTheme = palette;
+  const style = document.documentElement.style;
+  for (const [k, cssVar] of Object.entries(HOST_THEME_VARS)) {
+    const v = palette[k];
+    if (typeof v === 'string' && SAFE_COLOR.test(v.trim())) style.setProperty(cssVar, v.trim());
+  }
+  applyTheme(theme);
+}
+
 if (typeof MutationObserver === 'function') {
   new MutationObserver(() => { if (theme === 'auto') applyTheme('auto'); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
+function resolveSky() {
+  if (skyScene === 'none') return null;
+  if (skyScene && skyScene !== 'auto') return skyScene;
+  return theme === 'auto' ? null : theme;
+}
+
+function syncSky() {
+  const activeSky = resolveSky();
+  document.documentElement.classList.toggle('has-sky', !!activeSky);
+  if (scene) {
+    if (scene.setActive) scene.setActive(!!activeSky);
+    if (activeSky) scene.setTheme(activeSky);
+  }
+}
+
+function applySky(id) {
+  skyScene = SKIES.some((s) => s.id === id) ? id : 'auto';
+  syncSky();
+  if (ui.sky !== skyScene) { ui.sky = skyScene; saveUi(); }
+  renderSkies();
+}
+
+function renderSkies() {
+  $('skies').innerHTML = SKIES.map((s) => `<button class="chip${s.id === skyScene ? ' on' : ''}" data-a="sky" data-id="${s.id}">
+    <i style="background:${s.dot}"></i>${esc(STRINGS.skyNames[s.id])}</button>`).join('');
+}
+
 function applyTheme(id) {
-  theme = THEMES.some((t) => t.id === id) ? id : 'oled';
-  const shown = resolveTheme(theme);
-  document.documentElement.dataset.theme = shown;
-  if (scene) scene.setTheme(shown);
-  if (typeof Ghost !== 'undefined') Ghost.setOutline(OUTLINES[shown] || null);
+  theme = THEMES.some((t) => t.id === id) ? id : DEFAULT_THEME;
+  const native = theme === 'auto';
+  const light = native ? isHostLight() : !!OUTLINES[theme];
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.classList.toggle('host-light', native && light);
+  syncSky();
+  if (ghost) {
+    if (ghost.setScale) ghost.setScale(2);
+    if (ghost.setWander) ghost.setWander(true);
+  }
+  if (typeof Ghost !== 'undefined') Ghost.setOutline(native ? (light ? '#a1a1aa' : null) : (OUTLINES[theme] || null));
+  if (ghost && ghost.redraw) ghost.redraw();
   if (ui.theme !== theme) { ui.theme = theme; saveUi(); }
   renderThemes();
 }
 
 function renderThemes() {
-  $('themes').innerHTML = THEMES.filter((t) => t.id !== 'auto' || editorColors()).map((t) => `<button class="chip${t.id === theme ? ' on' : ''}" data-a="theme" data-id="${t.id}">
+  const supportsAuto = !!(editorColors() || hostTheme || theme === 'auto');
+  $('themes').innerHTML = THEMES.filter((t) => t.id !== 'auto' || supportsAuto).map((t) => `<button class="chip${t.id === theme ? ' on' : ''}" data-a="theme" data-id="${t.id}">
     <i style="background:${t.dot}"></i>${esc(STRINGS.themeNames[t.id])}</button>`).join('');
 }
 
-applyTheme(ui.theme);
+applySky(ui.sky || 'auto');
+applyTheme(ui.theme || DEFAULT_THEME);
 
 /* --------------------------------------------------------------- skins ---- */
 
@@ -390,7 +493,8 @@ function readSkins(m) {
   });
   if (typeof m.selected === 'string') selectedSkin = m.selected;
   applySkin();
-  applyTheme(typeof m.theme === 'string' ? m.theme : 'oled');
+  applySky(typeof m.sky === 'string' ? m.sky : 'auto');
+  applyTheme(typeof m.theme === 'string' ? m.theme : DEFAULT_THEME);
 }
 
 function applySkin() {
@@ -423,9 +527,13 @@ function renderSkins(force) {
     card.append(art, label);
     if (s.user) card.append(Object.assign(document.createElement('small'), { textContent: STRINGS.yours }));
     if (s.skin) {
-      const g = Ghost.mount(art, 2, s.skin);
+      // Static until hovered/focused: avoids running 30+ 20fps timers at once while settings are open.
+      const g = Ghost.mount(art, 2, s.skin, { static: true });
       cardGhosts.push(g);
-      card.addEventListener('mouseenter', () => g.poke());
+      card.addEventListener('mouseenter', () => { g.setAnimated(true); g.poke(); });
+      card.addEventListener('mouseleave', () => g.setAnimated(false));
+      card.addEventListener('focus', () => g.setAnimated(true));
+      card.addEventListener('blur', () => g.setAnimated(false));
     } else {
       art.className = 'skin-ph';
       art.style.width = `${Ghost.W * 2}px`;
@@ -501,6 +609,47 @@ function explanationHtml(cur) {
 const CONFETTI = ['#fcee0c', '#03d8f3', '#ff3b5c', '#a78bfa', '#4ade80', '#fb923c'];
 let celebrated = ''; // the finished plan whose confetti already fell
 
+// Live typing speed (WPM) tracker: counts active typing intervals (gaps <= 15s) across the current session.
+const WPM_IDLE_MS = 15 * 1000;
+let wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, finalWpm: null };
+
+function updateWpm(s) {
+  if (s.phase !== 'in_progress') {
+    if (s.phase === 'finished') {
+      const cur = currentWpm();
+      if (cur != null) wpm.finalWpm = cur;
+    } else {
+      wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, finalWpm: null };
+    }
+    return;
+  }
+  const key = `${s.summary || ''}|${s.steps.length}`;
+  const now = Date.now();
+  if (wpm.planKey !== key) {
+    wpm = { planKey: key, lastAt: 0, activeMs: 0, chars: 0, stepIdx: s.stepIdx, progress: s.progress || 0, finalWpm: null };
+    return;
+  }
+  const prog = s.progress || 0;
+  if (s.stepIdx === wpm.stepIdx && prog > wpm.progress) {
+    const delta = prog - wpm.progress;
+    // Ignore large jumps from skipping a step
+    if (delta <= 12) {
+      if (wpm.lastAt && now - wpm.lastAt <= WPM_IDLE_MS) wpm.activeMs += now - wpm.lastAt;
+      else if (!wpm.lastAt) wpm.activeMs += 400;
+      wpm.chars += delta;
+      wpm.lastAt = now;
+    }
+  }
+  wpm.stepIdx = s.stepIdx;
+  wpm.progress = prog;
+}
+
+function currentWpm() {
+  if (wpm.chars < 10 || wpm.activeMs < 2000) return null;
+  const val = Math.round((wpm.chars / 5) / (wpm.activeMs / 60000));
+  return Math.max(1, Math.min(300, val));
+}
+
 /** The card when a plan is done: the numbers, confetti once, and "Again" for the plan that was just finished. */
 function doneCard(s) {
   const r = s.result;
@@ -512,10 +661,11 @@ function doneCard(s) {
   celebrated = key;
   const streak = stats ? Math.max(0, Math.floor(stats.streak || 0)) : 0;
   const tile = (value, label) => `<div class="tile"><b>${esc(value)}</b><small>${esc(label)}</small></div>`;
+  const speedTile = wpm.finalWpm ? tile(wpm.finalWpm, STRINGS.doneWpm) : '';
   return '<div class="done-card">'
     + (burst ? CONFETTI.concat(CONFETTI, CONFETTI).map((c, i) => `<i class="confetti" style="--x:${(i * 37) % 100}%;--d:${(i % 6) * 0.12}s;--c:${c};--r:${(i * 53) % 360}deg"></i>`).join('') : '')
     + `<div class="done-title">${esc(STRINGS.doneTitle)}</div>`
-    + `<div class="tiles">${tile(fmtDuration(r.secs), STRINGS.doneTime)}${tile(r.errors, STRINGS.doneMistakes)}${tile(`${total - (r.skipped || 0)}/${total}`, STRINGS.doneSteps)}</div>`
+    + `<div class="tiles">${tile(fmtDuration(r.secs), STRINGS.doneTime)}${speedTile}${tile(r.errors, STRINGS.doneMistakes)}${tile(`${total - (r.skipped || 0)}/${total}`, STRINGS.doneSteps)}</div>`
     + (streak ? `<div class="done-streak">${esc(STRINGS.streak(streak))}</div>` : '')
     + (again ? `<button class="link strong" data-a="replay" data-id="${esc(first.id)}" title="${esc(STRINGS.againHelp)}">${esc(STRINGS.again)}</button>` : '')
     + '</div>';
@@ -530,6 +680,9 @@ function renderSession() {
   // Number and bar share the phase's colour: green while typing, blue when finished, dim when idle.
   $('pct').className = `pct ${pct == null ? 'empty' : esc(s.phase)}`;
   $('pct').innerHTML = `${pct == null ? 0 : pct}<small>%</small>`;
+  const liveWpm = active ? currentWpm() : null;
+  $('wpmBadge').hidden = liveWpm == null;
+  if (liveWpm != null) $('wpmBadge').textContent = `${liveWpm} WPM`;
   $('bar').className = esc(s.phase);
   $('bar').style.width = `${pct || 0}%`;
   $('line').textContent = lineText(cur);
@@ -537,7 +690,6 @@ function renderSession() {
   let h = '';
   if (active) {
     h += `<div class="step-title">${esc(cur.title)}</div>`;
-    if (cur.file) h += `<div class="file ellipsis">${esc(cur.file)}</div>`;
     h += explanationHtml(cur);
     h += stepBody(cur);
     if (cur.kind === 'delete_code' && s.wrongPlace) h += `<div class="warn">⚠ ${esc(STRINGS.wrongPlace)}</div>`;
@@ -582,19 +734,40 @@ function renderStepList() {
     }).join('') + '</ol>';
 }
 
-/* Details: TODAY / 7 DAYS, what the user typed themselves (from the shared stats file). Thin bars = accuracy. */
+/* Details: Bento 2-column cards for TODAY / 7 DAYS + streak summary strip + collapsed mini pill strip. */
 function renderStats() {
   const el = $('stats');
-  if (!stats || !stats.today || !stats.week) { el.innerHTML = ''; renderChrome(); return; }
-  const metric = (label, t, color) => `<div class="metric">
-      <div class="row metric-head"><span class="label">${esc(label)}</span>
-        <span class="metric-val">${esc(fmtNum(t.chars))} ${esc(STRINGS.chars)}</span></div>
-      <div class="thin"><div class="${color}" style="width:${Math.max(0, Math.min(100, Number(t.accuracy) || 0))}%"></div></div>
-      <div class="sub">${esc(STRINGS.statsSub(t))}</div></div>`;
+  const mini = $('miniStats');
+  if (!stats || !stats.today || !stats.week) {
+    el.innerHTML = '';
+    mini.innerHTML = '';
+    renderChrome();
+    return;
+  }
+  const card = (label, t, color) => {
+    const acc = t.accuracy == null ? null : Math.max(0, Math.min(100, Number(t.accuracy) || 0));
+    const sub = acc == null ? 'nothing typed yet' : `${fmtDuration(t.activeSeconds)} active`;
+    return `<div class="stat-card">
+      <div class="stat-top"><span class="label">${esc(label)}</span>
+        <span class="stat-acc${acc != null ? ` ${color}` : ''}">${acc != null ? `${acc}%` : '—'}</span></div>
+      <div class="stat-big">${esc(fmtNum(t.chars))}<small>${esc(STRINGS.chars)}</small></div>
+      <div class="thin"><div class="${color}" style="width:${acc || 0}%"></div></div>
+      <div class="stat-sub" title="${esc(sub)}">${esc(sub)}</div>
+    </div>`;
+  };
   const n = Math.max(0, Math.floor(stats.streak || 0));
-  el.innerHTML = metric(STRINGS.today, stats.today, 'blue') + metric(STRINGS.week, stats.week, 'violet')
-    + `<div class="row stats-foot"><span class="streak${n ? ' on' : ''}">${esc(STRINGS.streak(n))}</span>
-      <span>${esc(STRINGS.weekFoot(stats.week))}</span></div>`;
+  el.innerHTML = `<div class="stats-grid">${card(STRINGS.today, stats.today, 'blue')}${card(STRINGS.week, stats.week, 'violet')}</div>`
+    + `<div class="stats-strip"><span class="streak-pill${n ? ' on' : ''}">${n ? '🔥 ' : ''}${esc(STRINGS.streak(n))}</span>`
+    + `<span>${esc(STRINGS.weekFoot(stats.week))}</span></div>`;
+
+  // Collapsed mini summary strip: shows today's activity if any, otherwise 7-day summary.
+  const src = stats.today.chars > 0 ? { tag: 'Today', t: stats.today } : { tag: '7d', t: stats.week };
+  const pills = [];
+  if (src.t.chars > 0) pills.push(`<span class="mini-pill">${esc(src.tag)} <b>${esc(fmtNum(src.t.chars))}</b> ${esc(STRINGS.chars)}</span>`);
+  if (src.t.accuracy != null) pills.push(`<span class="mini-pill acc"><b>${esc(String(src.t.accuracy))}%</b> acc</span>`);
+  if (n > 0) pills.push(`<span class="mini-pill streak">🔥 <b>${n}d</b></span>`);
+  else if (stats.week.sessions > 0) pills.push(`<span class="mini-pill"><b>${esc(fmtNum(stats.week.sessions))}</b> sessions</span>`);
+  mini.innerHTML = pills.join('');
   renderChrome();
 }
 
@@ -654,7 +827,8 @@ function renderUsage() {
     }).join('');
     const idle = groups.filter((g) => !inUse(g) && g.name && usageWindows({ groups: [g] }).length).map((g) => String(g.name));
     const note = a.error || (!all.length ? STRINGS.usageUnavailable : '');
-    return `<div class="usage-agent"><div class="row"><span class="name">${esc(a.name || a.id)}</span>
+    const dotCls = a.error ? 'err' : all.length ? 'ok' : '';
+    return `<div class="usage-agent"><div class="row"><span class="usage-head"><i class="usage-dot ${dotCls}"></i><span class="name ellipsis">${esc(a.name || a.id)}</span></span>
       ${note ? `<small class="${a.error ? 'agent-error' : 'dim'}">${esc(note)}</small>` : ''}</div>
       ${own ? `<div class="ubars">${own}</div>` : ''}${blocks}
       ${idle.length ? `<div class="sub ugroup-idle">${esc(STRINGS.usageIdle(idle))}</div>` : ''}</div>`;
@@ -705,18 +879,31 @@ function defaultHelp(kind) {
   return { type: STRINGS.typeHelp, delete_code: STRINGS.deleteHelp, create_file: STRINGS.createHelp, delete_file: STRINGS.deleteFileHelp }[kind] || '';
 }
 
+function lineNumbers(text) {
+  const count = Math.max(1, String(text || '').split('\n').length);
+  return Array.from({ length: count }, (_, i) => String(i + 1)).join('\n');
+}
+
+function codeHeaderHtml(cur) {
+  const kindLabel = STRINGS.kind[cur.kind] || cur.kind;
+  const fileLabel = cur.file || kindLabel;
+  return `<div class="code-head"><span class="code-file ellipsis" title="${esc(fileLabel)}">${esc(fileLabel)}</span><span class="kind-pill ${esc(cur.kind)}">${esc(kindLabel)}</span></div>`;
+}
+
 function stepBody(cur) {
   if (cur.kind === 'type') {
-    return `<pre class="code${ui.hideCode ? ' hidden' : ''}">${typedCodeHtml(cur.code || '', state.progress, state.error)}</pre>
+    const plain = dedent(cur.code || '').text;
+    return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code${ui.hideCode ? ' hidden' : ''}">${typedCodeHtml(cur.code || '', state.progress, state.error)}</pre></div></div>
       <div class="links"><button class="link strong" data-a="focusEditor">${esc(STRINGS.backToEditor)}</button>
       <button class="link" data-a="toggleCode">${esc(ui.hideCode ? STRINGS.showCode : STRINGS.hideCode)}</button></div>`;
   }
   if (cur.kind === 'delete_code') {
-    return `<pre class="code del">${esc(dedent(cur.code || '').text)}</pre>
+    const plain = dedent(cur.code || '').text;
+    return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code del">${esc(plain)}</pre></div></div>
       <div class="links"><button class="link strong" data-a="focusEditor">${esc(STRINGS.backToEditor)}</button></div>`;
   }
   const create = cur.kind === 'create_file';
-  return `<pre class="code">${esc(cur.file || '')}</pre>
+  return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><pre class="code">${esc(cur.file || '')}</pre></div></div>
     <div class="links"><button class="link" data-a="copyPath">${esc(STRINGS.copyPath)}</button>
     ${!create && hostInfo.features && hostInfo.features.reveal ? `<button class="link" data-a="reveal">${esc(STRINGS.reveal)}</button>` : ''}
     <button class="link strong" data-a="check">${esc(create ? STRINGS.doneCreated : STRINGS.doneDeleted)}</button></div>`;
@@ -786,7 +973,9 @@ function renderChrome() {
   $('btnDetails').hidden = page || !hasDetails;
   const detailsOpen = ui.detailsOpen == null ? dockedMode : ui.detailsOpen;
   $('btnDetails').classList.toggle('on', detailsOpen);
-  $('details').hidden = !detailsOpen || !hasDetails;
+  $('details').hidden = !hasDetails;
+  $('details').classList.toggle('open', detailsOpen && hasDetails);
+  $('miniStats').hidden = page || detailsOpen || !$('miniStats').innerHTML;
   $('btnSettings').hidden = page;
   $('btnSettings').classList.toggle('on', side);
   renderSkins(false);
@@ -794,6 +983,19 @@ function renderChrome() {
   // The task box is for starting something new: hidden while a plan is prepared or typed.
   const taskVisible = !active && !preparing;
   $('taskBox').hidden = !taskVisible;
+  const wasClosed = document.documentElement.classList.contains('details-closed');
+  const nowClosed = (!detailsOpen || !hasDetails) && taskVisible;
+  document.documentElement.classList.toggle('details-closed', nowClosed);
+  if (wasClosed !== nowClosed) fitTask();
+  const hasConnectedAgent = !!(agents && Array.isArray(agents.agents) && agents.agents.some((a) => a && a.state === 'connected'));
+  const quietComposer = !hostInfo.hasApiKey && hasConnectedAgent;
+  $('composer').classList.toggle('quiet', quietComposer);
+  $('composer').classList.toggle('has-text', !!$('task').value.trim());
+  $('task').placeholder = quietComposer ? STRINGS.taskPlaceholderAgent : STRINGS.taskPlaceholder;
+  const metaText = hostInfo.hasApiKey && hostInfo.model
+    ? hostInfo.model
+    : quietComposer ? 'Agent MCP ready · Ctrl+Enter' : 'API key mode · Ctrl+Enter';
+  $('composerMeta').textContent = metaText;
 
   $('chkConflicting').checked = !!hostInfo.disableConflicting;
   $('chkSaveAfterLine').checked = hostInfo.saveAfterEveryLine !== false;
@@ -806,8 +1008,14 @@ function renderChrome() {
   $('chkOnTop').checked = !!hostInfo.alwaysOnTop;
   $('keyState').textContent = hostInfo.hasApiKey ? STRINGS.keySet : STRINGS.keyNotSet;
   renderModels();
-  $('mcp').textContent = hostInfo.mcp ? STRINGS.mcp(hostInfo.mcp) : STRINGS.mcpOff;
-  $('hintMode').textContent = active ? `hint · ${STRINGS.hintShort[s.ghostMode] || ''}` : taskVisible && !page ? STRINGS.ctrlEnter : '';
+  $('mcp').innerHTML = hostInfo.mcp
+    ? `<span class="mcp-pill on" title="${esc(STRINGS.mcp(hostInfo.mcp))}"><i class="mcp-dot"></i>${esc(STRINGS.mcpConnected)}</span>`
+    : `<span class="mcp-pill off" title="${esc(STRINGS.mcpOff)}"><i class="mcp-dot"></i>${esc(STRINGS.mcpOff)}</span>`;
+  $('hintMode').innerHTML = active
+    ? `<span class="hint-pill">hint · ${esc(STRINGS.hintShort[s.ghostMode] || '')}</span>`
+    : taskVisible && !page
+      ? '<span class="kbd-group"><kbd class="kbd">Ctrl</kbd><span class="kbd-plus">+</span><kbd class="kbd">Enter</kbd></span>'
+      : '';
 
   const notice = errorMessage || usageNotice;
   $('banner').innerHTML = notice
@@ -907,7 +1115,13 @@ document.addEventListener('click', (e) => {
     case 'settings': ui.settingsOpen = !ui.settingsOpen; saveUi(); renderChrome(); return;
     case 'why': { const k = `${state.stepIdx}:${state.summary || ''}`; ui.whyFor = ui.whyFor === k ? null : k; renderSession(); return; }
     case 'toggleCode': ui.hideCode = !ui.hideCode; saveUi(); renderSession(); return;
-    case 'details': ui.detailsOpen = $('details').hidden; saveUi(); renderChrome(); return;
+    case 'details': {
+      const curOpen = ui.detailsOpen == null ? dockedMode : ui.detailsOpen;
+      ui.detailsOpen = !curOpen;
+      saveUi();
+      renderChrome();
+      return;
+    }
     case 'dismiss': if (errorMessage) errorMessage = null; else usageNotice = null; renderChrome(); return;
     case 'generate': generate(); return;
     case 'ghostMode':
@@ -920,6 +1134,10 @@ document.addEventListener('click', (e) => {
     case 'theme':
       applyTheme(el.dataset.id);
       host.post({ type: 'setTheme', id: theme });
+      return;
+    case 'sky':
+      applySky(el.dataset.id);
+      host.post({ type: 'setSky', id: skyScene });
       return;
     case 'skin':
       selectedSkin = el.dataset.id;
@@ -966,16 +1184,26 @@ $('chkRecall').addEventListener('change', (e) => host.post({ type: 'setRecallMod
 $('chkStartup').addEventListener('change', (e) => host.post({ type: 'setOpenOnStartup', value: e.target.checked }));
 $('chkOnTop').addEventListener('change', (e) => host.post({ type: 'setAlwaysOnTop', value: e.target.checked }));
 
-/* In the compact look the task box starts one line tall and grows with the text (up to ~6 lines). */
+/* The task box starts one line tall (24px, centered with the send button) and grows with the text (up to ~5 lines). */
 function fitTask() {
   const t = $('task');
-  if (!compactMode) return;
+  if (!t.value || document.documentElement.classList.contains('details-closed')) {
+    t.style.height = '';
+    t.style.overflowY = 'hidden';
+    return;
+  }
   t.style.height = 'auto';
-  t.style.height = `${Math.min(t.scrollHeight + 2, 110)}px`;
-  t.style.overflowY = t.scrollHeight + 2 > 110 ? 'auto' : 'hidden';
+  const next = Math.min(Math.max(t.scrollHeight, 24), 110);
+  t.style.height = `${next}px`;
+  t.style.overflowY = t.scrollHeight > 110 ? 'auto' : 'hidden';
 }
 
-$('task').addEventListener('input', (e) => { ui.task = e.target.value; saveUi(); fitTask(); });
+$('task').addEventListener('input', (e) => {
+  ui.task = e.target.value;
+  saveUi();
+  $('composer').classList.toggle('has-text', !!e.target.value.trim());
+  fitTask();
+});
 $('task').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); generate(); }
 });
@@ -985,9 +1213,13 @@ host.listen((m) => {
   switch (m.type) {
     case 'host':
       hostInfo = Object.assign({}, hostInfo, m);
+      if (m.hostTheme) applyHostTheme(m.hostTheme);
       if (hostInfo.features && hostInfo.features.window) enterWindowMode();
       else if (hostInfo.features && hostInfo.features.compact) enterCompactMode(true);
       renderChrome();
+      break;
+    case 'hostTheme':
+      if (m.theme) applyHostTheme(m.theme);
       break;
     case 'models':
       modelList = Array.isArray(m.models)
@@ -1004,6 +1236,7 @@ host.listen((m) => {
       state = Object.assign({ steps: [], stepIdx: 0, ghostMode: 'line', progress: 0, error: false, wrongPlace: false }, m);
       if (!Array.isArray(state.steps)) state.steps = [];
       if (state.phase === 'in_progress') errorMessage = null;
+      updateWpm(state);
       if (ghost) ghost.observe(state);
       renderSession();
       if (historyMsg) renderHistory(); // Again is off during a session
@@ -1045,6 +1278,23 @@ host.listen((m) => {
       break;
   }
 });
+
+// Auto-hide scrollbars: reveal the slim thumb only while actively scrolling, then hide after 900 ms.
+const scrollTimers = new WeakMap();
+function markScrolling(target) {
+  const el = target === document || target === window ? document.documentElement : target;
+  if (!el || !el.classList) return;
+  el.classList.add('is-scrolling');
+  if (el === document.documentElement) document.body.classList.add('is-scrolling');
+  clearTimeout(scrollTimers.get(el));
+  scrollTimers.set(el, setTimeout(() => {
+    el.classList.remove('is-scrolling');
+    if (el === document.documentElement) document.body.classList.remove('is-scrolling');
+  }, 900));
+}
+window.addEventListener('scroll', () => markScrolling(document.documentElement), { passive: true });
+document.addEventListener('scroll', (e) => markScrolling(e.target), { capture: true, passive: true });
+$('details').addEventListener('transitionend', () => reportHeight());
 
 renderSession();
 host.post({ type: 'ready' });

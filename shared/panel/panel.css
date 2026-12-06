@@ -1,6 +1,8 @@
-/* Ghost Coder panel. Its own fixed themes (html[data-theme]): the same look in every editor and editor theme. */
+/* Ghost Coder panel. Default theme is IDE-native (html[data-theme="auto"]), inheriting host editor colors
+   in Antigravity / VS Code / Cursor (--vscode-*) and Visual Studio 2026 (--host-*). Expressive fixed themes
+   remain available under Settings -> Look. */
 :root {
-  /* OLED black (the default) */
+  /* OLED black (base tokens for explicit dark themes) */
   --bg: #000000;
   --inset: #0a0a0a;
   --card: #141414;
@@ -26,7 +28,55 @@
   --next: rgba(255, 255, 255, .16);
   --thumb: rgba(255, 255, 255, .25);
   --banner-text: #fecaca;
+  --ui-font: var(--host-font, var(--vscode-font-family, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif));
   --mono: var(--vscode-editor-font-family, "Cascadia Mono", Consolas, "Courier New", monospace);
+}
+
+/* Match editor (IDE-native default): blends seamlessly into Antigravity, VS Code, Cursor, and Visual Studio 2026
+   while keeping high-contrast, crisp accents so buttons, active tabs, and limit bars stand out cleanly */
+html[data-theme="auto"] {
+  --bg: var(--host-bg, var(--vscode-sideBar-background, var(--vscode-editor-background, #181818)));
+  --inset: var(--host-input, var(--vscode-input-background, rgba(255, 255, 255, .05)));
+  --card: var(--host-card, var(--vscode-editorWidget-background, rgba(255, 255, 255, .04)));
+  --card-on: var(--host-card-on, rgba(59, 130, 246, .22));
+  --line: var(--host-line, var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border, rgba(255, 255, 255, .10))));
+  --edge: var(--host-edge, var(--vscode-input-border, var(--vscode-widget-border, rgba(255, 255, 255, .18))));
+  --track: var(--host-track, rgba(255, 255, 255, .13));
+  --text: var(--host-text, var(--vscode-foreground, #d8d8de));
+  --muted: var(--host-muted, var(--vscode-descriptionForeground, #9898a2));
+  --label: var(--host-muted, var(--vscode-descriptionForeground, #868692));
+  --dim: var(--host-dim, var(--vscode-disabledForeground, #64646e));
+  --bright: var(--host-bright, var(--vscode-foreground, #ffffff));
+  --big: var(--host-bright, var(--vscode-foreground, #ffffff));
+  --accent: var(--host-accent, #3b82f6);
+  --accent-hover: var(--host-accent-hover, #60a5fa);
+  --on-accent: var(--host-on-accent, #ffffff);
+  --select: var(--host-focus, var(--accent));
+  --good: #22c55e;
+  --blue: #38bdf8;
+  --violet: #a855f7;
+  --yellow: #f59e0b;
+  --red: #ef4444;
+  --next: rgba(59, 130, 246, .30);
+  --thumb: var(--vscode-scrollbarSlider-background, rgba(160, 160, 170, .35));
+  --banner-text: #fecaca;
+}
+
+html[data-theme="auto"].host-light {
+  --inset: var(--host-input, var(--vscode-input-background, rgba(0, 0, 0, .035)));
+  --card: var(--host-card, var(--vscode-editorWidget-background, rgba(0, 0, 0, .03)));
+  --card-on: var(--host-card-on, rgba(37, 99, 235, .14));
+  --line: var(--host-line, var(--vscode-panel-border, rgba(0, 0, 0, .10)));
+  --edge: var(--host-edge, var(--vscode-input-border, var(--vscode-widget-border, rgba(0, 0, 0, .18))));
+  --track: var(--host-track, rgba(0, 0, 0, .11));
+  --accent: var(--host-accent, #2563eb);
+  --accent-hover: var(--host-accent-hover, #1d4ed8);
+  --good: #16a34a;
+  --blue: #0284c7;
+  --violet: #7c3aed;
+  --yellow: #d97706;
+  --red: #dc2626;
+  --banner-text: #991b1b;
 }
 
 /* Cyberpunk: a neon night, cyan and magenta */
@@ -213,7 +263,8 @@ html, body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+  font: 12.5px/1.45 var(--ui-font);
+  -webkit-font-smoothing: antialiased;
 }
 
 main { padding: 12px 14px; max-width: 560px; }
@@ -243,9 +294,17 @@ button:disabled { cursor: default; }
 .icon.chevron svg { transition: transform .2s ease; }
 .icon.chevron.on svg { transform: rotate(180deg); }
 
-/* Hero: big number on the left, the ghost's sky across the rest of the row */
+/* Hero: big number on the left, live WPM badge while typing, the ghost's sky across the rest of the row */
 .hero { position: relative; display: flex; align-items: flex-end; height: 62px; margin-bottom: 4px; }
+.hero-left { position: relative; z-index: 1; flex: none; display: flex; align-items: baseline; gap: 7px; }
 .pct { position: relative; z-index: 1; flex: none; text-shadow: 0 0 6px var(--bg), 0 0 2px var(--bg); font-size: 30px; font-weight: 300; color: var(--big); line-height: 1; margin-bottom: 1px; font-variant-numeric: tabular-nums; }
+.wpm-badge {
+  display: inline-flex; align-items: center; padding: 1.5px 6px; border-radius: 99px;
+  font-size: 9.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--good) 16%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--good) 40%, transparent);
+  color: var(--good);
+}
 .pct small { font-size: 14px; color: var(--muted); vertical-align: top; margin-left: 2px; }
 .pct.empty { color: var(--dim); }
 .pct.in_progress { color: var(--good); }
@@ -265,8 +324,18 @@ button:disabled { cursor: default; }
 .bar > div.finished { background: var(--blue); }
 .line { font-size: 11px; color: var(--text); margin: 0 0 9px; }
 
-/* Details: thin metric rows (label left, value right, 4px bar) */
-#details { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
+/* Details: smooth collapsible grid (metric rows + step list + recent plans) */
+#details {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  border-top: 1px solid transparent; margin-top: 0; padding-top: 0;
+  transition: grid-template-rows .2s ease, opacity .18s ease, margin-top .2s ease, padding-top .2s ease, border-color .2s ease;
+}
+#details.open {
+  grid-template-rows: 1fr; opacity: 1;
+  border-top-color: var(--line); margin-top: 10px; padding-top: 8px;
+}
+#details > .details-inner { overflow: hidden; min-height: 0; }
+@media (prefers-reduced-motion: reduce) { #details { transition: none; } }
 .metric { margin-bottom: 9px; }
 .metric-head { margin-bottom: 4px; align-items: center; }
 .metric-val { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -277,31 +346,89 @@ button:disabled { cursor: default; }
 .metric .sub { font-size: 10px; color: var(--muted); margin-top: 3px; }
 .stats-foot { margin: 0 0 10px; font-size: 10px; color: var(--muted); }
 
-/* Recent plans (history) */
-.history { list-style: none; margin: 6px 0 10px; padding: 0; }
-.history li { display: flex; gap: 7px; align-items: flex-start; padding: 3px 0; font-size: 10.5px; }
+/* Bento stats cards inside Details */
+.stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+.stat-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 7px;
+  padding: 7px 9px; min-width: 0;
+}
+.stat-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 3px; }
+.stat-acc {
+  font-size: 9px; font-weight: 600; font-variant-numeric: tabular-nums;
+  padding: 0.5px 5px; border-radius: 99px;
+  background: var(--inset); border: 1px solid var(--line); color: var(--muted);
+}
+.stat-acc.blue { background: color-mix(in srgb, var(--blue) 16%, transparent); border-color: color-mix(in srgb, var(--blue) 36%, transparent); color: var(--blue); }
+.stat-acc.violet { background: color-mix(in srgb, var(--violet) 16%, transparent); border-color: color-mix(in srgb, var(--violet) 36%, transparent); color: var(--violet); }
+.stat-big { font-size: 16px; font-weight: 600; color: var(--bright); line-height: 1.15; font-variant-numeric: tabular-nums; margin-bottom: 5px; }
+.stat-big small { font-size: 9.5px; font-weight: 400; color: var(--muted); margin-left: 3px; }
+.stat-sub { font-size: 9.5px; color: var(--label); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stats-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 9px; margin-bottom: 10px; border-radius: 6px;
+  background: var(--card); border: 1px solid var(--line); font-size: 10px; color: var(--muted);
+}
+.streak-pill { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+.streak-pill.on { color: var(--yellow); }
+
+/* Mini summary strip shown when Details is collapsed */
+.mini-stats {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px;
+  margin: 0 0 6px; padding: 0; width: 100%; text-align: right;
+}
+.mini-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 99px; font-size: 9.5px; font-variant-numeric: tabular-nums;
+  background: var(--card); border: 1px solid var(--line); color: var(--muted);
+  transition: border-color .12s ease, color .12s ease;
+}
+.mini-stats:hover .mini-pill { border-color: var(--edge); color: var(--text); }
+.mini-pill b { font-weight: 600; color: var(--bright); }
+.mini-pill.acc b { color: var(--good); }
+.mini-pill.streak b { color: var(--yellow); }
+
+/* Recent plans (history): subtle bordered card */
+.history { list-style: none; margin: 6px 0 10px; padding: 3px 6px; background: var(--card); border: 1px solid var(--line); border-radius: 7px; }
+.history li { display: flex; gap: 7px; align-items: center; padding: 5px 3px; font-size: 10.5px; border-radius: 4px; }
+.history li + li { border-top: 1px solid var(--line); }
 .history .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .history .h-title { color: var(--text); }
 .history small { font-size: 9px; color: var(--label); }
 .history .mark { flex: none; width: 12px; }
 .history .mark.ok { color: var(--good); }
 .history .mark.stop { color: var(--dim); }
+.history .link.strong {
+  flex: none; padding: 2px 7px; border-radius: 99px; font-size: 9.5px; font-weight: 500;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--accent);
+}
+.history .link.strong:hover:not(:disabled) { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.history .link.strong:disabled { opacity: .4; }
 
-/* Plan limits of the connected agents (usage): a row per agent, a thin bar per window */
+/* Plan limits of the connected agents (usage): clean bordered card per agent with status dot & model badge */
 #usage { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
 /* The list scrolls inside, the heading stays: with many agents and model groups the panel does not grow, the first
    agent shows whole and the next one peeks out. */
-.usage-body { max-height: 96px; overflow-y: auto; overflow-x: hidden; padding-right: 6px; }
-html.docked .usage-body { max-height: max(96px, 32vh); }
-.usage-agent { margin-top: 6px; }
-.usage-agent .name { font-size: 11px; color: var(--text); }
+.usage-body { max-height: 112px; overflow-y: auto; overflow-x: hidden; padding-right: 4px; }
+html.docked .usage-body { max-height: max(112px, 34vh); }
+.usage-agent { margin-top: 6px; padding: 7px 9px; background: var(--card); border: 1px solid var(--line); border-radius: 7px; }
+.usage-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.usage-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--dim); }
+.usage-dot.ok { background: var(--good); box-shadow: 0 0 5px color-mix(in srgb, var(--good) 50%, transparent); }
+.usage-dot.err { background: var(--red); }
+.usage-agent .name { font-size: 11px; font-weight: 500; color: var(--bright); }
 .usage-agent small { font-size: 9px; }
-.ubars { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+.ubars { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 5px; }
 .ubar { min-width: 0; }
 .ubar .metric-head .label { min-width: 0; }
 .ugroup { margin-top: 6px; }
-.ugroup > .label { display: block; }
-.ugroup-idle { margin-top: 4px; font-size: 9px; color: var(--label); }
+.ugroup > .label {
+  display: inline-block; padding: 1px 6px; border-radius: 99px; margin-bottom: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--inset));
+  color: var(--accent); font-size: 8.5px; font-weight: 600; letter-spacing: .04em;
+}
+.ugroup-idle { margin-top: 5px; font-size: 9px; color: var(--label); }
 .ubar .sub { font-size: 9px; color: var(--label); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .thin > .good { background: var(--good); }
 .thin > .yellow { background: var(--yellow); }
@@ -314,7 +441,7 @@ html.docked .usage-body { max-height: max(96px, 32vh); }
 /* The card at the end of a plan: numbers, and confetti that falls once */
 .done-card { position: relative; overflow: hidden; margin: 6px 0 8px; padding: 10px 10px 8px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); }
 .done-title { font-size: 12px; color: var(--bright); margin-bottom: 8px; }
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 6px; }
 .tile { text-align: center; padding: 6px 2px; border-radius: 6px; background: var(--inset, rgba(255, 255, 255, .04)); }
 .tile b { display: block; font-size: 15px; font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
 .tile small { font-size: 9px; color: var(--label); }
@@ -330,10 +457,36 @@ html.docked .usage-body { max-height: max(96px, 32vh); }
 .explanation + .link.why { margin-top: -4px; }
 .step-title + .file + .link.why, .file + .link.why { margin-top: 4px; }
 
-/* Code card */
+/* Code card: file header bar + line-number gutter + clean monospace preview */
+.code-card {
+  background: var(--inset); border: 1px solid var(--line); border-radius: 7px;
+  margin: 0 0 8px; overflow: hidden;
+}
+.code-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 9px; background: var(--card); border-bottom: 1px solid var(--line);
+}
+.code-file { font: 10px/1.3 var(--mono); color: var(--text); min-width: 0; }
+.kind-pill {
+  flex: none; font-size: 8.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent);
+}
+.kind-pill.delete_code, .kind-pill.delete_file {
+  background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red);
+}
+.kind-pill.create_file {
+  background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good);
+}
+.code-body { display: flex; align-items: stretch; overflow: auto; max-height: 240px; }
+.code-gutter {
+  flex: none; padding: 7px 7px 7px 8px; text-align: right; user-select: none;
+  font: 11px/1.5 var(--mono); white-space: pre; color: var(--dim);
+  border-right: 1px solid var(--line); background: color-mix(in srgb, var(--card) 60%, transparent);
+  font-variant-numeric: tabular-nums;
+}
 .code {
-  background: var(--inset); border: 1px solid var(--line); border-radius: 6px;
-  padding: 7px 9px; margin: 0 0 8px; overflow: auto; max-height: 240px;
+  flex: 1; min-width: 0; margin: 0; padding: 7px 9px;
   font: 11px/1.5 var(--mono); white-space: pre; color: var(--text);
 }
 .code .typed { color: var(--good); }
@@ -344,11 +497,22 @@ html.docked .usage-body { max-height: max(96px, 32vh); }
 .code.hidden { filter: blur(5px); }
 .code.hidden:hover { filter: none; }
 
-.links { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; }
+.links { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .link { font-size: 10px; color: var(--muted); }
 .link:hover { color: var(--bright); }
 .link.strong { color: var(--accent); }
 .link.strong:hover { color: var(--accent-hover); }
+.links .link {
+  padding: 3px 8px; border-radius: 5px; background: var(--card); border: 1px solid var(--line);
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.links .link:hover { border-color: var(--edge); color: var(--bright); }
+.links .link.strong {
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent); font-weight: 500;
+}
+.links .link.strong:hover { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 
 /* Status line */
 .status { display: flex; gap: 6px; align-items: flex-start; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
@@ -365,24 +529,71 @@ html.docked .usage-body { max-height: max(96px, 32vh); }
 .banner .grow { flex: 1; }
 .banner.notice { background: rgba(251, 191, 36, .10); border-color: rgba(251, 191, 36, .35); color: var(--yellow); }
 
-/* Step list */
-.steps { list-style: none; margin: 6px 0 0; padding: 0; }
-.steps li { display: flex; gap: 7px; font-size: 10.5px; padding: 2px 0; color: var(--dim); }
-.steps li .n { width: 18px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
+/* Step list: clean bordered card inside Details */
+.steps {
+  list-style: none; margin: 6px 0 10px; padding: 4px 6px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 7px;
+}
+.steps li { display: flex; gap: 6px; align-items: center; font-size: 10.5px; padding: 3.5px 4px; border-radius: 4px; color: var(--dim); }
+.steps li .n { width: 16px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 .steps li.done { color: var(--muted); }
-.steps li.current { color: var(--text); }
+.steps li.current { color: var(--bright); background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 500; }
 .steps li .mark { flex: none; width: 12px; }
 .steps li.done .mark { color: var(--good); }
 .steps li.skipped .mark { color: var(--yellow); }
 .steps li.current .mark { color: var(--accent); }
 
-/* Task input */
-textarea, input[type=password] {
+/* Task composer: unified inline input + quiet action button matching Antigravity and Visual Studio Fluent UI */
+.composer {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--inset); border: 1px solid var(--edge); border-radius: 7px;
+  padding: 5px 5px 5px 10px; transition: border-color .15s ease;
+}
+.composer:focus-within { border-color: var(--select); }
+.composer.quiet { border-color: var(--line); }
+.composer textarea {
+  flex: 1; min-width: 0; width: auto; min-height: 24px; max-height: 110px;
+  background: transparent; color: var(--text); caret-color: var(--text);
+  border: 0; border-radius: 0; padding: 3px 0; font: inherit; font-size: 11.5px; line-height: 18px;
+  outline: none; resize: none; display: block; overflow-y: hidden;
+}
+.composer-foot { display: contents; }
+.composer-meta { display: none; }
+.composer-send {
+  flex: none; align-self: flex-end; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 24px; padding: 0 8px; border-radius: 5px;
+  background: var(--card-on); color: var(--muted); border: 1px solid var(--line);
+  font-size: 10.5px; font-weight: 500; transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.composer-send span { display: none; }
+.composer-send svg { width: 12px; height: 12px; }
+.composer.has-text .composer-send,
+.composer-send:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.composer.has-text .composer-send:hover:not(:disabled) { background: var(--accent-hover); }
+.composer-send:disabled { opacity: .45; }
+
+/* In IDE-native (auto) mode, give the send button a crisp high-contrast accent fill */
+html[data-theme="auto"] .composer-send {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+  opacity: .86;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .28);
+}
+html[data-theme="auto"] .composer.has-text .composer-send {
+  opacity: 1;
+}
+html[data-theme="auto"] .composer-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+  opacity: 1;
+}
+
+input[type=password] {
   width: 100%; background: var(--inset); color: var(--text); caret-color: var(--text);
   border: 1px solid var(--edge); border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 11px; outline: none;
 }
-textarea { min-height: 56px; resize: vertical; display: block; }
-textarea:focus, input[type=password]:focus { border-color: var(--accent); }
+input[type=password]:focus { border-color: var(--select); }
 textarea::placeholder, input::placeholder { color: var(--dim); }
 ::selection { background: var(--accent); color: var(--on-accent); }
 
@@ -393,11 +604,43 @@ textarea::placeholder, input::placeholder { color: var(--dim); }
 .primary:hover:not(:disabled) { background: var(--accent-hover); }
 .primary:disabled { background: var(--track); color: var(--muted); }
 
-/* Hint mode: three segments, the chosen one filled */
-.seg { display: flex; gap: 2px; padding: 2px; margin: 0 0 8px; border-radius: 6px; background: var(--inset); border: 1px solid var(--line); }
-.seg button { flex: 1; padding: 3px 0; border-radius: 4px; font-size: 10px; color: var(--muted); }
+/* Hint mode: three crisp segments, the chosen one high-contrast */
+.seg { display: flex; gap: 2px; padding: 2px; margin: 0 0 8px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); }
+.seg button { flex: 1; padding: 3.5px 4px; border-radius: 4px; font-size: 10px; color: var(--muted); transition: background .12s ease, color .12s ease, box-shadow .12s ease; }
 .seg button:hover { color: var(--text); }
-.seg button.on { background: var(--card-on); color: var(--bright); }
+.seg button.on { background: var(--card-on); color: var(--bright); font-weight: 600; }
+html[data-theme="auto"] .seg button.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .32);
+}
+
+/* IDE-native (auto) mode: sky hidden unless user picks one (.has-sky), full-size crisp ghost (scale 2), lively cohesive accents */
+html:not(.has-sky) .scene { display: none; }
+html[data-theme="auto"] .hero { height: 58px; align-items: flex-end; margin-bottom: 4px; }
+html[data-theme="auto"] .pct { font-size: 28px; font-weight: 300; text-shadow: none; margin-bottom: 1px; }
+html[data-theme="auto"].has-sky .pct { text-shadow: 0 0 6px var(--bg), 0 0 2px var(--bg); }
+html[data-theme="auto"] .pct small { font-size: 13px; margin-left: 2px; }
+html[data-theme="auto"] .bar { height: 4px; border-radius: 99px; margin: 0 0 7px; }
+html[data-theme="auto"] .bar > div { border-radius: 99px; }
+html[data-theme="auto"] .thin { height: 4px; border-radius: 99px; }
+html[data-theme="auto"] .thin > div { border-radius: 99px; }
+html[data-theme="auto"] .line { font-size: 11px; color: var(--text); margin: 0 0 7px; }
+html[data-theme="auto"] .icon:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+html[data-theme="auto"] .icon.on { color: var(--accent); }
+html[data-theme="auto"] .tab.on { color: var(--bright); border-bottom-color: var(--accent); }
+html[data-theme="auto"] .chip.on {
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  color: var(--bright);
+}
+html[data-theme="auto"] #details.open { margin-top: 8px; padding-top: 7px; }
+html[data-theme="auto"] .metric { margin-bottom: 7px; }
+html[data-theme="auto"] #usage { margin-top: 8px; padding-top: 7px; }
+html[data-theme="auto"] .usage-body { max-height: 132px; }
+html[data-theme="auto"].docked .usage-body { max-height: max(132px, 36vh); }
+html[data-theme="auto"] .done-card { background: var(--card); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+html[data-theme="auto"] .history li:hover { background: var(--inset); }
 
 /* Settings page: tabs, a scrolling body, a note at the bottom */
 .tabs { display: flex; gap: 14px; border-bottom: 1px solid var(--line); margin: 2px 0 0; }
@@ -462,28 +705,65 @@ textarea::placeholder, input::placeholder { color: var(--dim); }
 .via { font-size: 10px; color: var(--label); }
 .agents-help { font-size: 9px; color: var(--dim); margin: 0 0 12px; }
 
-.footer { display: flex; justify-content: space-between; gap: 8px; font-size: 9px; color: var(--dim); margin-top: 10px; }
+.footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 9.5px; color: var(--dim); margin-top: 10px; }
+.mcp-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--muted); }
+.mcp-pill.off { color: var(--dim); }
+.mcp-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--dim); }
+.mcp-pill.on .mcp-dot { background: var(--good); box-shadow: 0 0 5px color-mix(in srgb, var(--good) 55%, transparent); }
+.kbd-group { display: inline-flex; align-items: center; gap: 2px; }
+.kbd {
+  display: inline-block; padding: 1px 4px; border-radius: 3px;
+  border: 1px solid var(--edge); background: var(--card); color: var(--muted);
+  font: 8.5px/1.3 var(--mono);
+}
+.kbd-plus { font-size: 8.5px; color: var(--dim); }
+.hint-pill {
+  padding: 1px 6px; border-radius: 99px; border: 1px solid var(--line);
+  background: var(--card); color: var(--muted); font-size: 9px;
+}
 
 /* Compact, like a desktop widget (features.window, features.compact): the ghost's sky reaches up behind the
    header (the header's buttons stay on top) and the task box starts one line tall. */
-html.compact main { padding: 10px 12px 11px; max-width: none; }
+html.compact main { padding: 8px 12px 10px; max-width: none; }
 html.compact .header { user-select: none; cursor: default; position: relative; z-index: 1; margin-bottom: 0; }
 html.compact .hero { height: 48px; }
+html.compact[data-theme="auto"] .hero { height: 50px; }
 html.compact .footer { margin-top: 7px; }
 html.compact .line { margin-bottom: 7px; }
-html.compact textarea { min-height: 30px; height: 30px; resize: none; overflow: hidden; }
+html.compact .composer textarea { min-height: 24px; height: 24px; resize: none; overflow: hidden; }
 html.compact .primary { padding: 5px 10px; margin-top: 6px; }
 html.compact #settingsView { margin-top: 6px; }
 html.compact .skins { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 5px; }
 html.compact .skin-card { min-height: 78px; padding: 5px 2px 6px; font-size: 9px; }
 
 /* Docked (compact in an editor's side bar): the panel fills the whole view, edge to edge, content on top and the
-   footer at the bottom. The editor already shows the view's name above it, so the main view has no title of its own. */
-html.docked main { box-sizing: border-box; min-height: 100vh; display: flex; flex-direction: column; }
+   footer at the bottom. Scrolling happens inside main so host html scrollbar overrides never add native arrows. */
+html.docked, html.docked body { height: 100%; overflow: hidden; }
+html.docked main { box-sizing: border-box; height: 100vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
 html.docked .footer { margin-top: auto; padding-top: 10px; }
 /* the limits sit on the footer, at the bottom of the view */
 html.docked #usage:not([hidden]) { margin-top: auto; }
 html.docked #usage:not([hidden]) ~ .footer { margin-top: 0; }
+/* When Details is collapsed in a docked view, let the composer expand comfortably to fill the middle space
+   like Antigravity's own prompt box instead of leaving dead empty gaps above and below */
+html.docked.details-closed #mainView { flex: 1; display: flex; flex-direction: column; }
+html.docked.details-closed #taskBox { flex: 1; display: flex; flex-direction: column; justify-content: center; margin: 2px 0 4px; }
+html.docked.details-closed .composer {
+  flex: 1; max-height: 156px; min-height: 82px;
+  flex-direction: column; align-items: stretch; justify-content: space-between;
+  padding: 9px 10px 8px; gap: 6px;
+}
+html.docked.details-closed .composer textarea {
+  flex: 1; min-height: 44px; height: auto !important; max-height: none;
+  padding: 0; line-height: 1.45; overflow-y: auto !important;
+}
+html.docked.details-closed .composer-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+html.docked.details-closed .composer-meta { display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--dim); min-width: 0; }
+html.docked.details-closed .composer-send { padding: 0 10px; gap: 5px; }
+html.docked.details-closed .composer-send span { display: inline; }
+html.docked.details-closed #usage:not([hidden]) { margin-top: 6px; }
 
 /* A wide and short docked view (the editor's bottom panel): the hero, bar and hints on the left, the step and the task
    box on the right, instead of one tall column. */
@@ -520,8 +800,21 @@ html.window.side-open body { overflow: visible; } /* body is only as tall as the
 html.docked.side-open main { padding-right: 372px; }
 html.docked.side-open #settingsView { right: 0; bottom: 0; overflow-y: auto; }
 
-/* Scrollbars */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+/* Scrollbars: reset host scrollbar-color (Chromium 121+ disables ::-webkit-scrollbar when set),
+   remove arrow buttons, and auto-hide the thumb unless actively scrolling (.is-scrolling) or dragging. */
+html, body, main, .usage-body, .code-body, .code, .settings-body, #settingsView, textarea {
+  scrollbar-color: auto !important;
+  scrollbar-width: auto !important;
+}
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+.is-scrolling::-webkit-scrollbar-thumb,
+html.is-scrolling::-webkit-scrollbar-thumb,
+body.is-scrolling::-webkit-scrollbar-thumb { background: var(--thumb); }
+.is-scrolling::-webkit-scrollbar-thumb:hover,
+html.is-scrolling::-webkit-scrollbar-thumb:hover,
+body.is-scrolling::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active { background: var(--muted); }

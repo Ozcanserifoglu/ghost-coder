@@ -49,6 +49,7 @@ let lastOutcome = null; // summary of the last finished/stopped session (for age
 let lastPanelState = null; // what the panel shows after a session ended (finished / stopped)
 let preparing = null; // { prompt, abort } while a plan is being requested
 let lastEditor = null; // the last focused text editor (the panel takes the focus away from it)
+let idleTimer = null; // resets the status bar after a finished session
 
 const keyOf = (uri) => (process.platform === 'win32' && uri.scheme === 'file' ? uri.fsPath.toLowerCase() : uri.toString());
 const relOf = (uri) => vscode.workspace.asRelativePath(uri, false);
@@ -203,16 +204,35 @@ function activate(context) {
 }
 
 async function deactivate() {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   await agent.teardown();
   await restoreOverrides();
 }
 
-/** Resolves a file path against a root folder (also used by agent validation). */
+function isInsideRoot(rootFsPath, targetFsPath) {
+  const norm = (p) => {
+    const resolved = path.resolve(p).replace(/[\\/]+$/, '');
+    return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+  };
+  const base = norm(rootFsPath);
+  const full = norm(targetFsPath);
+  return full === base || full.startsWith(base + path.sep);
+}
+
+/** Resolves a file path against a root folder and enforces containment inside root (also used by agent validation). */
 function resolveIn(root, file) {
-  if (/^([a-zA-Z]:[\\/]|\/)/.test(file)) return vscode.Uri.file(file);
-  if (!root) return null;
-  const parts = file.replace(/\\/g, '/').replace(/^\.\//, '').split('/').filter(Boolean);
-  return vscode.Uri.joinPath(root, ...parts);
+  if (typeof file !== 'string' || !file.trim() || file.includes('\0')) return null;
+  const isAbs = /^([a-zA-Z]:[\\/]|\/)/.test(file);
+  if (root) {
+    const rootFs = root.fsPath || root.path || '';
+    if (!rootFs) return null;
+    const candidateFs = isAbs ? path.resolve(file) : path.resolve(rootFs, file);
+    if (!isInsideRoot(rootFs, candidateFs)) return null;
+    if (isAbs) return vscode.Uri.file(file);
+    const parts = file.replace(/\\/g, '/').replace(/^\.\//, '').split('/').filter(Boolean);
+    return vscode.Uri.joinPath(root, ...parts);
+  }
+  return isAbs ? vscode.Uri.file(file) : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -366,6 +386,7 @@ async function startCommand(taskFromPanel) {
  * lastEnd: file key -> offset where the first "type" step starts (end of file if absent).
  */
 async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, agentName = 'api', replayOf = null }) {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   if (session) await stopSession(null);
   const config = vscode.workspace.getConfiguration('ghostCoder');
   const chosenMode = config.get('ghostMode') || 'line';
@@ -774,7 +795,8 @@ async function completeStep() {
   await restoreOverrides();
   updatePanel();
   statusItem.backgroundColor = undefined;
-  setTimeout(() => { if (!session) idleStatus(); }, 8000);
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { idleTimer = null; if (!session) idleStatus(); }, 8000);
 }
 
 let statsWrite = Promise.resolve();
@@ -902,11 +924,12 @@ function onDocChange(e) {
     return;
   }
 
+  let region = { start: cur.start, end: cur.end };
   if (cur.kind === 'delete_code') {
     for (const ch of e.contentChanges) {
       const a = ch.rangeOffset;
       const b = a + ch.rangeLength;
-      const outside = b <= cur.start || a >= cur.end;
+      const outside = b <= region.start || a >= region.end;
       const removed = cur.snapshot.slice(a, b);
       if (outside && (removed.trim() || ch.text.trim()) && !cur.wrongPlace) {
         cur.wrongPlace = true;
@@ -914,12 +937,12 @@ function onDocChange(e) {
         session.stats.errors++;
         session.tracker.mistake();
       }
+      region = adjustRegion(region, a, b, ch.text.length);
     }
-  }
-
-  let region = { start: cur.start, end: cur.end };
-  for (const ch of e.contentChanges) {
-    region = adjustRegion(region, ch.rangeOffset, ch.rangeOffset + ch.rangeLength, ch.text.length);
+  } else {
+    for (const ch of e.contentChanges) {
+      region = adjustRegion(region, ch.rangeOffset, ch.rangeOffset + ch.rangeLength, ch.text.length);
+    }
   }
   cur.start = region.start;
   cur.end = region.end;
@@ -1319,6 +1342,8 @@ async function onPanelMessage(m) {
     await skins.writeSetting('skin', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the skin (${err.message}).`));
   } else if (m.type === 'setTheme' && typeof m.id === 'string' && skins.ID.test(m.id)) {
     await skins.writeSetting('theme', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the theme (${err.message}).`));
+  } else if (m.type === 'setSky' && typeof m.id === 'string' && skins.ID.test(m.id)) {
+    await skins.writeSetting('sky', m.id).catch((err) => vscode.window.showErrorMessage(`Ghost Coder: couldn't save the background scene (${err.message}).`));
   } else if (m.type === 'openSkinsFolder') {
     vscode.env.openExternal(vscode.Uri.file(await skins.ensureUserFolder()));
   }
@@ -1385,7 +1410,7 @@ async function postSkins() {
   if (!panel) return;
   try {
     const [list, settings] = await Promise.all([skins.listSkins(), skins.readSettings()]);
-    postPanel({ type: 'skins', skins: list, selected: skins.selectedSkin(settings), theme: skins.selectedTheme(settings) });
+    postPanel({ type: 'skins', skins: list, selected: skins.selectedSkin(settings), theme: skins.selectedTheme(settings), sky: skins.selectedSky(settings) });
   } catch (err) {
     console.error(`Ghost Coder: couldn't read skins: ${err.message}`);
   }

@@ -107,8 +107,33 @@ Ghost's skins: the built-in ones (`shared/skins`, the default `classic` first) a
 }
 ```
 `theme` is the panel's colour theme from the same file (`"theme"`), or null for the default. The host only checks it is
-a valid id; the panel knows the themes (`oled` default, `cyberpunk`, `light`, `voltage`, `paper`, `aurora`, `sakura`, `lofi`, and `auto` "Match editor", which only a panel inside VS Code can honour: it follows the webview's `vscode-light` / `vscode-dark` body class, and elsewhere the chip is hidden and the panel shows the default) and falls back to the default for any
+a valid id; the panel knows the themes (`auto` "Match editor" default — inheriting `--vscode-*` tokens in the VS Code/Antigravity family and `hostTheme` tokens pushed by Visual Studio 2026 via `VSColorTheme` — plus `oled`, `cyberpunk`, `light`, `voltage`, `paper`, `aurora`, `sakura`, `lofi`) and falls back to the default for any
 other value.
+
+### `hostTheme` — sent by hosts without `--vscode-*` CSS variables (Visual Studio 2026) when the IDE theme changes (also attached as `host.hostTheme`)
+```json
+{
+  "type": "hostTheme",
+  "theme": {
+    "light": false,
+    "bg": "#1f1f1f",
+    "card": "#262626",
+    "cardOn": "#30343a",
+    "input": "#181818",
+    "line": "rgba(255,255,255,0.08)",
+    "edge": "rgba(255,255,255,0.16)",
+    "track": "rgba(255,255,255,0.12)",
+    "text": "#d6d6d6",
+    "muted": "#9a9a9a",
+    "dim": "#6e6e6e",
+    "bright": "#f3f3f3",
+    "accent": "#4c8bf5",
+    "accentHover": "#5c97f8",
+    "onAccent": "#ffffff",
+    "focus": "#4c8bf5"
+  }
+}
+```
 
 ### `agents` — after `ready`, when the panel becomes visible again, and after every `connectAgent` / `disconnectAgent`
 Which coding agents have Ghost Coder's bridge as their `ghost-coder` MCP server. Optional: a host that can't
@@ -217,6 +242,7 @@ rules in `shared/testcases/history.json`).
 | `connectAgent` | `id` | Add (or replace) the `ghost-coder` server in that agent's config; answer with `agents`. |
 | `disconnectAgent` | `id` | Remove only our `ghost-coder` server from that agent's config; answer with `agents`. |
 | `setTheme` | `id` | Save the chosen theme in `~/.ghost-coder/settings.json` (`"theme"`; the panel already shows it). |
+| `setSky` | `id` | Save the chosen hero background scene in `~/.ghost-coder/settings.json` (`"sky"`: `auto` theme default, `none`, or any theme scene id; the panel already shows it). |
 | `resizeWindow` | `height`, `width`, `mainHeight`?, `sideHeight`? | The content's size in CSS px: size the window to it (only if `features.window`). With the settings open the panel asks for the main column, a gap (8) and the settings column on its right; the left edge (the main view) should stay where it is. Then `mainHeight` / `sideHeight` are the two cards' own heights (`height` is the taller): a host can shape the window like the two cards (rounded, 8px radius, nothing in the gap or under the shorter card) so the main view does not look bigger. |
 | `dragWindow` | | The left button went down on the header: start moving the window (only if `features.window`). |
 | `closeWindow` | | Hide the window; it keeps its state (only if `features.window`). |

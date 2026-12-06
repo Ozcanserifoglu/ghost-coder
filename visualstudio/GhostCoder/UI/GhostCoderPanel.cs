@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -61,13 +62,15 @@ namespace GhostCoder.UI
         private System.Windows.Threading.DispatcherTimer? _usageTimer;
         // In GhostCoderWindow: the panel draws the card and drives the window (PROTOCOL.md, features.window).
         private readonly bool _windowMode;
+        private string? _activeTheme;
 
         public GhostCoderPanel(bool windowMode = false)
         {
             _windowMode = windowMode;
-            Background = new SolidColorBrush(Color.FromRgb(0x00, 0x00, 0x00));
-            // Shown until the page paints, so the tool window doesn't flash white.
-            _webView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x00, 0x00, 0x00);
+            var initial = VsThemePalette.Current();
+            Background = new SolidColorBrush(initial.Background);
+            // Shown until the page paints, so the tool window matches Visual Studio immediately without a flash.
+            _webView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(initial.Background.R, initial.Background.G, initial.Background.B);
             Children.Add(_webView);
             Children.Add(_fallback);
 
@@ -85,6 +88,7 @@ namespace GhostCoder.UI
             if (_package != null) _package.SettingsChanged += OnSettingsChanged;
             if (_package != null) _package.StatsChanged += PostStats;
             if (_package != null) _package.HistoryChanged += OnHistoryChanged;
+            VSColorTheme.ThemeChanged += OnVsThemeChanged;
             if (_usageTimer == null)
             {
                 _usageTimer = new System.Windows.Threading.DispatcherTimer { Interval = UsageTick };
@@ -122,7 +126,21 @@ namespace GhostCoder.UI
             if (_package != null) _package.SettingsChanged -= OnSettingsChanged;
             if (_package != null) _package.StatsChanged -= PostStats;
             if (_package != null) _package.HistoryChanged -= OnHistoryChanged;
+            VSColorTheme.ThemeChanged -= OnVsThemeChanged;
             _usageTimer?.Stop();
+        }
+
+        private void OnVsThemeChanged(ThemeChangedEventArgs e)
+        {
+            GhostCoderPackage.Jtf.RunAsync(async () =>
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (string.IsNullOrEmpty(_activeTheme) || string.Equals(_activeTheme, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    (Window.GetWindow(this) as GhostCoderWindow)?.ApplyTheme("auto");
+                }
+                Post(new JObject { ["type"] = "hostTheme", ["theme"] = VsThemePalette.Current().PanelTheme });
+            }).FileAndForget("GhostCoder/ThemeChanged");
         }
 
         private async System.Threading.Tasks.Task InitializeWebViewAsync()
@@ -196,6 +214,7 @@ namespace GhostCoder.UI
         /// <summary>The window closed for good: stop watching files and release the browser.</summary>
         public void Shutdown()
         {
+            VSColorTheme.ThemeChanged -= OnVsThemeChanged;
             _skinsRefresh?.Dispose();
             _skinsRefresh = null;
             foreach (var w in _skinWatchers) w.Dispose();
@@ -247,6 +266,7 @@ namespace GhostCoder.UI
                 ["effort"] = _package?.Effort ?? string.Empty,
                 ["ghostMode"] = (_package?.ActiveSession?.GhostMode ?? GhostMode.Line).ToString().ToLowerInvariant(),
                 ["features"] = new JObject { ["reveal"] = false, ["window"] = _windowMode },
+                ["hostTheme"] = VsThemePalette.Current().PanelTheme,
                 ["version"] = ExtensionVersion.Value
             };
             if (_windowMode) info["alwaysOnTop"] = _package?.AlwaysOnTop ?? false; // only the own window can float above apps
@@ -279,6 +299,8 @@ namespace GhostCoder.UI
         }
 
         /// <summary>The installed extension's version (extension.vsixmanifest next to the DLL), or null.</summary>
+        public static string? ExtensionVersionValue => ExtensionVersion.Value;
+
         private static readonly Lazy<string?> ExtensionVersion = new Lazy<string?>(() =>
         {
             try
@@ -315,7 +337,8 @@ namespace GhostCoder.UI
                         ["type"] = "skins",
                         ["skins"] = SkinLibrary.ListSkins(BuiltInSkinsDir(), SkinLibrary.UserSkinsDir()),
                         ["selected"] = SkinLibrary.SelectedSkin(settings),
-                        ["theme"] = theme
+                        ["theme"] = theme,
+                        ["sky"] = SkinLibrary.SelectedSky(settings)
                     };
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
@@ -324,6 +347,7 @@ namespace GhostCoder.UI
                     return;
                 }
                 await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                _activeTheme = theme;
                 (Window.GetWindow(this) as GhostCoderWindow)?.ApplyTheme(theme);
                 Post(message);
             }).FileAndForget("GhostCoder/PanelSkins");
@@ -671,8 +695,12 @@ namespace GhostCoder.UI
                 case "setTheme":
                     string theme = message["id"]?.ToString() ?? string.Empty;
                     if (!SkinLibrary.IsValidId(theme)) break;
+                    _activeTheme = theme;
                     (Window.GetWindow(this) as GhostCoderWindow)?.ApplyTheme(theme);
                     SaveSetting("theme", theme);
+                    break;
+                case "setSky":
+                    SaveSetting("sky", message["id"]?.ToString() ?? string.Empty);
                     break;
                 case "openSkinsFolder":
                     OpenSkinsFolder();
