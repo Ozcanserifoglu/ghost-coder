@@ -323,7 +323,7 @@ button:disabled { cursor: default; }
 .bar > div { height: 100%; border-radius: 3px; background: var(--good); transition: width .35s ease; }
 .bar > div.finished { background: var(--blue); }
 .line-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin: 0 0 9px; }
-.line { font-size: 11px; color: var(--text); margin: 0; min-width: 0; flex: 1 1 auto; }
+.line { font-size: 11px; line-height: 18px; height: 18px; color: var(--text); margin: 0; min-width: 0; flex: 1 1 auto; }
 
 /* Details: smooth collapsible grid (metric rows + step list + recent plans) */
 #details {
@@ -389,8 +389,8 @@ button:disabled { cursor: default; }
   margin: 0 0 0 auto; padding: 0; width: auto; flex: 0 1 auto; text-align: right;
 }
 .mini-pill {
-  display: inline-flex; align-items: center; gap: 3px;
-  padding: 1.5px 6px; border-radius: 99px; font-size: 9px; font-variant-numeric: tabular-nums;
+  display: inline-flex; align-items: center; gap: 3px; height: 18px; box-sizing: border-box;
+  padding: 0 6px; border-radius: 99px; font-size: 9px; line-height: 1; font-variant-numeric: tabular-nums;
   background: var(--card); border: 1px solid var(--line); color: var(--muted);
   transition: border-color .12s ease, color .12s ease;
 }
