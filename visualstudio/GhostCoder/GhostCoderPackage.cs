@@ -515,6 +515,7 @@ namespace GhostCoder
             try
             {
                 _mcpServer = new McpServer(name: "ghost-coder-vs2026", version: GhostCoderPanel.ExtensionVersionValue ?? "0.13.0");
+                _mcpServer.LogMessage += msg => GhostOutputPane.WriteLine(msg);
 
                 _mcpServer.RegisterTool("ghost_coder_start", async (args, call) =>
                 {
@@ -523,6 +524,7 @@ namespace GhostCoder
 
                     if (stepsToken == null || stepsToken.Count == 0)
                     {
+                        GhostOutputPane.WriteLine($"MCP ghost_coder_start rejected ({call.Client ?? "mcp"}): steps array is required.");
                         return new McpToolCallResult("Invalid plan: steps array is required.", true);
                     }
 
@@ -533,12 +535,14 @@ namespace GhostCoder
                     }
                     catch (Exception ex)
                     {
+                        GhostOutputPane.WriteLine($"MCP ghost_coder_start rejected ({call.Client ?? "mcp"}): {ex.Message}");
                         return new McpToolCallResult($"Invalid plan: {ex.Message}", true);
                     }
 
                     var errors = await PlanValidator.ValidatePlanAsync(plan, projectRoot, null, new DiskFileProvider());
                     if (errors.Count > 0)
                     {
+                        GhostOutputPane.WriteLine($"Plan rejected ({call.Client ?? "mcp"}): {string.Join("; ", errors)}");
                         return new McpToolCallResult($"The plan was NOT started. Fix these problems and call ghost_coder_start again:\n- {string.Join("\n- ", errors)}", true);
                     }
 
@@ -549,6 +553,7 @@ namespace GhostCoder
                         await ActiveSession.StartAsync(plan, projectRoot, agent: call.Client ?? "mcp");
                     }
 
+                    GhostOutputPane.WriteLine($"Plan started ({call.Client ?? "mcp"}): {plan.Steps.Count} step(s) in {projectRoot ?? "(no root)"}");
                     ShowPanel(activate: false);
 
                     return new McpToolCallResult($"OK: the plan ({plan.Steps.Count} steps) was handed to the user in Visual Studio 2026. Do NOT edit files yourself.");
@@ -562,6 +567,7 @@ namespace GhostCoder
 
                 _mcpServer.Start();
                 McpEndpoint = $"127.0.0.1:{_mcpServer.Port}";
+                GhostOutputPane.WriteLine($"MCP server listening on {McpEndpoint}");
                 SettingsChanged?.Invoke();
 
                 RegisterMcpWindow();
@@ -570,6 +576,7 @@ namespace GhostCoder
             catch (Exception ex)
             {
                 McpEndpoint = null;
+                GhostOutputPane.WriteLine($"MCP server failed to start: {ex.Message}");
                 ActivityLog.TryLogError("GhostCoder", $"Error starting MCP server: {ex}");
             }
         }
@@ -694,7 +701,8 @@ namespace GhostCoder
             {
                 int done = summary.Outcome == "finished" ? session.Plan.Steps.Count : session.CurrentStepIndex;
                 planEntry = HistoryStore.Entry(session.Plan, session.ProjectRoot, session.Agent, summary.Outcome, done,
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), session.HistoryId, session.PriorRuns);
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), session.HistoryId, session.PriorRuns,
+                    session.LastRunResult ?? session.PrevResult);
             }
             if (session != null && session.Recall > 0) session.GhostMode = _chosenGhostMode; // the next plan starts in the chosen mode again
             if (planEntry != null)
@@ -743,10 +751,12 @@ namespace GhostCoder
 
         /// <summary>
         /// "Again" in the panel: a recent plan from the first step, if it still fits the files (the user undid its
-        /// changes). Returns the problem to show, or null when the session started.
+        /// changes). Returns an enriched error JObject (with details & optional replayFix) on failure, or null on success.
         /// </summary>
-        public async Task<string?> ReplayAsync(string id)
+        public async Task<JObject?> ReplayAsync(string id)
         {
+            static JObject SimpleError(string msg) => new JObject { ["type"] = "error", ["message"] = msg };
+
             await JoinableTaskFactory.SwitchToMainThreadAsync();
             var folders = OpenFolders();
             await TaskScheduler.Default;
@@ -758,12 +768,12 @@ namespace GhostCoder
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                return $"Couldn't read the history ({ex.Message}).";
+                return SimpleError($"Couldn't read the history ({ex.Message}).");
             }
             string? root = (string?)entry?["root"];
-            if (entry == null || string.IsNullOrEmpty(root)) return "That plan is not in the history any more.";
+            if (entry == null || string.IsNullOrEmpty(root)) return SimpleError("That plan is not in the history any more.");
             var here = HistoryStore.Message(new JObject { ["plans"] = new JArray(entry) }, folders)["plans"]![0]!["here"]!;
-            if (!(bool)here) return "Open the project of that plan in this window to start it again.";
+            if (!(bool)here) return SimpleError("Open the project of that plan in this window to start it again.");
 
             Plan plan;
             try
@@ -772,22 +782,105 @@ namespace GhostCoder
             }
             catch (Exception ex)
             {
-                return $"That plan can't be started: {ex.Message}";
+                return SimpleError($"That plan can't be started: {ex.Message}");
             }
-            var errors = await PlanValidator.ValidatePlanAsync(plan, root, null, new DiskFileProvider());
+            var errors = await PlanValidator.ValidatePlanAsync(plan, root!, null, new DiskFileProvider());
             if (errors.Count > 0)
             {
-                return $"This plan doesn't fit the files any more ({errors[0]}). Undo its changes first (e.g. with git) to practise it again.";
+                GhostOutputPane.WriteLine($"Replay blocked ({id}): {string.Join("; ", errors)}");
+                var gs = await PlanGitHelper.InspectStatusAsync(root!, plan);
+                var errObj = new JObject
+                {
+                    ["type"] = "error",
+                    ["message"] = $"This plan doesn't fit the files any more ({errors[0]}).{(gs.CanReset ? "" : " Undo its changes first (e.g. with git) to practise it again.")}",
+                    ["details"] = new JArray(errors.Take(4)),
+                };
+                if (gs.CanReset)
+                {
+                    errObj["replayFix"] = new JObject
+                    {
+                        ["id"] = id,
+                        ["files"] = new JArray(gs.AllResettableFiles),
+                        ["canGitReset"] = true,
+                    };
+                }
+                return errObj;
             }
 
             await JoinableTaskFactory.SwitchToMainThreadAsync();
-            if (ActiveSession == null) return "Ghost Coder is not ready yet.";
+            if (ActiveSession == null) return SimpleError("Ghost Coder is not ready yet.");
             int runs = (int?)entry["runs"] ?? 0;
             bool recall = RecallMode && runs > 0;
             if (recall) ActiveSession.GhostMode = HistoryStore.RecallMode(_chosenGhostMode, runs);
+            GhostOutputPane.WriteLine($"Replaying plan ({id}, run {runs + 1}): {plan.Steps.Count} step(s)");
             await ActiveSession.StartAsync(plan, root, agent: (string?)entry["agent"] ?? "api",
-                historyId: (string?)entry["id"], priorRuns: runs, recall: recall);
+                historyId: (string?)entry["id"], priorRuns: runs, recall: recall,
+                prevResult: HistoryStore.ParseRunMetrics(entry["lastResult"]));
             return null;
+        }
+
+        /// <summary>Confirmed git reset for only the files touched by a recent plan, then restarts ReplayAsync.</summary>
+        public async Task<JObject?> ResetAndReplayAsync(string id)
+        {
+            static JObject SimpleError(string msg) => new JObject { ["type"] = "error", ["message"] = msg };
+
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            var folders = OpenFolders();
+            await TaskScheduler.Default;
+
+            JObject? entry;
+            try
+            {
+                entry = (HistoryStore.Load()["plans"] as JArray)?.OfType<JObject>().FirstOrDefault(p => (string?)p["id"] == id);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return SimpleError($"Couldn't read the history ({ex.Message}).");
+            }
+            string? root = (string?)entry?["root"];
+            if (entry == null || string.IsNullOrEmpty(root)) return SimpleError("That plan is not in the history any more.");
+            var here = HistoryStore.Message(new JObject { ["plans"] = new JArray(entry) }, folders)["plans"]![0]!["here"]!;
+            if (!(bool)here) return SimpleError("Open the project of that plan in this window to start it again.");
+
+            Plan plan;
+            try
+            {
+                plan = PlanNormalizer.Normalize(new JObject { ["summary"] = entry["summary"], ["task"] = entry["task"], ["steps"] = entry["steps"] });
+            }
+            catch (Exception ex)
+            {
+                return SimpleError($"That plan can't be started: {ex.Message}");
+            }
+
+            var gs = await PlanGitHelper.InspectStatusAsync(root!, plan);
+            if (!gs.CanReset)
+            {
+                return SimpleError("No uncommitted git changes found for this plan's files. Undo changes manually and click Again.");
+            }
+
+            var lines = new List<string>();
+            if (gs.TrackedChanged.Count > 0) lines.Add("Revert via git checkout:\n• " + string.Join("\n• ", gs.TrackedChanged));
+            if (gs.UntrackedCreated.Count > 0) lines.Add("Delete untracked file(s) created by this plan:\n• " + string.Join("\n• ", gs.UntrackedCreated));
+
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            int answer = VsShellUtilities.ShowMessageBox(
+                this,
+                $"Reset these files and restart the plan?\n\n{string.Join("\n\n", lines)}",
+                "Ghost Coder",
+                OLEMSGICON.OLEMSGICON_WARNING,
+                OLEMSGBUTTON.OLEMSGBUTTON_YESNO,
+                OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_SECOND);
+            if (answer != (int)VSConstants.MessageBoxResult.IDYES) return null;
+
+            await TaskScheduler.Default;
+            var res = await PlanGitHelper.ResetFilesAsync(root!, gs);
+            if (!res.Ok)
+            {
+                GhostOutputPane.WriteLine($"Replay git reset failed ({id}): {res.Error}");
+                return SimpleError($"Couldn't reset files ({res.Error}).");
+            }
+            GhostOutputPane.WriteLine($"Replay git reset succeeded ({id}): {string.Join(", ", gs.AllResettableFiles)}");
+            return await ReplayAsync(id);
         }
 
         private void OnSessionChanged()

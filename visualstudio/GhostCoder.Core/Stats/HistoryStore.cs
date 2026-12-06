@@ -17,6 +17,21 @@ namespace GhostCoder.Core.Stats
     /// { "version": 1, "plans": [ { id, at, root, task, summary, agent, outcome, done, runs, steps: [plan steps] } ] }
     /// `runs` = how many times the plan was typed to the end (a plan started again keeps its id and counts on): recall mode.
     /// </summary>
+    /// <summary>Compact result summary of a finished run, stored on a history entry for Recall comparison.</summary>
+    public sealed class RunMetrics
+    {
+        public int Secs { get; set; }
+        public int Errors { get; set; }
+        public int Wpm { get; set; }
+
+        public JObject ToJson() => new JObject
+        {
+            ["secs"] = Secs,
+            ["errors"] = Errors,
+            ["wpm"] = Wpm,
+        };
+    }
+
     public static class HistoryStore
     {
         public const int Keep = 30;
@@ -56,6 +71,24 @@ namespace GhostCoder.Core.Stats
 
         private static bool IsNumber(JToken? t) => t?.Type == JTokenType.Integer || t?.Type == JTokenType.Float;
 
+        /// <summary>Parses an optional stored run result ({ secs, errors, wpm }), or null when absent/invalid.</summary>
+        public static RunMetrics? ParseRunMetrics(JToken? raw)
+        {
+            if (raw is not JObject obj || !IsNumber(obj["secs"]) || !IsNumber(obj["errors"])) return null;
+            double secs = obj["secs"]!.Value<double>();
+            double errors = obj["errors"]!.Value<double>();
+            double wpm = IsNumber(obj["wpm"]) ? obj["wpm"]!.Value<double>() : 0;
+            if (double.IsNaN(secs) || double.IsInfinity(secs) || secs < 0) return null;
+            if (double.IsNaN(errors) || double.IsInfinity(errors) || errors < 0) return null;
+            if (double.IsNaN(wpm) || double.IsInfinity(wpm) || wpm < 0) wpm = 0;
+            return new RunMetrics
+            {
+                Secs = (int)Math.Min(Math.Floor(secs), int.MaxValue),
+                Errors = (int)Math.Min(Math.Floor(errors), int.MaxValue),
+                Wpm = (int)Math.Min(Math.Floor(wpm), 300),
+            };
+        }
+
         /// <summary>A stored plan, or null when it is not one (the file is shared and may be edited by hand).</summary>
         public static JObject? CleanPlan(JToken? raw)
         {
@@ -69,7 +102,7 @@ namespace GhostCoder.Core.Stats
                 }));
             if (steps.Count == 0) return null;
             double done = IsNumber(p["done"]) ? p["done"]!.Value<double>() : 0;
-            return new JObject
+            var clean = new JObject
             {
                 ["id"] = Str(p["id"]),
                 ["at"] = IsNumber(p["at"]) ? p["at"]!.DeepClone() : 0,
@@ -82,6 +115,9 @@ namespace GhostCoder.Core.Stats
                 ["runs"] = Runs(p),
                 ["steps"] = steps,
             };
+            var lastResult = ParseRunMetrics(p["lastResult"]);
+            if (lastResult != null) clean["lastResult"] = lastResult.ToJson();
+            return clean;
         }
 
         /// <summary>The file's text -> { version, plans }; anything unreadable is an empty history (it is not precious).</summary>
@@ -149,23 +185,28 @@ namespace GhostCoder.Core.Stats
         }
 
         /// <summary>The history entry of an ended session (see <see cref="AddPlan"/>).</summary>
-        public static JObject Entry(Plan plan, string? root, string agent, string outcome, int done, long at, string? id = null, int priorRuns = 0) => new JObject
+        public static JObject Entry(Plan plan, string? root, string agent, string outcome, int done, long at, string? id = null, int priorRuns = 0, RunMetrics? lastResult = null)
         {
-            ["id"] = string.IsNullOrEmpty(id) ? NewId() : id,
-            ["at"] = at,
-            ["root"] = root ?? string.Empty,
-            ["task"] = plan.Task ?? string.Empty,
-            ["summary"] = plan.Summary,
-            ["agent"] = agent,
-            ["outcome"] = outcome,
-            ["done"] = done,
-            ["runs"] = priorRuns + (outcome == "finished" ? 1 : 0),
-            ["steps"] = new JArray(plan.Steps.Select(s => new JObject
+            var entry = new JObject
             {
-                ["kind"] = s.Kind.ToWire(), ["file"] = s.File ?? string.Empty, ["title"] = s.Title,
-                ["explanation"] = s.Explanation, ["anchor"] = s.Anchor ?? string.Empty, ["code"] = s.Code,
-            })),
-        };
+                ["id"] = string.IsNullOrEmpty(id) ? NewId() : id,
+                ["at"] = at,
+                ["root"] = root ?? string.Empty,
+                ["task"] = plan.Task ?? string.Empty,
+                ["summary"] = plan.Summary,
+                ["agent"] = agent,
+                ["outcome"] = outcome,
+                ["done"] = done,
+                ["runs"] = priorRuns + (outcome == "finished" ? 1 : 0),
+                ["steps"] = new JArray(plan.Steps.Select(s => new JObject
+                {
+                    ["kind"] = s.Kind.ToWire(), ["file"] = s.File ?? string.Empty, ["title"] = s.Title,
+                    ["explanation"] = s.Explanation, ["anchor"] = s.Anchor ?? string.Empty, ["code"] = s.Code,
+                })),
+            };
+            if (lastResult != null) entry["lastResult"] = lastResult.ToJson();
+            return entry;
+        }
 
         /// <summary>Adds an ended session (see <see cref="AddPlan"/>) to the file under the shared lock.</summary>
         public static async Task<JObject> RecordPlanAsync(JObject plan, string? file = null)

@@ -405,5 +405,97 @@ namespace GhostCoder.Tests
             // Must pick the exact match nearest to cursor (line 3), not partial "void FooBar() {}" on line 1.
             Assert.IsTrue(host.Files[file].EndsWith("void Foo() {}\n\n"), host.Files[file]);
         }
+
+        [TestMethod]
+        public void HistoryStore_PreservesOptionalLastResult_AndSkinLibraryParsesLang()
+        {
+            var plan = new Plan
+            {
+                Summary = "Test recall metrics",
+                Steps = new List<PlanStep> { new PlanStep { Kind = StepKind.Type, File = "a.cs", Title = "t", Code = "x();" } }
+            };
+            var metrics = new GhostCoder.Core.Stats.RunMetrics { Secs = 42, Errors = 2, Wpm = 58 };
+            var entry = GhostCoder.Core.Stats.HistoryStore.Entry(plan, @"C:\Proj", "api", "finished", 1, 1000, "id1", 0, metrics);
+            var cleaned = GhostCoder.Core.Stats.HistoryStore.CleanPlan(entry);
+            Assert.IsNotNull(cleaned);
+            var parsed = GhostCoder.Core.Stats.HistoryStore.ParseRunMetrics(cleaned!["lastResult"]);
+            Assert.IsNotNull(parsed);
+            Assert.AreEqual(42, parsed!.Secs);
+            Assert.AreEqual(2, parsed.Errors);
+            Assert.AreEqual(58, parsed.Wpm);
+
+            Assert.AreEqual("tr", GhostCoder.Core.Skins.SkinLibrary.SelectedLang(new Newtonsoft.Json.Linq.JObject { ["lang"] = "tr" }));
+            Assert.AreEqual("en", GhostCoder.Core.Skins.SkinLibrary.SelectedLang(new Newtonsoft.Json.Linq.JObject { ["lang"] = "invalid" }));
+            Assert.AreEqual("en", GhostCoder.Core.Skins.SkinLibrary.SelectedLang(new Newtonsoft.Json.Linq.JObject()));
+        }
+
+        [TestMethod]
+        public async Task PlanGitHelper_InspectsAndResetsOnlyPlanFiles()
+        {
+            string baseDir = Path.Combine(Path.GetTempPath(), "ghost-coder-cs-git-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(baseDir);
+            try
+            {
+                Assert.IsNull(GhostCoder.Core.Stats.PlanGitHelper.SafeRelPath(baseDir, "../evil.cs"));
+                Assert.AreEqual("sub/app.cs", GhostCoder.Core.Stats.PlanGitHelper.SafeRelPath(baseDir, "sub/app.cs"));
+
+                void RunGit(string args)
+                {
+                    var psi = new System.Diagnostics.ProcessStartInfo("git", args)
+                    {
+                        WorkingDirectory = baseDir,
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    using var p = System.Diagnostics.Process.Start(psi)!;
+                    p.WaitForExit(8000);
+                    Assert.AreEqual(0, p.ExitCode, $"git {args} failed: {p.StandardError.ReadToEnd()}");
+                }
+
+                RunGit("init");
+                RunGit("config core.autocrlf false");
+                RunGit("config user.email test@example.com");
+                RunGit("config user.name Test");
+
+                File.WriteAllText(Path.Combine(baseDir, "app.cs"), "int a = 1;\n");
+                File.WriteAllText(Path.Combine(baseDir, "other.cs"), "int b = 2;\n");
+                RunGit("add app.cs other.cs");
+                RunGit("commit -m init");
+
+                File.WriteAllText(Path.Combine(baseDir, "app.cs"), "int a = 99;\n");
+                File.WriteAllText(Path.Combine(baseDir, "other.cs"), "int b = 88;\n");
+                File.WriteAllText(Path.Combine(baseDir, "created.cs"), "class Created {}\n");
+                File.WriteAllText(Path.Combine(baseDir, "unrelated.txt"), "keep me\n");
+
+                var plan = new Plan
+                {
+                    Steps = new List<PlanStep>
+                    {
+                        new PlanStep { Kind = StepKind.Type, File = "app.cs", Code = "int a = 99;" },
+                        new PlanStep { Kind = StepKind.CreateFile, File = "created.cs" },
+                        new PlanStep { Kind = StepKind.Type, File = "../escape.cs", Code = "x" }
+                    }
+                };
+
+                var status = await GhostCoder.Core.Stats.PlanGitHelper.InspectStatusAsync(baseDir, plan);
+                Assert.IsTrue(status.IsGitRepo);
+                Assert.IsTrue(status.CanReset);
+                CollectionAssert.AreEqual(new[] { "app.cs" }, status.TrackedChanged);
+                CollectionAssert.AreEqual(new[] { "created.cs" }, status.UntrackedCreated);
+
+                var res = await GhostCoder.Core.Stats.PlanGitHelper.ResetFilesAsync(baseDir, status);
+                Assert.IsTrue(res.Ok, res.Error);
+                Assert.AreEqual("int a = 1;\n", File.ReadAllText(Path.Combine(baseDir, "app.cs")));
+                Assert.IsFalse(File.Exists(Path.Combine(baseDir, "created.cs")));
+                Assert.AreEqual("int b = 88;\n", File.ReadAllText(Path.Combine(baseDir, "other.cs")));
+                Assert.AreEqual("keep me\n", File.ReadAllText(Path.Combine(baseDir, "unrelated.txt")));
+            }
+            finally
+            {
+                try { Directory.Delete(baseDir, true); } catch { }
+            }
+        }
     }
 }

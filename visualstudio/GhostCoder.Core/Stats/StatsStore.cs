@@ -172,7 +172,7 @@ namespace GhostCoder.Core.Stats
             return t;
         }
 
-        /// <summary>The panel's "stats" message (shared/panel/PROTOCOL.md): today, the last 7 days and the streak.</summary>
+        /// <summary>The panel's "stats" message (shared/panel/PROTOCOL.md): today, the last 7 days, daily series and the streak.</summary>
         public static JObject PanelMessage(StatsData data, string today)
         {
             JObject Part(int span)
@@ -183,7 +183,23 @@ namespace GhostCoder.Core.Stats
                 return json;
             }
 
-            return new JObject { ["type"] = "stats", ["today"] = Part(1), ["week"] = Part(7), ["streak"] = Streak(data, today) };
+            var daily = new JArray();
+            for (int i = 6; i >= 0; i--)
+            {
+                string day = AddDays(today, -i);
+                data.Days.TryGetValue(day, out var rec);
+                long chars = rec?.Chars ?? 0;
+                long mistakes = rec?.Mistakes ?? 0;
+                long all = chars + mistakes;
+                daily.Add(new JObject
+                {
+                    ["day"] = day,
+                    ["chars"] = chars,
+                    ["accuracy"] = all == 0 ? JValue.CreateNull() : (JToken)(int)Math.Floor(chars * 100.0 / all + 0.5),
+                });
+            }
+
+            return new JObject { ["type"] = "stats", ["today"] = Part(1), ["week"] = Part(7), ["daily"] = daily, ["streak"] = Streak(data, today) };
         }
 
         private static long Count(JToken? t)

@@ -338,7 +338,8 @@ namespace GhostCoder.UI
                         ["skins"] = SkinLibrary.ListSkins(BuiltInSkinsDir(), SkinLibrary.UserSkinsDir()),
                         ["selected"] = SkinLibrary.SelectedSkin(settings),
                         ["theme"] = theme,
-                        ["sky"] = SkinLibrary.SelectedSky(settings)
+                        ["sky"] = SkinLibrary.SelectedSky(settings),
+                        ["lang"] = SkinLibrary.SelectedLang(settings)
                     };
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
@@ -472,7 +473,7 @@ namespace GhostCoder.UI
             }).FileAndForget("GhostCoder/PanelHistory");
         }
 
-        /// <summary>"Again": start a recent plan from the beginning, or tell why it can't be.</summary>
+        /// <summary>"Again": start a recent plan from the beginning, or tell why it can't be (with optional git reset action).</summary>
         private void Replay(string id)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -480,10 +481,23 @@ namespace GhostCoder.UI
             if (package == null) return;
             package.JoinableTaskFactory.RunAsync(async () =>
             {
-                string? problem = await package.ReplayAsync(id);
+                JObject? problem = await package.ReplayAsync(id);
                 await package.JoinableTaskFactory.SwitchToMainThreadAsync();
-                if (problem != null) Post(new JObject { ["type"] = "error", ["message"] = problem });
+                if (problem != null) Post(problem);
             }).FileAndForget("GhostCoder/PanelReplay");
+        }
+
+        private void ReplayReset(string id)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var package = _package;
+            if (package == null) return;
+            package.JoinableTaskFactory.RunAsync(async () =>
+            {
+                JObject? problem = await package.ResetAndReplayAsync(id);
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (problem != null) Post(problem);
+            }).FileAndForget("GhostCoder/PanelReplayReset");
         }
 
         /// <summary>The models the API key can use, for the model picker (PROTOCOL.md, "models").</summary>
@@ -638,12 +652,15 @@ namespace GhostCoder.UI
             if (finished)
             {
                 _finishedAt ??= DateTime.UtcNow;
-                state["result"] = new JObject
+                var resultObj = new JObject
                 {
-                    ["secs"] = (int)(_finishedAt.Value - session.Stats.StartedAt).TotalSeconds,
+                    ["secs"] = session.LastRunResult?.Secs ?? (int)(_finishedAt.Value - session.Stats.StartedAt).TotalSeconds,
                     ["errors"] = session.Stats.Errors,
-                    ["skipped"] = session.Stats.Skipped
+                    ["skipped"] = session.Stats.Skipped,
+                    ["wpm"] = session.LastRunResult?.Wpm ?? 0
                 };
+                if (session.PrevResult != null) resultObj["prev"] = session.PrevResult.ToJson();
+                state["result"] = resultObj;
             }
             else
             {
@@ -689,6 +706,9 @@ namespace GhostCoder.UI
                 case "replay":
                     if (message["id"]?.Type == JTokenType.String) Replay((string)message["id"]!);
                     break;
+                case "replayReset":
+                    if (message["id"]?.Type == JTokenType.String) ReplayReset((string)message["id"]!);
+                    break;
                 case "setSkin":
                     SaveSetting("skin", message["id"]?.ToString() ?? string.Empty);
                     break;
@@ -701,6 +721,10 @@ namespace GhostCoder.UI
                     break;
                 case "setSky":
                     SaveSetting("sky", message["id"]?.ToString() ?? string.Empty);
+                    break;
+                case "setLang":
+                    string langId = message["id"]?.ToString() ?? string.Empty;
+                    if (langId == "en" || langId == "tr") SaveSetting("lang", langId);
                     break;
                 case "openSkinsFolder":
                     OpenSkinsFolder();

@@ -158,9 +158,23 @@ function totals(data, today, span) {
   return sum;
 }
 
+/** Per-day summary for the last `span` days (oldest first, today last) for the panel sparkline. */
+function dailySeries(data, today, span = 7) {
+  const out = [];
+  for (let i = span - 1; i >= 0; i--) {
+    const day = addDays(today, -i);
+    const rec = data.days[day];
+    const chars = rec ? rec.chars : 0;
+    const mistakes = rec ? rec.mistakes : 0;
+    const all = chars + mistakes;
+    out.push({ day, chars, accuracy: all ? Math.floor((chars * 100) / all + 0.5) : null });
+  }
+  return out;
+}
+
 /** The panel's "stats" message (shared/panel/PROTOCOL.md). */
 function statsMessage(data, today) {
-  return { type: 'stats', today: totals(data, today, 1), week: totals(data, today, 7), streak: streak(data, today) };
+  return { type: 'stats', today: totals(data, today, 1), week: totals(data, today, 7), daily: dailySeries(data, today, 7), streak: streak(data, today) };
 }
 
 /* ------------------------------------------------------------------ */

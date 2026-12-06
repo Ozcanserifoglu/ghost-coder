@@ -24,6 +24,13 @@ namespace GhostCoder.Editor
         private static readonly Brush DeleteBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(150, 248, 81, 73)));
         private static readonly Brush DeleteStrikeBrush = Freeze(new SolidColorBrush(Color.FromArgb(190, 248, 81, 73)));
         private static readonly Brush FallbackGhostBrush = Freeze(new SolidColorBrush(Color.FromArgb(150, 140, 140, 140)));
+        private static readonly Brush StepBarTypeBrush = Freeze(new SolidColorBrush(Color.FromArgb(215, 59, 130, 246)));
+        private static readonly Brush StepBarErrorBrush = Freeze(new SolidColorBrush(Color.FromArgb(225, 248, 113, 113)));
+        private static readonly Brush StepBadgeBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(220, 30, 32, 38)));
+        private static readonly Brush StepBadgeBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(115, 96, 165, 250)));
+        private static readonly Brush StepBadgeErrorBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(150, 248, 113, 113)));
+        private static readonly Brush StepBadgeTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(236, 238, 244)));
+        private static readonly Brush StepBadgeMutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(156, 163, 175)));
 
         private static Brush Freeze(SolidColorBrush b) { b.Freeze(); return b; }
 
@@ -89,11 +96,110 @@ namespace GhostCoder.Editor
 
             if (cur.Kind == StepKind.Type)
             {
+                RenderStepGuide(session, cur, snapshot);
                 RenderTypeStepAdornments(session, cur, snapshot);
             }
             else if (cur.Kind == StepKind.DeleteCode)
             {
+                RenderStepGuide(session, cur, snapshot);
                 RenderDeleteStepAdornments(cur, snapshot);
+            }
+        }
+
+        /// <summary>
+        /// Editor guide parity with VS Code: a slim left accent bar on the active step's lines plus a compact
+        /// non-interactive step badge (step index, title, hint mode) placed clear of the typed text on the first line.
+        /// </summary>
+        private void RenderStepGuide(GhostSession session, ActiveStepState cur, ITextSnapshot snapshot)
+        {
+            var step = session.CurrentStep;
+            if (step == null || cur.Start < 0 || cur.Start > snapshot.Length) return;
+
+            var startPoint = new SnapshotPoint(snapshot, cur.Start);
+            if (!_view.TextViewLines.ContainsBufferPosition(startPoint)) return;
+
+            var firstLine = _view.TextViewLines.GetTextViewLineContainingBufferPosition(startPoint);
+            if (firstLine == null) return;
+
+            int endOffset = Math.Min(Math.Max(cur.Start, cur.End), snapshot.Length);
+            var endPoint = new SnapshotPoint(snapshot, endOffset);
+            var lastLine = _view.TextViewLines.ContainsBufferPosition(endPoint)
+                ? _view.TextViewLines.GetTextViewLineContainingBufferPosition(endPoint)
+                : firstLine;
+
+            bool isError = cur.Kind == StepKind.DeleteCode
+                || cur.WrongPlaceWarning
+                || (cur.MatchResult != null && cur.MatchResult.Error);
+
+            // 1. Slim left-edge accent marker spanning the visible lines of the active step
+            double barHeight = Math.Max(firstLine.Height, (lastLine?.Bottom ?? firstLine.Bottom) - firstLine.Top);
+            var marker = new Border
+            {
+                Width = 3,
+                Height = Math.Max(4, barHeight - 2),
+                CornerRadius = new CornerRadius(1.5),
+                Background = isError ? StepBarErrorBrush : StepBarTypeBrush,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(marker, _view.ViewportLeft + 2);
+            Canvas.SetTop(marker, firstLine.Top + 1);
+            _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, new SnapshotSpan(snapshot, cur.Start, 0), "GhostCoderGutterBar", marker, null);
+
+            // 2. Compact right-aligned step header pill on the step's first line (never overlaps text)
+            int total = session.Plan?.Steps.Count ?? 0;
+            string title = step.Title ?? string.Empty;
+            if (title.Length > 42) title = title.Substring(0, 41) + "…";
+            string hint = session.GhostMode.ToString().ToLowerInvariant();
+            string meta = cur.Kind == StepKind.DeleteCode ? "delete" : $"hint:{hint}";
+
+            var stack = new StackPanel { Orientation = Orientation.Horizontal };
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"👻 {session.CurrentStepIndex + 1}/{total}",
+                Foreground = isError ? ErrorHintBrush : NavHintBrush,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 5, 0)
+            });
+            if (!string.IsNullOrEmpty(title))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = title,
+                    Foreground = StepBadgeTextBrush,
+                    FontSize = 11,
+                    Margin = new Thickness(0, 0, 6, 0)
+                });
+            }
+            stack.Children.Add(new TextBlock
+            {
+                Text = meta,
+                Foreground = StepBadgeMutedBrush,
+                FontSize = 10.5
+            });
+
+            var badge = new Border
+            {
+                Background = StepBadgeBgBrush,
+                BorderBrush = isError ? StepBadgeErrorBorderBrush : StepBadgeBorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1, 6, 1),
+                Child = stack,
+                IsHitTestVisible = false
+            };
+            badge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double desiredW = badge.DesiredSize.Width;
+            double desiredH = badge.DesiredSize.Height;
+            double minLeft = firstLine.TextRight + 28;
+            double rightAligned = _view.ViewportRight - desiredW - 18;
+            double left = Math.Max(minLeft, rightAligned);
+            // Only show if it fits inside the viewport without colliding with typed/ghost code on this line
+            if (left + desiredW <= _view.ViewportRight - 4)
+            {
+                Canvas.SetLeft(badge, left);
+                Canvas.SetTop(badge, firstLine.Top + Math.Max(0, (firstLine.Height - desiredH) / 2));
+                _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, new SnapshotSpan(snapshot, cur.Start, 0), "GhostCoderStepBadge", badge, null);
             }
         }
 

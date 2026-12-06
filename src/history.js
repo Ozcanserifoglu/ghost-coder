@@ -23,13 +23,24 @@ const str = (v) => (typeof v === 'string' ? v : '');
 /** Times the plan was finished: the stored count, or 1 for an older entry that did finish. */
 const runsOf = (p) => (Number.isInteger(p.runs) && p.runs >= 0 ? p.runs : p.outcome === 'finished' ? 1 : 0);
 
+/** Optional run result stored on a finished plan for Recall comparison: { secs, errors, wpm }. */
+function cleanResult(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+  const secs = num(raw.secs);
+  const errors = num(raw.errors);
+  const wpm = num(raw.wpm);
+  if (secs == null || errors == null) return null;
+  return wpm != null ? { secs, errors, wpm } : { secs, errors, wpm: 0 };
+}
+
 /** A stored plan, or null when it is not one (the file is shared and may be edited by hand). */
 function cleanPlan(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id || !Array.isArray(raw.steps)) return null;
   const steps = raw.steps.filter((s) => s && typeof s === 'object' && KINDS.includes(s.kind) && typeof s.file === 'string')
     .map((s) => ({ kind: s.kind, file: s.file, title: str(s.title), explanation: str(s.explanation), anchor: str(s.anchor), code: str(s.code) }));
   if (!steps.length) return null;
-  return {
+  const entry = {
     id: raw.id,
     at: typeof raw.at === 'number' && Number.isFinite(raw.at) ? raw.at : 0,
     root: str(raw.root),
@@ -41,6 +52,9 @@ function cleanPlan(raw) {
     runs: runsOf(raw),
     steps,
   };
+  const lastResult = cleanResult(raw.lastResult);
+  if (lastResult) entry.lastResult = lastResult;
+  return entry;
 }
 
 /** The file's text -> { version, plans }; anything unreadable is an empty history (it is not precious). */

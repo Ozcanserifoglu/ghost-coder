@@ -71,8 +71,11 @@ namespace GhostCoder.Core.Session
         public int PriorRuns { get; private set; }
         /// <summary>Recall mode: the run number of this plan (hints fade with every run), or 0 when it does not apply.</summary>
         public int Recall { get; private set; }
-        public SessionState State { get; private set; } = SessionState.Idle
-;
+        /// <summary>Previous finished run metrics when replaying a plan from history.</summary>
+        public RunMetrics? PrevResult { get; private set; }
+        /// <summary>Metrics of the run that just finished, or null if not finished.</summary>
+        public RunMetrics? LastRunResult { get; private set; }
+        public SessionState State { get; private set; } = SessionState.Idle;
         public SessionStats Stats { get; } = new SessionStats();
         public GhostMode GhostMode { get; set; } = GhostMode.Line;
         public BracketOrder BracketOrder { get; set; } = BracketOrder.OutsideIn;
@@ -103,7 +106,7 @@ namespace GhostCoder.Core.Session
         /// <param name="agent">Who made the plan (stats and panel): "api" (Ctrl+Alt+G), the agent's name from the bridge,
         /// or "mcp" (an agent that did not name itself).</param>
         public async Task StartAsync(Plan plan, string? projectRoot, string? originFilePath = null, int? originCursorOffset = null, string agent = "api",
-            string? historyId = null, int priorRuns = 0, bool recall = false)
+            string? historyId = null, int priorRuns = 0, bool recall = false, RunMetrics? prevResult = null)
         {
             if (State == SessionState.InProgress) EndStats("stopped"); // replaced by a new plan
             Plan = plan ?? throw new ArgumentNullException(nameof(plan));
@@ -125,6 +128,8 @@ namespace GhostCoder.Core.Session
             HistoryId = historyId;
             PriorRuns = priorRuns;
             Recall = recall ? priorRuns + 1 : 0;
+            PrevResult = prevResult;
+            LastRunResult = null;
             _tracker = new StatsTracker(agent, Clock());
 
             await BeginStepAsync(0);
@@ -619,7 +624,20 @@ namespace GhostCoder.Core.Session
         {
             var tracker = _tracker;
             _tracker = null;
-            if (tracker != null) SessionEnded?.Invoke(tracker.End(outcome, Clock()));
+            if (tracker != null)
+            {
+                var summary = tracker.End(outcome, Clock());
+                if (outcome == "finished")
+                {
+                    int secs = Math.Max(0, (int)Math.Round((DateTime.UtcNow - Stats.StartedAt).TotalSeconds));
+                    long wpmSecs = summary.ActiveSeconds >= 2 ? summary.ActiveSeconds : secs;
+                    int wpm = summary.Chars >= 10 && wpmSecs >= 2
+                        ? Math.Max(1, Math.Min(300, (int)Math.Round((summary.Chars / 5.0) / (wpmSecs / 60.0))))
+                        : 0;
+                    LastRunResult = new RunMetrics { Secs = secs, Errors = Stats.Errors, Wpm = wpm };
+                }
+                SessionEnded?.Invoke(summary);
+            }
         }
 
         private async Task SelfEditAsync(Func<Task> edit)

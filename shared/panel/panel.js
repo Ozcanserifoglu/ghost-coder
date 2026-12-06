@@ -2,123 +2,275 @@
 // Ghost Coder panel. Runs unchanged in a VS Code webview and in a Visual Studio WebView2;
 // talks to the editor with the messages in PROTOCOL.md. No dependencies.
 
-/* All UI text in one place: a translation is one more table. */
-const STRINGS = {
-  title: 'GHOST CODER',
-  settingsTitle: (v) => (v ? `SETTINGS · v${v}` : 'SETTINGS'),
-  back: 'Back',
-  tabs: { look: 'Look', agents: 'Agents', editor: 'Editor' },
-  themeSection: 'THEME',
-  themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk', auto: 'Match editor' },
-  skySection: 'BACKGROUND SCENE',
-  skyNames: { auto: 'Theme default', none: 'None', oled: 'Night sky', cyberpunk: 'Cyberpunk', light: 'Daylight', voltage: 'Voltage', paper: 'Paper hills', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk' },
-  settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
-  close: 'Close',
-  details: 'Details',
-  stepOf: (i, n, kind) => `Step ${i} of ${n} · ${kind}`,
-  hint: { line: 'Hint: rest of the line', word: 'Hint: next word', off: 'Hint: off (mistakes only)' },
-  hintShort: { line: 'line', word: 'word', off: 'off' },
-  hintPick: { line: 'Full line', word: 'Next word', off: 'Mistakes only' },
-  skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' },
-  stop: 'Stop session',
-  settings: 'Settings',
-  kind: { type: 'Type', delete_code: 'Delete code', create_file: 'Create file', delete_file: 'Delete file' },
-  phase: {
-    idle: 'Ready, waiting for a plan',
-    preparing: 'Preparing the solution…',
-    finished: 'All steps finished. Nice work!',
-    stopped: 'Session stopped',
+/* All UI text in one place: English and Turkish locale tables. */
+const LOCALES = {
+  en: {
+    title: 'GHOST CODER',
+    settingsTitle: (v) => (v ? `SETTINGS · v${v}` : 'SETTINGS'),
+    back: 'Back',
+    tabs: { look: 'Look', agents: 'Agents', editor: 'Editor' },
+    themeSection: 'THEME',
+    themeNames: { oled: 'OLED black', cyberpunk: 'Cyberpunk', light: 'Light', voltage: 'Voltage', paper: 'Paper', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk', auto: 'Match editor' },
+    skySection: 'BACKGROUND SCENE',
+    skyNames: { auto: 'Theme default', none: 'None', oled: 'Night sky', cyberpunk: 'Cyberpunk', light: 'Daylight', voltage: 'Voltage', paper: 'Paper hills', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk' },
+    settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
+    close: 'Close',
+    details: 'Details',
+    stepOf: (i, n, kind) => `Step ${i} of ${n} · ${kind}`,
+    hint: { line: 'Hint: rest of the line', word: 'Hint: next word', off: 'Hint: off (mistakes only)' },
+    hintShort: { line: 'line', word: 'word', off: 'off' },
+    hintPick: { line: 'Full line', word: 'Next word', off: 'Mistakes only' },
+    skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' },
+    stop: 'Stop session',
+    settings: 'Settings',
+    kind: { type: 'Type', delete_code: 'Delete code', create_file: 'Create file', delete_file: 'Delete file' },
+    phase: {
+      idle: 'Ready, waiting for a plan',
+      preparing: 'Preparing the solution…',
+      finished: 'All steps finished. Nice work!',
+      stopped: 'Session stopped',
+    },
+    doneTitle: 'Plan complete',
+    doneTime: 'time',
+    doneWpm: 'wpm',
+    doneMistakes: 'mistakes',
+    doneSteps: 'typed',
+    deltaPrev: 'vs last run',
+    typeHelp: 'Type the code shown below into the editor.',
+    deleteHelp: 'Delete the code marked in red in the editor.',
+    createHelp: 'Create this empty file (missing folders are created when you type the full path):',
+    deleteFileHelp: 'Delete this file:',
+    wrongPlace: 'Something outside the marked code changed. Undo it with Ctrl+Z.',
+    backToEditor: 'Back to editor',
+    hideCode: 'Hide code',
+    showCode: 'Show code',
+    copyPath: 'Copy path',
+    reveal: 'Reveal in file tree',
+    doneCreated: 'Done, created',
+    doneDeleted: 'Done, deleted',
+    allSteps: (n) => `ALL STEPS · ${n}`,
+    stepPreviewHint: 'Click a step to preview',
+    ctrlEnter: 'Ctrl+Enter',
+    taskPlaceholder: 'What do you want to do?',
+    taskPlaceholderAgent: 'Ask your agent, or type a task…',
+    composerAgentMeta: 'Agent MCP ready · Ctrl+Enter',
+    composerApiMeta: 'API key mode · Ctrl+Enter',
+    generate: 'Generate plan',
+    generateShort: 'Plan',
+    cancel: 'Cancel',
+    languageSection: 'LANGUAGE',
+    languageNames: { en: 'English', tr: 'Türkçe' },
+    editorSection: 'EDITOR',
+    conflicting: 'Turn off IntelliSense, inline suggestions and auto brackets while a session runs',
+    openOnStartup: 'Open Ghost Coder when the editor starts',
+    alwaysOnTop: 'Keep the widget above other apps',
+    recallMode: 'Recall mode: hints fade each time you start a recent plan again',
+    saveAfterEveryLine: 'Save the file after every correctly typed line',
+    why: 'Why this step?',
+    model: 'Model',
+    modelNeedsKey: 'Add your API key to choose',
+    modelsLoading: 'Loading…',
+    modelsFailed: (m) => `Couldn't load: ${m}`,
+    modelUnavailable: 'unavailable',
+    keyHelp: 'The key is for Generate plan and works with Claude. Using Codex, Gemini or Antigravity? Connect it under Agents and ask it from its terminal, no key needed.',
+    modelHelp: 'Agents like Claude Code keep using their own model.',
+    effortAuto: 'Automatic effort',
+    effortNames: { low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Max effort' },
+    whyMore: 'More',
+    whyLess: 'Less',
+    recallRun: (n) => `Recall · run ${n}`,
+    apiKey: 'ANTHROPIC API KEY',
+    keySet: 'set',
+    keyNotSet: 'not set',
+    save: 'Save',
+    keyPlaceholder: 'sk-ant-…',
+    mcpOff: 'MCP Off',
+    mcpConnected: 'MCP Connected',
+    mcp: (e) => `MCP · ${e}`,
+    dismiss: 'Dismiss',
+    resetAndRetry: 'Reset files & retry',
+    affectedFiles: (files) => `Affected: ${files.join(', ')}`,
+    ghost: 'Ghost',
+    ghostSection: 'GHOST\'S SKIN',
+    yours: 'yours',
+    yourOwn: 'Your own…',
+    yourOwnHint: 'Open the skins folder: drop a .txt there (see README.md)',
+    skinError: (e) => `This skin can't be used: ${e}`,
+    today: 'TODAY',
+    todayShort: 'Today',
+    week: '7 DAYS',
+    weekShort: '7d',
+    chars: 'chars',
+    accShort: 'acc',
+    sessionsShort: 'sessions',
+    nothingTyped: 'nothing typed yet',
+    activeSub: (dur) => `${dur} active`,
+    statsSub: (t) => (t.accuracy == null ? 'nothing typed yet' : `${t.accuracy}% accuracy · ${fmtDuration(t.activeSeconds)} active`),
+    streak: (n) => (n ? `${n}-day streak` : 'No streak yet'),
+    weekFoot: (w) => `${fmtNum(w.lines)} line${w.lines === 1 ? '' : 's'} · ${fmtNum(w.sessions)} session${w.sessions === 1 ? '' : 's'}`,
+    agentsSection: 'AGENTS',
+    agentsHelp: 'Lets the agent hand its plans to Ghost Coder. Restart the agent after a change.',
+    historySection: 'RECENT PLANS',
+    again: 'Again',
+    againHelp: 'Start this plan again from the first step (undo its changes first, e.g. with git)',
+    historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} steps`, p.runs > 1 ? `${p.runs} runs` : '', when].filter(Boolean).join(' · ')}`,
+    usageSection: 'PLAN LIMITS',
+    usageWindow: { session: 'Session', week: 'Week' },
+    usageResets: (when) => `resets ${when}`,
+    usageUnavailable: 'no limits to show',
+    usageWarning: (name, win, used, when) => `${name}: ${win === 'session' ? 'session' : 'weekly'} limit ${used}% used${when ? ` · resets ${when}` : ''}.`,
+    usageIdle: (names) => `No use yet: ${names.join(', ')}`,
+    agentState: { connected: 'Connected', off: 'Not connected', different: 'Has another ghost-coder server', missing: 'Not found' },
+    connect: 'Connect',
+    disconnect: 'Disconnect',
+    replace: 'Replace',
+    working: 'Working…',
+    connectedTo: (a) => `Connected: ${a}`,
+    planBy: (a) => `Plan by ${a}`,
+    hintBadge: (m) => `hint · ${m}`,
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    agentNames: {
+      mcp: 'your agent',
+      'claude-code': 'Claude Code',
+      'codex-mcp-client': 'Codex',
+      'gemini-cli-mcp-client': 'Gemini CLI',
+    },
   },
-  doneTitle: 'Plan complete',
-  doneTime: 'time',
-  doneWpm: 'wpm',
-  doneMistakes: 'mistakes',
-  doneSteps: 'typed',
-  typeHelp: 'Type the code shown below into the editor.',
-  deleteHelp: 'Delete the code marked in red in the editor.',
-  createHelp: 'Create this empty file (missing folders are created when you type the full path):',
-  deleteFileHelp: 'Delete this file:',
-  wrongPlace: 'Something outside the marked code changed. Undo it with Ctrl+Z.',
-  backToEditor: 'Back to editor',
-  hideCode: 'Hide code',
-  showCode: 'Show code',
-  copyPath: 'Copy path',
-  reveal: 'Reveal in file tree',
-  doneCreated: 'Done, created',
-  doneDeleted: 'Done, deleted',
-  allSteps: (n) => `ALL STEPS · ${n}`,
-  ctrlEnter: 'Ctrl+Enter',
-  taskPlaceholder: 'What do you want to do?',
-  taskPlaceholderAgent: 'Ask your agent, or type a task…',
-  generate: 'Generate plan',
-  generateShort: 'Plan',
-  cancel: 'Cancel',
-  editorSection: 'EDITOR',
-  conflicting: 'Turn off IntelliSense, inline suggestions and auto brackets while a session runs',
-  openOnStartup: 'Open Ghost Coder when the editor starts',
-  alwaysOnTop: 'Keep the widget above other apps',
-  recallMode: 'Recall mode: hints fade each time you start a recent plan again',
-  saveAfterEveryLine: 'Save the file after every correctly typed line',
-  why: 'Why this step?',
-  model: 'Model',
-  modelNeedsKey: 'Add your API key to choose',
-  modelsLoading: 'Loading…',
-  modelsFailed: (m) => `Couldn't load: ${m}`,
-  keyHelp: 'The key is for Generate plan and works with Claude. Using Codex, Gemini or Antigravity? Connect it under Agents and ask it from its terminal, no key needed.',
-  modelHelp: 'Agents like Claude Code keep using their own model.',
-  effortAuto: 'Automatic effort',
-  effortNames: { low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Max effort' },
-  whyMore: 'More',
-  whyLess: 'Less',
-  recallRun: (n) => `Recall · run ${n}`,
-  apiKey: 'ANTHROPIC API KEY',
-  keySet: 'set',
-  keyNotSet: 'not set',
-  save: 'Save',
-  keyPlaceholder: 'sk-ant-…',
-  mcpOff: 'MCP Off',
-  mcpConnected: 'MCP Connected',
-  mcp: (e) => `MCP · ${e}`,
-  dismiss: 'Dismiss',
-  ghost: 'Ghost',
-  ghostSection: 'GHOST\'S SKIN',
-  yours: 'yours',
-  yourOwn: 'Your own…',
-  yourOwnHint: 'Open the skins folder: drop a .txt there (see README.md)',
-  skinError: (e) => `This skin can't be used: ${e}`,
-  today: 'TODAY',
-  week: '7 DAYS',
-  chars: 'chars',
-  statsSub: (t) => (t.accuracy == null ? 'nothing typed yet' : `${t.accuracy}% accuracy · ${fmtDuration(t.activeSeconds)} active`),
-  streak: (n) => (n ? `${n}-day streak` : 'No streak yet'),
-  weekFoot: (w) => `${fmtNum(w.lines)} line${w.lines === 1 ? '' : 's'} · ${fmtNum(w.sessions)} session${w.sessions === 1 ? '' : 's'}`,
-  agentsSection: 'AGENTS',
-  agentsHelp: 'Lets the agent hand its plans to Ghost Coder. Restart the agent after a change.',
-  historySection: 'RECENT PLANS',
-  again: 'Again',
-  againHelp: 'Start this plan again from the first step (undo its changes first, e.g. with git)',
-  historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} steps`, p.runs > 1 ? `${p.runs} runs` : '', when].filter(Boolean).join(' · ')}`,
-  usageSection: 'PLAN LIMITS',
-  usageWindow: { session: 'Session', week: 'Week' },
-  usageResets: (when) => `resets ${when}`,
-  usageUnavailable: 'no limits to show',
-  usageWarning: (name, win, used, when) => `${name}: ${win === 'session' ? 'session' : 'weekly'} limit ${used}% used${when ? ` · resets ${when}` : ''}.`,
-  usageIdle: (names) => `No use yet: ${names.join(', ')}`, // model groups at 0 % share one line
-  agentState: { connected: 'Connected', off: 'Not connected', different: 'Has another ghost-coder server', missing: 'Not found' },
-  connect: 'Connect',
-  disconnect: 'Disconnect',
-  replace: 'Replace',
-  working: 'Working…',
-  connectedTo: (a) => `Connected: ${a}`,
-  planBy: (a) => `Plan by ${a}`,
-  // MCP clientInfo names → display names ("mcp": an agent that did not name itself). Others are shown as sent.
-  agentNames: {
-    mcp: 'your agent',
-    'claude-code': 'Claude Code',
-    'codex-mcp-client': 'Codex',
-    'gemini-cli-mcp-client': 'Gemini CLI',
+  tr: {
+    title: 'GHOST CODER',
+    settingsTitle: (v) => (v ? `AYARLAR · v${v}` : 'AYARLAR'),
+    back: 'Geri',
+    tabs: { look: 'Görünüm', agents: 'Ajanlar', editor: 'Editör' },
+    themeSection: 'TEMA',
+    themeNames: { oled: 'OLED siyah', cyberpunk: 'Cyberpunk', light: 'Açık', voltage: 'Voltage', paper: 'Kağıt', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi masa', auto: 'Editöre uyumlu' },
+    skySection: 'ARKA PLAN SAHNESİ',
+    skyNames: { auto: 'Tema varsayılanı', none: 'Yok', oled: 'Gece gökyüzü', cyberpunk: 'Cyberpunk', light: 'Gündüz', voltage: 'Voltage', paper: 'Kağıt tepeler', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi masa' },
+    settingsFoot: 'Kendi kostümlerin ~/.ghost-coder/skins klasöründe durur',
+    close: 'Kapat',
+    details: 'Detaylar',
+    stepOf: (i, n, kind) => `Adım ${i}/${n} · ${kind}`,
+    hint: { line: 'İpucu: satırın devamı', word: 'İpucu: sonraki kelime', off: 'İpucu: kapalı (sadece hatalar)' },
+    hintShort: { line: 'satır', word: 'kelime', off: 'kapalı' },
+    hintPick: { line: 'Tam satır', word: 'Sonraki kelime', off: 'Sadece hatalar' },
+    skip: { type: 'Bu adımı benim yerime yaz', delete_code: 'Benim yerime sil', create_file: 'Benim yerime oluştur', delete_file: 'Silmeden atla' },
+    stop: 'Oturumu durdur',
+    settings: 'Ayarlar',
+    kind: { type: 'Yaz', delete_code: 'Kod sil', create_file: 'Dosya oluştur', delete_file: 'Dosya sil' },
+    phase: {
+      idle: 'Hazır, plan bekleniyor',
+      preparing: 'Çözüm hazırlanıyor…',
+      finished: 'Tüm adımlar tamamlandı. Eline sağlık!',
+      stopped: 'Oturum durduruldu',
+    },
+    doneTitle: 'Plan tamamlandı',
+    doneTime: 'süre',
+    doneWpm: 'wpm',
+    doneMistakes: 'hata',
+    doneSteps: 'yazılan',
+    deltaPrev: 'önceki denemeye göre',
+    typeHelp: 'Aşağıdaki kodu editöre yaz.',
+    deleteHelp: 'Editörde kırmızıyla işaretlenen kodu sil.',
+    createHelp: 'Bu boş dosyayı oluştur (tam yolu yazdığında eksik klasörler de oluşur):',
+    deleteFileHelp: 'Bu dosyayı sil:',
+    wrongPlace: 'İşaretli alanın dışında bir değişiklik oldu. Ctrl+Z ile geri al.',
+    backToEditor: 'Editöre dön',
+    hideCode: 'Kodu gizle',
+    showCode: 'Kodu göster',
+    copyPath: 'Yolu kopyala',
+    reveal: 'Dosya ağacında göster',
+    doneCreated: 'Oluşturdum',
+    doneDeleted: 'Sildim',
+    allSteps: (n) => `TÜM ADIMLAR · ${n}`,
+    stepPreviewHint: 'Önizlemek için adıma tıkla',
+    ctrlEnter: 'Ctrl+Enter',
+    taskPlaceholder: 'Ne yapmak istiyorsun?',
+    taskPlaceholderAgent: 'Ajanına sor veya bir görev yaz…',
+    composerAgentMeta: 'Ajan MCP hazır · Ctrl+Enter',
+    composerApiMeta: 'API anahtarı modu · Ctrl+Enter',
+    generate: 'Plan oluştur',
+    generateShort: 'Plan',
+    cancel: 'İptal',
+    languageSection: 'DİL',
+    languageNames: { en: 'English', tr: 'Türkçe' },
+    editorSection: 'EDİTÖR',
+    conflicting: 'Oturum sırasında IntelliSense, satır içi öneriler ve otomatik parantezi kapat',
+    openOnStartup: 'Editör açıldığında Ghost Coder\'ı aç',
+    alwaysOnTop: 'Pencereyi diğer uygulamaların üstünde tut',
+    recallMode: 'Hatırlama modu: eski bir planı tekrar açtıkça ipuçları azalır',
+    saveAfterEveryLine: 'Doğru yazılan her satırdan sonra dosyayı kaydet',
+    why: 'Neden bu adım?',
+    model: 'Model',
+    modelNeedsKey: 'Seçmek için API anahtarını ekle',
+    modelsLoading: 'Yükleniyor…',
+    modelsFailed: (m) => `Yüklenemedi: ${m}`,
+    modelUnavailable: 'kullanılamıyor',
+    keyHelp: 'Anahtar sadece Plan oluştur (Claude) içindir. Codex, Gemini veya Antigravity kullanıyorsan Ajanlar sekmesinden bağla; anahtar gerekmez.',
+    modelHelp: 'Claude Code gibi ajanlar kendi modellerini kullanmaya devam eder.',
+    effortAuto: 'Otomatik efor',
+    effortNames: { low: 'Düşük efor', medium: 'Orta efor', high: 'Yüksek efor', xhigh: 'Çok yüksek efor', max: 'Maksimum efor' },
+    whyMore: 'Daha fazla',
+    whyLess: 'Daha az',
+    recallRun: (n) => `Hatırlama · ${n}. deneme`,
+    apiKey: 'ANTHROPIC API ANAHTARI',
+    keySet: 'kayıtlı',
+    keyNotSet: 'yok',
+    save: 'Kaydet',
+    keyPlaceholder: 'sk-ant-…',
+    mcpOff: 'MCP Kapalı',
+    mcpConnected: 'MCP Bağlı',
+    mcp: (e) => `MCP · ${e}`,
+    dismiss: 'Kapat',
+    resetAndRetry: 'Dosyaları sıfırla ve dene',
+    affectedFiles: (files) => `Etkilenen: ${files.join(', ')}`,
+    ghost: 'Hayalet',
+    ghostSection: 'HAYALET KOSTÜMÜ',
+    yours: 'senin',
+    yourOwn: 'Kendi kostümün…',
+    yourOwnHint: 'Kostüm klasörünü aç: içine .txt dosyası bırak (README.md)',
+    skinError: (e) => `Bu kostüm kullanılamıyor: ${e}`,
+    today: 'BUGÜN',
+    todayShort: 'Bugün',
+    week: '7 GÜN',
+    weekShort: '7g',
+    chars: 'karakter',
+    accShort: 'doğruluk',
+    sessionsShort: 'oturum',
+    nothingTyped: 'henüz yazılan yok',
+    activeSub: (dur) => `${dur} aktif`,
+    statsSub: (t) => (t.accuracy == null ? 'henüz yazılan yok' : `%${t.accuracy} doğruluk · ${fmtDuration(t.activeSeconds)} aktif`),
+    streak: (n) => (n ? `${n} günlük seri` : 'Henüz seri yok'),
+    weekFoot: (w) => `${fmtNum(w.lines)} satır · ${fmtNum(w.sessions)} oturum`,
+    agentsSection: 'AJANLAR',
+    agentsHelp: 'Ajanın planlarını Ghost Coder\'a aktarmasını sağlar. Değişiklikten sonra ajanı yeniden başlat.',
+    historySection: 'SON PLANLAR',
+    again: 'Tekrar',
+    againHelp: 'Bu planı ilk adımdan tekrar başlat (önce değişiklikleri git ile geri al)',
+    historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} adım`, p.runs > 1 ? `${p.runs} deneme` : '', when].filter(Boolean).join(' · ')}`,
+    usageSection: 'PLAN LİMİTLERİ',
+    usageWindow: { session: 'Oturum', week: 'Haftalık' },
+    usageResets: (when) => `yenilenme ${when}`,
+    usageUnavailable: 'gösterilecek limit yok',
+    usageWarning: (name, win, used, when) => `${name}: ${win === 'session' ? 'oturum' : 'haftalık'} limitinin %${used} kadarı doldu${when ? ` · yenilenme ${when}` : ''}.`,
+    usageIdle: (names) => `Henüz kullanım yok: ${names.join(', ')}`,
+    agentState: { connected: 'Bağlı', off: 'Bağlı değil', different: 'Başka bir ghost-coder sunucusu var', missing: 'Bulunamadı' },
+    connect: 'Bağla',
+    disconnect: 'Bağlantıyı kes',
+    replace: 'Değiştir',
+    working: 'İşleniyor…',
+    connectedTo: (a) => `Bağlı: ${a}`,
+    planBy: (a) => `Plan: ${a}`,
+    hintBadge: (m) => `ipucu · ${m}`,
+    months: ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'],
+    agentNames: {
+      mcp: 'ajanın',
+      'claude-code': 'Claude Code',
+      'codex-mcp-client': 'Codex',
+      'gemini-cli-mcp-client': 'Gemini CLI',
+    },
   },
 };
+let lang = 'en';
+let STRINGS = LOCALES.en;
 
 const ICONS = {
   skip: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5l8 5.5-8 5.5z" stroke-linejoin="round"/><path d="M13.5 2.5v11"/></svg>',
@@ -156,9 +308,14 @@ let modelsAsked = false;
 let modelSig = '';
 let state = { phase: 'idle', steps: [], stepIdx: 0, ghostMode: 'line', progress: 0, error: false, wrongPlace: false };
 // detailsOpen: null until the user toggles it (then open by default only in a docked view, where there is room).
-const ui = Object.assign({ settingsOpen: false, hideCode: false, detailsOpen: null, task: '' }, host.getState());
+const ui = Object.assign({ settingsOpen: false, hideCode: false, detailsOpen: null, task: '', previewStep: null }, host.getState());
 ui.settingsOpen = false; // a (re)opened panel always starts on the main view
+ui.previewStep = null;
+lang = ui.lang === 'tr' ? 'tr' : 'en';
+STRINGS = LOCALES[lang];
 let errorMessage = null;
+let errorDetails = [];
+let errorReplayFix = null;
 let usageNotice = null; // a plan limit nearly reached (yellow banner below an error)
 const USAGE_WARN_AT = 90; // % of a window
 let stats = null; // last "stats" message; the section stays hidden until one arrives
@@ -314,46 +471,53 @@ root.innerHTML = `
   <div id="settingsView" hidden>
     <div class="header side-head" id="sideHead">
       <span class="title" id="sideTitle"></span>
-      <div class="icons"><button class="icon" data-a="settings" title="${esc(STRINGS.close)}">${ICONS.close}</button></div>
+      <div class="icons"><button class="icon" data-a="settings" id="btnSideClose" title="${esc(STRINGS.close)}">${ICONS.close}</button></div>
     </div>
     <div class="tabs">
       ${['look', 'agents', 'editor'].map((t) => `<button class="tab" data-a="tab" data-tab="${t}" id="tab-${t}">${esc(STRINGS.tabs[t])}</button>`).join('')}
     </div>
     <div class="settings-body" id="settingsBody">
       <div class="pane" id="pane-look">
-        <span class="label">${esc(STRINGS.themeSection)}</span>
+        <span class="label" id="lblTheme">${esc(STRINGS.themeSection)}</span>
         <div class="chips" id="themes"></div>
-        <span class="label">${esc(STRINGS.skySection)}</span>
+        <span class="label" id="lblSky">${esc(STRINGS.skySection)}</span>
         <div class="chips" id="skies"></div>
-        <span class="label">${esc(STRINGS.ghostSection)}</span>
+        <span class="label" id="lblGhost">${esc(STRINGS.ghostSection)}</span>
         <div class="skins" id="skins"></div>
       </div>
       <div class="pane" id="pane-agents">
-        <span class="label">${esc(STRINGS.agentsSection)}</span>
+        <span class="label" id="lblAgents">${esc(STRINGS.agentsSection)}</span>
         <div class="agents" id="agents"></div>
-        <div class="agents-help">${esc(STRINGS.agentsHelp)}</div>
+        <div class="agents-help" id="lblAgentsHelp">${esc(STRINGS.agentsHelp)}</div>
       </div>
       <div class="pane" id="pane-editor">
-        <div class="row"><span class="label">${esc(STRINGS.apiKey)}</span><span class="dim" id="keyState" style="font-size:9px"></span></div>
+        <span class="label" id="lblLang">${esc(STRINGS.languageSection)}</span>
+        <div class="pickrow" id="langRow">
+          <select id="selLang">
+            <option value="en"${lang === 'en' ? ' selected' : ''}>${esc(STRINGS.languageNames.en)}</option>
+            <option value="tr"${lang === 'tr' ? ' selected' : ''}>${esc(STRINGS.languageNames.tr)}</option>
+          </select>
+        </div>
+        <div class="row"><span class="label" id="lblApiKey">${esc(STRINGS.apiKey)}</span><span class="dim" id="keyState" style="font-size:9px"></span></div>
         <div class="keyrow">
           <input type="password" id="apiKey" placeholder="${esc(STRINGS.keyPlaceholder)}" autocomplete="off" spellcheck="false">
-          <button class="link" data-a="saveKey">${esc(STRINGS.save)}</button>
+          <button class="link" data-a="saveKey" id="btnSaveKey">${esc(STRINGS.save)}</button>
         </div>
-        <div class="agents-help">${esc(STRINGS.keyHelp)}</div>
+        <div class="agents-help" id="lblKeyHelp">${esc(STRINGS.keyHelp)}</div>
         <div id="modelBox" hidden>
-          <div class="row"><span class="label">${esc(STRINGS.model)}</span><span class="dim" id="modelState" style="font-size:9px"></span></div>
+          <div class="row"><span class="label" id="lblModel">${esc(STRINGS.model)}</span><span class="dim" id="modelState" style="font-size:9px"></span></div>
           <div class="pickrow"><select id="selModel"></select><select id="selEffort"></select></div>
-          <div class="agents-help">${esc(STRINGS.modelHelp)}</div>
+          <div class="agents-help" id="lblModelHelp">${esc(STRINGS.modelHelp)}</div>
         </div>
-        <span class="label">${esc(STRINGS.editorSection)}</span>
-        <label class="check"><input type="checkbox" id="chkConflicting"><span>${esc(STRINGS.conflicting)}</span></label>
-        <label class="check"><input type="checkbox" id="chkSaveAfterLine"><span>${esc(STRINGS.saveAfterEveryLine)}</span></label>
-        <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span>${esc(STRINGS.openOnStartup)}</span></label>
-        <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span>${esc(STRINGS.recallMode)}</span></label>
-        <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span>${esc(STRINGS.alwaysOnTop)}</span></label>
+        <span class="label" id="lblEditor">${esc(STRINGS.editorSection)}</span>
+        <label class="check"><input type="checkbox" id="chkConflicting"><span id="lblConflicting">${esc(STRINGS.conflicting)}</span></label>
+        <label class="check"><input type="checkbox" id="chkSaveAfterLine"><span id="lblSaveAfterLine">${esc(STRINGS.saveAfterEveryLine)}</span></label>
+        <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span id="lblStartup">${esc(STRINGS.openOnStartup)}</span></label>
+        <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span id="lblRecall">${esc(STRINGS.recallMode)}</span></label>
+        <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span id="lblOnTop">${esc(STRINGS.alwaysOnTop)}</span></label>
       </div>
     </div>
-    <div class="settings-foot">${esc(STRINGS.settingsFoot)}</div>
+    <div class="settings-foot" id="lblSettingsFoot">${esc(STRINGS.settingsFoot)}</div>
   </div>
   <div class="footer" id="footer"><span id="mcp" class="ellipsis"></span><span id="hintMode"></span></div>`;
 
@@ -482,6 +646,67 @@ let selectedSkin = 'classic';
 let cardGhosts = []; // the ghosts running in the open settings' cards
 let cardsShown = false;
 
+function applyLang(id) {
+  const next = id === 'tr' ? 'tr' : 'en';
+  if (lang === next && STRINGS === LOCALES[next]) return;
+  lang = next;
+  STRINGS = LOCALES[lang];
+  if (ui.lang !== lang) { ui.lang = lang; saveUi(); }
+  if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = lang;
+  const setText = (elId, text) => { const el = $(elId); if (el) el.textContent = text; };
+  const setTitle = (elId, text) => { const el = $(elId); if (el) el.title = text; };
+  setTitle('btnStop', STRINGS.stop);
+  setTitle('btnDetails', STRINGS.details);
+  setTitle('btnSettings', STRINGS.settings);
+  setTitle('btnBack', STRINGS.back);
+  setTitle('btnClose', STRINGS.close);
+  setTitle('btnSideClose', STRINGS.close);
+  setTitle('miniStats', STRINGS.details);
+  setTitle('btnGenerate', `${STRINGS.generate} (${STRINGS.ctrlEnter})`);
+  const genBtn = $('btnGenerate');
+  if (genBtn) {
+    genBtn.setAttribute('aria-label', STRINGS.generate);
+    const sp = genBtn.querySelector('span');
+    if (sp) sp.textContent = STRINGS.generateShort;
+  }
+  ghostCanvas.title = STRINGS.ghost;
+  for (const b of $('hintSeg').children) {
+    const m = b.dataset.mode;
+    b.textContent = STRINGS.hintPick[m] || m;
+    b.title = STRINGS.hint[m] || '';
+  }
+  for (const t of ['look', 'agents', 'editor']) setText(`tab-${t}`, STRINGS.tabs[t]);
+  setText('lblTheme', STRINGS.themeSection);
+  setText('lblSky', STRINGS.skySection);
+  setText('lblGhost', STRINGS.ghostSection);
+  setText('lblAgents', STRINGS.agentsSection);
+  setText('lblAgentsHelp', STRINGS.agentsHelp);
+  setText('lblLang', STRINGS.languageSection);
+  setText('lblApiKey', STRINGS.apiKey);
+  setText('btnSaveKey', STRINGS.save);
+  setText('lblKeyHelp', STRINGS.keyHelp);
+  setText('lblModel', STRINGS.model);
+  setText('lblModelHelp', STRINGS.modelHelp);
+  setText('lblEditor', STRINGS.editorSection);
+  setText('lblConflicting', STRINGS.conflicting);
+  setText('lblSaveAfterLine', STRINGS.saveAfterEveryLine);
+  setText('lblStartup', STRINGS.openOnStartup);
+  setText('lblRecall', STRINGS.recallMode);
+  setText('lblOnTop', STRINGS.alwaysOnTop);
+  setText('lblSettingsFoot', STRINGS.settingsFoot);
+  if ($('selLang')) $('selLang').value = lang;
+  modelSig = ''; // refresh localized effort/model labels
+  renderThemes();
+  renderSkies();
+  renderSkins(true);
+  renderAgents();
+  renderSession();
+  renderStats();
+  renderHistory();
+  renderUsage();
+  renderChrome();
+}
+
 function readSkins(m) {
   skinList = (Array.isArray(m.skins) ? m.skins : []).filter((s) => s && typeof s.id === 'string').map((s) => {
     if (typeof s.text !== 'string') return { id: s.id, user: !!s.user, error: String(s.error || 'unreadable') };
@@ -495,6 +720,7 @@ function readSkins(m) {
   applySkin();
   applySky(typeof m.sky === 'string' ? m.sky : 'auto');
   applyTheme(typeof m.theme === 'string' ? m.theme : DEFAULT_THEME);
+  if (m.lang === 'en' || m.lang === 'tr') applyLang(m.lang);
 }
 
 function applySkin() {
@@ -650,7 +876,7 @@ function currentWpm() {
   return Math.max(1, Math.min(300, val));
 }
 
-/** The card when a plan is done: the numbers, confetti once, and "Again" for the plan that was just finished. */
+/** The card when a plan is done: the numbers, recall deltas vs previous run, confetti once, and "Again". */
 function doneCard(s) {
   const r = s.result;
   const total = s.steps.length;
@@ -661,11 +887,38 @@ function doneCard(s) {
   celebrated = key;
   const streak = stats ? Math.max(0, Math.floor(stats.streak || 0)) : 0;
   const tile = (value, label) => `<div class="tile"><b>${esc(value)}</b><small>${esc(label)}</small></div>`;
-  const speedTile = wpm.finalWpm ? tile(wpm.finalWpm, STRINGS.doneWpm) : '';
+  const speed = (typeof r.wpm === 'number' && r.wpm > 0) ? r.wpm : wpm.finalWpm;
+  const speedTile = speed ? tile(speed, STRINGS.doneWpm) : '';
+
+  let deltasHtml = '';
+  if (r.prev && typeof r.prev === 'object') {
+    const pills = [];
+    if (speed && typeof r.prev.wpm === 'number' && r.prev.wpm > 0) {
+      const d = speed - r.prev.wpm;
+      const cls = d > 0 ? 'good' : d < 0 ? 'bad' : 'flat';
+      pills.push(`<span class="delta-pill ${cls}">${d > 0 ? '▲ +' : d < 0 ? '▼ ' : ''}${d} WPM</span>`);
+    }
+    if (typeof r.prev.errors === 'number') {
+      const d = r.errors - r.prev.errors;
+      const cls = d < 0 ? 'good' : d > 0 ? 'bad' : 'flat';
+      pills.push(`<span class="delta-pill ${cls}">${d < 0 ? '▼ ' : d > 0 ? '▲ +' : ''}${d} ${esc(STRINGS.doneMistakes)}</span>`);
+    }
+    if (typeof r.prev.secs === 'number') {
+      const d = r.secs - r.prev.secs;
+      const cls = d < 0 ? 'good' : d > 0 ? 'bad' : 'flat';
+      const label = d === 0 ? '0s' : `${d < 0 ? '▼ -' : '▲ +'}${fmtDuration(Math.abs(d))}`;
+      pills.push(`<span class="delta-pill ${cls}">${esc(label)}</span>`);
+    }
+    if (pills.length) {
+      deltasHtml = `<div class="done-deltas"><span class="delta-label">${esc(STRINGS.deltaPrev)}</span>${pills.join('')}</div>`;
+    }
+  }
+
   return '<div class="done-card">'
     + (burst ? CONFETTI.concat(CONFETTI, CONFETTI).map((c, i) => `<i class="confetti" style="--x:${(i * 37) % 100}%;--d:${(i % 6) * 0.12}s;--c:${c};--r:${(i * 53) % 360}deg"></i>`).join('') : '')
     + `<div class="done-title">${esc(STRINGS.doneTitle)}</div>`
     + `<div class="tiles">${tile(fmtDuration(r.secs), STRINGS.doneTime)}${speedTile}${tile(r.errors, STRINGS.doneMistakes)}${tile(`${total - (r.skipped || 0)}/${total}`, STRINGS.doneSteps)}</div>`
+    + deltasHtml
     + (streak ? `<div class="done-streak">${esc(STRINGS.streak(streak))}</div>` : '')
     + (again ? `<button class="link strong" data-a="replay" data-id="${esc(first.id)}" title="${esc(STRINGS.againHelp)}">${esc(STRINGS.again)}</button>` : '')
     + '</div>';
@@ -720,21 +973,47 @@ function renderSession() {
   renderChrome();
 }
 
-/* Details: every step of the plan, ticked off. */
+/* Details: every step of the plan, ticked off; clicking any step peeks at its explanation and code without changing active typing. */
+function stepPreviewHtml(st) {
+  const plain = st.kind === 'type' || st.kind === 'delete_code' ? dedent(st.code || '').text : (st.file || '');
+  const codeBlock = st.kind === 'type' || st.kind === 'delete_code'
+    ? `<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code${st.kind === 'delete_code' ? ' del' : ''}">${esc(plain)}</pre></div>`
+    : `<div class="code-body"><pre class="code">${esc(plain)}</pre></div>`;
+  return `<div class="step-preview">
+    ${st.explanation ? `<div class="preview-exp">${esc(st.explanation)}</div>` : ''}
+    <div class="code-card">${codeHeaderHtml(st)}${codeBlock}</div>
+  </div>`;
+}
+
 function renderStepList() {
   const s = state;
-  if (!s.steps.length || s.phase === 'idle') { $('stepList').innerHTML = ''; return; }
-  $('stepList').innerHTML = `<div class="row metric-head"><span class="label">${esc(STRINGS.allSteps(s.steps.length))}</span></div>`
+  if (!s.steps.length || s.phase === 'idle') { ui.previewStep = null; $('stepList').innerHTML = ''; return; }
+  const pIdx = typeof ui.previewStep === 'number' && ui.previewStep >= 0 && ui.previewStep < s.steps.length ? ui.previewStep : null;
+  $('stepList').innerHTML = `<div class="row metric-head"><span class="label">${esc(STRINGS.allSteps(s.steps.length))}</span><span class="dim" style="font-size:9px">${esc(STRINGS.stepPreviewHint)}</span></div>`
     + '<ol class="steps">' + s.steps.map((st, i) => {
       const isCur = i === s.stepIdx && s.phase === 'in_progress';
-      const cls = st.skipped ? 'done skipped' : st.done ? 'done' : isCur ? 'current' : '';
+      const isOpen = pIdx === i;
+      const cls = [st.skipped ? 'done skipped' : st.done ? 'done' : isCur ? 'current' : '', 'clickable', isOpen ? 'preview-open' : ''].filter(Boolean).join(' ');
       const mark = st.skipped ? '↷' : st.done ? '✓' : isCur ? '›' : '';
-      return `<li class="${cls}"><span class="n">${i + 1}.</span><span class="mark">${mark}</span>
-        <span class="grow ellipsis">${esc(st.title)}</span></li>`;
+      return `<li class="${cls}"><button class="step-btn" data-a="previewStep" data-idx="${i}" aria-expanded="${isOpen ? 'true' : 'false'}"><span class="n">${i + 1}.</span><span class="mark">${mark}</span>
+        <span class="grow ellipsis">${esc(st.title)}</span><span class="step-caret">${isOpen ? '▴' : '▾'}</span></button>${isOpen ? stepPreviewHtml(st) : ''}</li>`;
     }).join('') + '</ol>';
 }
 
-/* Details: Bento 2-column cards for TODAY / 7 DAYS + streak summary strip + collapsed mini pill strip. */
+function sparklineHtml(daily) {
+  if (!Array.isArray(daily) || !daily.length) return '';
+  const max = Math.max(1, ...daily.map((d) => Number(d && d.chars) || 0));
+  return '<div class="sparkline" aria-hidden="true">' + daily.map((d, idx) => {
+    const chars = Math.max(0, Math.floor(Number(d && d.chars) || 0));
+    const h = chars > 0 ? Math.max(18, Math.round((chars / max) * 100)) : 8;
+    const isToday = idx === daily.length - 1;
+    const acc = d && d.accuracy != null ? ` · ${d.accuracy}%` : '';
+    const tip = `${d && d.day ? d.day : ''}: ${fmtNum(chars)} ${STRINGS.chars}${acc}`;
+    return `<span class="spark-col" title="${esc(tip)}"><i class="spark-bar${chars === 0 ? ' zero' : ''}${isToday ? ' today' : ''}" style="height:${h}%"></i></span>`;
+  }).join('') + '</div>';
+}
+
+/* Details: Bento 2-column cards for TODAY / 7 DAYS (with 7-day sparkline) + streak strip + collapsed mini pill strip. */
 function renderStats() {
   const el = $('stats');
   const mini = $('miniStats');
@@ -744,29 +1023,30 @@ function renderStats() {
     renderChrome();
     return;
   }
-  const card = (label, t, color) => {
+  const card = (label, t, color, extra = '') => {
     const acc = t.accuracy == null ? null : Math.max(0, Math.min(100, Number(t.accuracy) || 0));
-    const sub = acc == null ? 'nothing typed yet' : `${fmtDuration(t.activeSeconds)} active`;
+    const sub = acc == null ? STRINGS.nothingTyped : STRINGS.activeSub(fmtDuration(t.activeSeconds));
     return `<div class="stat-card">
       <div class="stat-top"><span class="label">${esc(label)}</span>
         <span class="stat-acc${acc != null ? ` ${color}` : ''}">${acc != null ? `${acc}%` : '—'}</span></div>
       <div class="stat-big">${esc(fmtNum(t.chars))}<small>${esc(STRINGS.chars)}</small></div>
-      <div class="thin"><div class="${color}" style="width:${acc || 0}%"></div></div>
+      ${extra || `<div class="thin"><div class="${color}" style="width:${acc || 0}%"></div></div>`}
       <div class="stat-sub" title="${esc(sub)}">${esc(sub)}</div>
     </div>`;
   };
   const n = Math.max(0, Math.floor(stats.streak || 0));
-  el.innerHTML = `<div class="stats-grid">${card(STRINGS.today, stats.today, 'blue')}${card(STRINGS.week, stats.week, 'violet')}</div>`
+  const spark = sparklineHtml(stats.daily);
+  el.innerHTML = `<div class="stats-grid">${card(STRINGS.today, stats.today, 'blue')}${card(STRINGS.week, stats.week, 'violet', spark)}</div>`
     + `<div class="stats-strip"><span class="streak-pill${n ? ' on' : ''}">${n ? '🔥 ' : ''}${esc(STRINGS.streak(n))}</span>`
     + `<span>${esc(STRINGS.weekFoot(stats.week))}</span></div>`;
 
   // Collapsed mini summary strip: shows today's activity if any, otherwise 7-day summary.
-  const src = stats.today.chars > 0 ? { tag: 'Today', t: stats.today } : { tag: '7d', t: stats.week };
+  const src = stats.today.chars > 0 ? { tag: STRINGS.todayShort, t: stats.today } : { tag: STRINGS.weekShort, t: stats.week };
   const pills = [];
   if (src.t.chars > 0) pills.push(`<span class="mini-pill">${esc(src.tag)} <b>${esc(fmtNum(src.t.chars))}</b> ${esc(STRINGS.chars)}</span>`);
-  if (src.t.accuracy != null) pills.push(`<span class="mini-pill acc"><b>${esc(String(src.t.accuracy))}%</b> acc</span>`);
+  if (src.t.accuracy != null) pills.push(`<span class="mini-pill acc"><b>${esc(String(src.t.accuracy))}%</b> ${esc(STRINGS.accShort)}</span>`);
   if (n > 0) pills.push(`<span class="mini-pill streak">🔥 <b>${n}d</b></span>`);
-  else if (stats.week.sessions > 0) pills.push(`<span class="mini-pill"><b>${esc(fmtNum(stats.week.sessions))}</b> sessions</span>`);
+  else if (stats.week.sessions > 0) pills.push(`<span class="mini-pill"><b>${esc(fmtNum(stats.week.sessions))}</b> ${esc(STRINGS.sessionsShort)}</span>`);
   mini.innerHTML = pills.join('');
   renderChrome();
 }
@@ -866,12 +1146,13 @@ function warnUsage() {
   renderChrome();
 }
 
-/* A reset time from the epoch, written like Claude Code writes its own ("6:10pm", "Oct 27, 8pm"): the UI is English. */
+/* A reset time from the epoch, localized month name ("6:10pm", "Oct 27, 8pm"). */
 function fmtReset(ms) {
   const d = new Date(ms);
   const h = d.getHours() % 12 || 12;
   const time = `${h}${d.getMinutes() ? `:${String(d.getMinutes()).padStart(2, '0')}` : ''}${d.getHours() < 12 ? 'am' : 'pm'}`;
-  const day = `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${d.getDate()}`;
+  const months = STRINGS.months || LOCALES.en.months;
+  const day = `${months[d.getMonth()]} ${d.getDate()}`;
   return d.toDateString() === new Date().toDateString() ? time : `${day}, ${time}`;
 }
 
@@ -917,12 +1198,21 @@ function renderModels() {
   if (!has) return;
   if (!hostInfo.hasApiKey) { modelsAsked = false; modelList = null; modelsError = ''; }
   else if (!modelsAsked) { modelsAsked = true; host.post({ type: 'listModels' }); }
-  const cur = hostInfo.model;
+  let cur = hostInfo.model;
   const eff = hostInfo.effort || '';
   const list = modelList || [];
-  const models = list.some((x) => x.id === cur) ? list : [{ id: cur, name: cur, efforts: [] }].concat(list);
+  // If the default (or empty) model is not available on this API key, automatically fall back to the newest available Sonnet (or first model).
+  if (list.length > 0 && !list.some((x) => x.id === cur) && (!cur || cur === 'claude-sonnet-5-5')) {
+    const pick = list.find((x) => /sonnet/i.test(x.id)) || list[0];
+    cur = pick.id;
+    hostInfo = Object.assign({}, hostInfo, { model: cur });
+    host.post({ type: 'setModel', id: cur });
+  }
+  const hasCur = list.some((x) => x.id === cur);
+  const missingLabel = list.length > 0 && cur ? `${cur} (${STRINGS.modelUnavailable})` : cur;
+  const models = hasCur ? list : (cur ? [{ id: cur, name: missingLabel, efforts: [] }].concat(list) : list);
   const levels = (models.find((x) => x.id === cur) || {}).efforts || [];
-  const sig = JSON.stringify([cur, eff, models, !!hostInfo.hasApiKey, modelsError, modelList === null]);
+  const sig = JSON.stringify([cur, eff, models, !!hostInfo.hasApiKey, modelsError, modelList === null, lang]);
   if (sig === modelSig) return; // an open drop-down stays open while other messages arrive
   modelSig = sig;
   $('selModel').innerHTML = models.map((x) => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -994,7 +1284,7 @@ function renderChrome() {
   $('task').placeholder = quietComposer ? STRINGS.taskPlaceholderAgent : STRINGS.taskPlaceholder;
   const metaText = hostInfo.hasApiKey && hostInfo.model
     ? hostInfo.model
-    : quietComposer ? 'Agent MCP ready · Ctrl+Enter' : 'API key mode · Ctrl+Enter';
+    : quietComposer ? STRINGS.composerAgentMeta : STRINGS.composerApiMeta;
   $('composerMeta').textContent = metaText;
 
   $('chkConflicting').checked = !!hostInfo.disableConflicting;
@@ -1012,15 +1302,27 @@ function renderChrome() {
     ? `<span class="mcp-pill on" title="${esc(STRINGS.mcp(hostInfo.mcp))}"><i class="mcp-dot"></i>${esc(STRINGS.mcpConnected)}</span>`
     : `<span class="mcp-pill off" title="${esc(STRINGS.mcpOff)}"><i class="mcp-dot"></i>${esc(STRINGS.mcpOff)}</span>`;
   $('hintMode').innerHTML = active
-    ? `<span class="hint-pill">hint · ${esc(STRINGS.hintShort[s.ghostMode] || '')}</span>`
+    ? `<span class="hint-pill">${esc(STRINGS.hintBadge(STRINGS.hintShort[s.ghostMode] || ''))}</span>`
     : taskVisible && !page
       ? '<span class="kbd-group"><kbd class="kbd">Ctrl</kbd><span class="kbd-plus">+</span><kbd class="kbd">Enter</kbd></span>'
       : '';
 
   const notice = errorMessage || usageNotice;
-  $('banner').innerHTML = notice
-    ? `<div class="banner${errorMessage ? '' : ' notice'}"><span class="grow">${esc(notice)}</span><button class="link" data-a="dismiss">${esc(STRINGS.dismiss)}</button></div>`
-    : '';
+  if (!notice) {
+    $('banner').innerHTML = '';
+  } else if (errorMessage) {
+    const extraDetails = errorDetails.length > 1
+      ? `<ul class="banner-details">${errorDetails.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`
+      : '';
+    const fix = errorReplayFix && errorReplayFix.canGitReset && errorReplayFix.id;
+    const files = fix && Array.isArray(errorReplayFix.files) ? errorReplayFix.files : [];
+    const fixHtml = fix
+      ? `<div class="banner-actions"><button class="banner-btn" data-a="replayReset" data-id="${esc(errorReplayFix.id)}" title="${esc(files.length ? STRINGS.affectedFiles(files) : '')}">${esc(STRINGS.resetAndRetry)}</button>${files.length ? `<span class="banner-files ellipsis" title="${esc(files.join(', '))}">${esc(STRINGS.affectedFiles(files))}</span>` : ''}</div>`
+      : '';
+    $('banner').innerHTML = `<div class="banner"><div class="grow"><div>${esc(notice)}</div>${extraDetails}${fixHtml}</div><button class="link" data-a="dismiss">${esc(STRINGS.dismiss)}</button></div>`;
+  } else {
+    $('banner').innerHTML = `<div class="banner notice"><span class="grow">${esc(notice)}</span><button class="link" data-a="dismiss">${esc(STRINGS.dismiss)}</button></div>`;
+  }
   reportHeight();
 }
 
@@ -1122,7 +1424,7 @@ document.addEventListener('click', (e) => {
       renderChrome();
       return;
     }
-    case 'dismiss': if (errorMessage) errorMessage = null; else usageNotice = null; renderChrome(); return;
+    case 'dismiss': if (errorMessage) { errorMessage = null; errorDetails = []; errorReplayFix = null; } else usageNotice = null; renderChrome(); return;
     case 'generate': generate(); return;
     case 'ghostMode':
       host.post({ type: 'setGhostMode', mode: el.dataset.mode });
@@ -1148,6 +1450,17 @@ document.addEventListener('click', (e) => {
     case 'replay':
       host.post({ type: 'replay', id: el.dataset.id });
       return;
+    case 'replayReset':
+      host.post({ type: 'replayReset', id: el.dataset.id });
+      return;
+    case 'previewStep': {
+      const idx = Number(el.dataset.idx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= state.steps.length) return;
+      ui.previewStep = ui.previewStep === idx ? null : idx;
+      renderStepList();
+      reportHeight();
+      return;
+    }
     case 'connectAgent':
     case 'disconnectAgent':
       host.post({ type: a, id: el.dataset.id });
@@ -1164,6 +1477,11 @@ document.addEventListener('click', (e) => {
   }
 });
 
+$('selLang').addEventListener('change', (e) => {
+  const next = e.target.value === 'tr' ? 'tr' : 'en';
+  applyLang(next);
+  host.post({ type: 'setLang', id: next });
+});
 $('chkConflicting').addEventListener('change', (e) => host.post({ type: 'setDisableConflicting', value: e.target.checked }));
 $('chkSaveAfterLine').addEventListener('change', (e) => host.post({ type: 'setSaveAfterEveryLine', value: e.target.checked }));
 $('selModel').addEventListener('change', (e) => {
@@ -1232,15 +1550,19 @@ host.listen((m) => {
       modelsError = typeof m.error === 'string' ? m.error : '';
       renderChrome();
       break;
-    case 'state':
+    case 'state': {
+      const prevStep = state.stepIdx;
+      const prevPhase = state.phase;
       state = Object.assign({ steps: [], stepIdx: 0, ghostMode: 'line', progress: 0, error: false, wrongPlace: false }, m);
       if (!Array.isArray(state.steps)) state.steps = [];
-      if (state.phase === 'in_progress') errorMessage = null;
+      if (state.phase === 'in_progress') { errorMessage = null; errorDetails = []; errorReplayFix = null; }
+      if (state.stepIdx !== prevStep || state.phase !== prevPhase) ui.previewStep = null;
       updateWpm(state);
       if (ghost) ghost.observe(state);
       renderSession();
       if (historyMsg) renderHistory(); // Again is off during a session
       break;
+    }
     case 'stats':
       stats = m;
       renderStats();
@@ -1269,6 +1591,14 @@ host.listen((m) => {
       break;
     case 'error':
       errorMessage = String(m.message || '');
+      errorDetails = Array.isArray(m.details) ? m.details.map((d) => String(d || '')).filter(Boolean).slice(0, 4) : [];
+      errorReplayFix = m.replayFix && typeof m.replayFix === 'object' && typeof m.replayFix.id === 'string'
+        ? {
+          id: m.replayFix.id,
+          canGitReset: !!m.replayFix.canGitReset,
+          files: Array.isArray(m.replayFix.files) ? m.replayFix.files.map(String) : [],
+        }
+        : null;
       renderChrome();
       break;
     case 'focusTask':

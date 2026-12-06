@@ -69,7 +69,7 @@ is disabled). Both editors build the list from `GET /v1/models` the same way (`s
   "progress": 12,                   // current "type" step: characters of `code` already typed correctly
   "error": false,                   // current "type" step: the last typed character is wrong
   "wrongPlace": false,              // current "delete_code" step: something outside the marked code changed
-  "result": { "secs": 412, "errors": 3, "skipped": 1 }   // only when phase is "finished"
+  "result": { "secs": 412, "errors": 3, "skipped": 1, "wpm": 54, "prev": { "secs": 430, "errors": 6, "wpm": 44 } }   // only when phase is "finished"; prev is present when replaying a plan from history
 }
 ```
 `kind` is one of `type`, `delete_code`, `create_file`, `delete_file`.
@@ -85,6 +85,7 @@ The user's own typing from `~/.ghost-coder/stats.json` (shared by all editors; s
              "agents": { "api": 2 },      // sessions per plan source
              "accuracy": 100 },            // % of chars / (chars + mistakes); null when nothing typed
   "week": { "…": "…" },
+  "daily": [ { "day": "2026-10-15", "chars": 0, "accuracy": null } ], // 7 days oldest -> today (sparkline)
   "streak": 2                              // days in a row with typed code (today may still be empty)
 }
 ```
@@ -103,7 +104,9 @@ Ghost's skins: the built-in ones (`shared/skins`, the default `classic` first) a
     { "id": "mine", "error": "larger than 8192 bytes", "user": true }
   ],
   "selected": "classic",
-  "theme": "cyberpunk"
+  "theme": "cyberpunk",
+  "sky": "auto",
+  "lang": "en"
 }
 ```
 `theme` is the panel's colour theme from the same file (`"theme"`), or null for the default. The host only checks it is
@@ -203,9 +206,14 @@ rules in `shared/testcases/history.json`).
 }
 ```
 
-### `error` — a problem the user should see (e.g. the plan could not be generated)
+### `error` — a problem the user should see (e.g. the plan could not be generated or replayed)
 ```json
-{ "type": "error", "message": "Set your Anthropic API key first." }
+{
+  "type": "error",
+  "message": "Set your Anthropic API key first.",
+  "details": ["anchor not found in a.js"],                           // optional: extra mismatch reasons
+  "replayFix": { "id": "9f2c…", "files": ["a.js"], "canGitReset": true } // optional: allows confirmed git reset & retry
+}
 ```
 
 ### `focusTask` — put the cursor in the task box (Ctrl+Alt+G)
@@ -243,8 +251,10 @@ rules in `shared/testcases/history.json`).
 | `disconnectAgent` | `id` | Remove only our `ghost-coder` server from that agent's config; answer with `agents`. |
 | `setTheme` | `id` | Save the chosen theme in `~/.ghost-coder/settings.json` (`"theme"`; the panel already shows it). |
 | `setSky` | `id` | Save the chosen hero background scene in `~/.ghost-coder/settings.json` (`"sky"`: `auto` theme default, `none`, or any theme scene id; the panel already shows it). |
+| `setLang` | `id` | Save the panel UI language (`"en"` or `"tr"`) in `~/.ghost-coder/settings.json` (`"lang"`). |
 | `resizeWindow` | `height`, `width`, `mainHeight`?, `sideHeight`? | The content's size in CSS px: size the window to it (only if `features.window`). With the settings open the panel asks for the main column, a gap (8) and the settings column on its right; the left edge (the main view) should stay where it is. Then `mainHeight` / `sideHeight` are the two cards' own heights (`height` is the taller): a host can shape the window like the two cards (rounded, 8px radius, nothing in the gap or under the shorter card) so the main view does not look bigger. |
 | `dragWindow` | | The left button went down on the header: start moving the window (only if `features.window`). |
 | `closeWindow` | | Hide the window; it keeps its state (only if `features.window`). |
 | `usageWarning` | `message` | A plan limit reached 90 % (once per window until it resets; the panel shows it as a banner too): show it where the user sees it while the panel is hidden (VS Code: a notification, Visual Studio: the status bar). |
-| `replay` | `id` | Start that recent plan again from the first step (only if `here`). The host checks it against the files as an agent's plan is checked; if it no longer fits (its changes are still there), answer with `error`. |
+| `replay` | `id` | Start that recent plan again from the first step (only if `here`). The host checks it against the files as an agent's plan is checked; if it no longer fits (its changes are still there), answer with `error` (and optional `replayFix` when git can reset the plan's files). |
+| `replayReset` | `id` | After explicit user confirmation in a modal dialog, revert only the plan's tracked files via git and remove any untracked `create_file` targets, then replay the plan. |

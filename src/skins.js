@@ -97,6 +97,9 @@ const selectedTheme = (settings) => (typeof settings.theme === 'string' && ID.te
 /** The hero's background scene (sky) id from the settings, or null (theme default). */
 const selectedSky = (settings) => (typeof settings.sky === 'string' && ID.test(settings.sky) ? settings.sky : null);
 
+/** The panel UI language ("en" or "tr"), defaulting to "en". */
+const selectedLang = (settings) => (settings.lang === 'tr' || settings.lang === 'en' ? settings.lang : 'en');
+
 /** Creates the user's skins folder with a short README (shared/skins/README.md) the first time. */
 async function ensureUserFolder(dir = userSkinsDir()) {
   await fs.promises.mkdir(dir, { recursive: true });
@@ -106,5 +109,5 @@ async function ensureUserFolder(dir = userSkinsDir()) {
 }
 
 module.exports = {
-  listSkins, readSettings, writeSetting, selectedSkin, selectedTheme, selectedSky, ensureUserFolder, userSkinsDir, settingsFile, home, ID, DEFAULT_SKIN,
+  listSkins, readSettings, writeSetting, selectedSkin, selectedTheme, selectedSky, selectedLang, ensureUserFolder, userSkinsDir, settingsFile, home, ID, DEFAULT_SKIN,
 };
