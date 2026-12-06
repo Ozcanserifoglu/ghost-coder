@@ -331,5 +331,79 @@ namespace GhostCoder.Tests
             Assert.AreEqual("line1\nline2\nline3\n", host.Files[file]);
             Assert.AreEqual(host.Files[file].Length, session.CurrentStepState!.Start);
         }
+
+        [TestMethod]
+        public async Task ResolveFilePath_RejectsPathsOutsideProjectRoot()
+        {
+            var host = new MockEditorHost();
+            var session = new GhostSession(host);
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = @"..\..\outside.cs", Title = "rel escape", Code = "int x = 1;" },
+                    new PlanStep { Kind = StepKind.Type, File = @"C:\Other\escape.cs", Title = "abs escape", Code = "int y = 2;" },
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj");
+
+            Assert.AreEqual(SessionState.Finished, session.State);
+            Assert.AreEqual(2, session.Stats.Skipped, "Paths escaping project root must be rejected/skipped");
+            Assert.IsNull(host.ActiveFile, "Host must never open files outside ProjectRoot");
+        }
+
+        [TestMethod]
+        public async Task OnDocumentChanged_ConcurrentRapidEdits_AreSerializedSafely()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\fast.cs";
+            host.Files[file] = "";
+            var session = new GhostSession(host);
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = "fast.cs", Title = "step1", Code = "ab" },
+                    new PlanStep { Kind = StepKind.Type, File = "fast.cs", Title = "step2", Code = "cd" },
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj", file);
+            int start = session.CurrentStepState!.Start;
+
+            // Fire two overlapping keystroke notifications without awaiting the first
+            await host.InsertTextAsync(file, start, "a");
+            var t1 = session.OnDocumentChangedAsync(file, start, 0, "a");
+            await host.InsertTextAsync(file, start + 1, "b");
+            var t2 = session.OnDocumentChangedAsync(file, start + 1, 0, "b");
+            await Task.WhenAll(t1, t2);
+
+            Assert.AreEqual(SessionState.InProgress, session.State, "Should advance exactly one step to step2");
+            Assert.AreEqual(1, session.CurrentStepIndex);
+        }
+
+        [TestMethod]
+        public async Task FindAnchor_PrefersExactMatchAndClosestLine()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\anchor.cs";
+            host.Files[file] = "// header\nvoid FooBar() {}\nvoid Foo() {}\nvoid Foo() {}\n";
+            var session = new GhostSession(host);
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = "anchor.cs", Title = "exact", Anchor = "void Foo() {}", Code = "// inside" },
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj", file, originCursorOffset: host.Files[file].LastIndexOf("void Foo()", System.StringComparison.Ordinal));
+            // Must pick the exact match nearest to cursor (line 3), not partial "void FooBar() {}" on line 1.
+            Assert.IsTrue(host.Files[file].EndsWith("void Foo() {}\n\n"), host.Files[file]);
+        }
     }
 }

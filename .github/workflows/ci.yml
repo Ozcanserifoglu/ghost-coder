@@ -13,3 +13,12 @@ jobs:
         with:
           node-version: "22"
       - run: npm test
+
+  visualstudio-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet test visualstudio/GhostCoder.Tests/GhostCoder.Tests.csproj

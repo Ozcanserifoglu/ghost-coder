@@ -9,6 +9,13 @@ const crypto = require('crypto');
 const MAX_BODY = 5 * 1024 * 1024;
 const CLIENT_HEADER = 'x-ghost-client';
 
+function constantTimeEquals(a, b) {
+  const ba = Buffer.from(String(a), 'utf8');
+  const bb = Buffer.from(String(b), 'utf8');
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
 /**
  * The agent's name (MCP clientInfo.name) that the Ghost Coder bridge sends in the X-Ghost-Client header,
  * percent-encoded. Untrusted: control characters are dropped and it is cut to 64 characters. Same rules as
@@ -68,7 +75,12 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
   }
 
   const send = (res, status, obj, headers = {}) => {
-    res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      ...headers,
+    });
     res.end(JSON.stringify(obj));
   };
 
@@ -77,19 +89,28 @@ function startMcpServer({ token, port = 0, name, version, tools, handlers, instr
       // The secret lives in the URL path (/mcp/<token>). Never return 401: MCP clients read 401 as
       // "OAuth login required" and prompt the user to authenticate.
       const pathname = (req.url || '').split('?')[0].replace(/\/+$/, '');
-      if (pathname !== `/mcp/${token}`) {
+      if (!constantTimeEquals(pathname, `/mcp/${token}`)) {
         log(`${req.method} ${pathname.startsWith('/mcp/') ? '/mcp/<wrong-token>' : pathname} -> 404`);
-        res.writeHead(404); res.end(); return;
+        res.writeHead(404, { 'X-Content-Type-Options': 'nosniff' }); res.end(); return;
       }
-      if (req.method === 'GET') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
-      if (req.method === 'DELETE') { res.writeHead(200); res.end(); return; }
-      if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
+      if (req.method === 'GET') { res.writeHead(405, { Allow: 'POST', 'X-Content-Type-Options': 'nosniff' }); res.end(); return; }
+      if (req.method === 'DELETE') { res.writeHead(200, { 'X-Content-Type-Options': 'nosniff' }); res.end(); return; }
+      if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST', 'X-Content-Type-Options': 'nosniff' }); res.end(); return; }
 
-      let body = '';
+      const chunks = [];
+      let totalBytes = 0;
       for await (const chunk of req) {
-        body += chunk;
-        if (body.length > MAX_BODY) { res.writeHead(413); res.end(); return; }
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > MAX_BODY) {
+          res.writeHead(413, { 'X-Content-Type-Options': 'nosniff' });
+          res.end();
+          req.destroy();
+          return;
+        }
+        chunks.push(buf);
       }
+      const body = Buffer.concat(chunks, totalBytes).toString('utf8');
       let msg;
       try { msg = JSON.parse(body); } catch (_) { send(res, 400, rpcError(null, -32700, 'Parse error')); return; }
 

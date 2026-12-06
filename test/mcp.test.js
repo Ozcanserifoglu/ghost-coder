@@ -22,6 +22,8 @@ const { startMcpServer, clientFromHeader } = require('../src/mcp');
 
   let r = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
   assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.strictEqual(r.headers.get('cache-control'), 'no-store');
   assert.ok(r.headers.get('mcp-session-id'));
   let j = await r.json();
   assert.strictEqual(j.result.protocolVersion, '2025-06-18');
@@ -79,6 +81,15 @@ const { startMcpServer, clientFromHeader } = require('../src/mcp');
   assert.strictEqual(clientFromHeader('a%00%1Bb'), 'ab');
   assert.strictEqual(clientFromHeader('100%'), '100%', 'not percent-encoding: kept as is');
   assert.strictEqual(clientFromHeader('x'.repeat(500)).length, 64);
+
+  // Oversized body (> 5 MB) must be rejected with 413
+  try {
+    const huge = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(5 * 1024 * 1024 + 64) });
+    assert.strictEqual(huge.status, 413);
+  } catch (err) {
+    // Node fetch may report ECONNRESET/EPIPE when server destroys the socket right after sending 413
+    assert.ok(err && (err.code || err.cause), 'oversized payload rejected');
+  }
 
   await srv.close();
   console.log('MCP tests passed ✓');

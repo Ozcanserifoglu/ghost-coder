@@ -16,6 +16,17 @@ namespace GhostCoder.Editor
 {
     public class GhostAdornment
     {
+        private static readonly Brush ErrorBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(48, 248, 81, 73)));
+        private static readonly Brush ErrorBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(185, 248, 81, 73)));
+        private static readonly Brush ErrorHintBrush = Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113)));
+        private static readonly Brush NavHintBrush = Freeze(new SolidColorBrush(Color.FromRgb(96, 165, 250)));
+        private static readonly Brush DeleteBgBrush = Freeze(new SolidColorBrush(Color.FromArgb(36, 248, 81, 73)));
+        private static readonly Brush DeleteBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(150, 248, 81, 73)));
+        private static readonly Brush DeleteStrikeBrush = Freeze(new SolidColorBrush(Color.FromArgb(190, 248, 81, 73)));
+        private static readonly Brush FallbackGhostBrush = Freeze(new SolidColorBrush(Color.FromArgb(150, 140, 140, 140)));
+
+        private static Brush Freeze(SolidColorBrush b) { b.Freeze(); return b; }
+
         private readonly IWpfTextView _view;
         private readonly IAdornmentLayer _layer;
         private readonly DocumentChangeForwarder _forwarder;
@@ -94,7 +105,9 @@ namespace GhostCoder.Editor
             var matchRes = cur.MatchResult;
             if (matchRes == null) return;
 
-            // 1. Error highlighting if mistyped
+            var textProps = _view.FormattedLineSource?.DefaultTextProperties;
+
+            // 1. Error highlighting + inline expected hint if mistyped
             if (matchRes.Error && matchRes.ErrorAt < cur.End - cur.Start)
             {
                 int errorStart = cur.Start + matchRes.ErrorAt;
@@ -108,8 +121,8 @@ namespace GhostCoder.Editor
                     {
                         var errorBorder = new Border
                         {
-                            Background = new SolidColorBrush(Color.FromArgb(50, 255, 60, 60)),
-                            BorderBrush = new SolidColorBrush(Color.FromArgb(190, 255, 60, 60)),
+                            Background = ErrorBgBrush,
+                            BorderBrush = ErrorBorderBrush,
                             BorderThickness = new Thickness(1),
                             CornerRadius = new CornerRadius(2),
                             Width = geometry.Bounds.Width,
@@ -121,47 +134,110 @@ namespace GhostCoder.Editor
                         _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, span, "GhostCoderError", errorBorder, null);
                     }
                 }
+
+                if (cur.End <= snapshot.Length && textProps != null)
+                {
+                    var endPoint = new SnapshotPoint(snapshot, cur.End);
+                    if (_view.TextViewLines.ContainsBufferPosition(endPoint))
+                    {
+                        string expected = CodeMatcher.GhostPreview(
+                            step.Code,
+                            matchRes.TargetIndex,
+                            true,
+                            GhostMode.Word,
+                            40,
+                            false,
+                            session.BracketOrder == BracketOrder.OutsideIn,
+                            step.BracketPairs,
+                            matchRes.HoleClose);
+                        if (string.IsNullOrEmpty(expected)) expected = "(step is done, delete the extra)";
+                        string reason = string.IsNullOrEmpty(matchRes.Reason) ? string.Empty : $"{matchRes.Reason} — ";
+                        var charBounds = _view.TextViewLines.GetCharacterBounds(endPoint);
+                        var hint = new TextBlock
+                        {
+                            Text = $"  ✗ {reason}expected: {expected}",
+                            Foreground = ErrorHintBrush,
+                            FontFamily = textProps.Typeface.FontFamily,
+                            FontSize = textProps.FontRenderingEmSize,
+                            IsHitTestVisible = false
+                        };
+                        Canvas.SetLeft(hint, charBounds.Left);
+                        Canvas.SetTop(hint, charBounds.TextTop);
+                        _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, new SnapshotSpan(snapshot, cur.End, 0), "GhostCoderHint", hint, null);
+                    }
+                }
+                return;
             }
 
-            // 2. Ghost Text preview
-            if (session.GhostMode != GhostMode.Off)
+            // 2. Ghost Text preview (uses editor's own themed foreground at subtle opacity)
+            int holePos = (matchRes.Holes.Count > 0) ? cur.Start + matchRes.HoleAt : cur.End;
+            if (session.GhostMode != GhostMode.Off && holePos <= snapshot.Length && textProps != null)
             {
                 int targetPos = matchRes.TargetIndex;
-                int holePos = (matchRes.Holes.Count > 0) ? cur.Start + matchRes.HoleAt : cur.End;
+                string preview = CodeMatcher.GhostPreview(
+                    step.Code,
+                    targetPos,
+                    holePos == 0 || char.IsWhiteSpace(snapshot.GetText(Math.Max(0, holePos - 1), 1)[0]),
+                    session.GhostMode,
+                    120,
+                    false,
+                    session.BracketOrder == BracketOrder.OutsideIn,
+                    step.BracketPairs,
+                    matchRes.HoleClose);
 
-                if (holePos <= snapshot.Length)
+                var point = new SnapshotPoint(snapshot, holePos);
+                // GetCharacterBounds throws for lines that are not formatted (scrolled out of view).
+                if (!string.IsNullOrEmpty(preview) && _view.TextViewLines.ContainsBufferPosition(point))
                 {
-                    string preview = CodeMatcher.GhostPreview(
-                        step.Code,
-                        targetPos,
-                        holePos == 0 || char.IsWhiteSpace(snapshot.GetText(Math.Max(0, holePos - 1), 1)[0]),
-                        session.GhostMode,
-                        120,
-                        false,
-                        session.BracketOrder == BracketOrder.OutsideIn,
-                        step.BracketPairs,
-                        matchRes.HoleClose);
+                    var span = new SnapshotSpan(snapshot, holePos, 0);
+                    var charBounds = _view.TextViewLines.GetCharacterBounds(point);
 
-                    var point = new SnapshotPoint(snapshot, holePos);
-                    // GetCharacterBounds throws for lines that are not formatted (scrolled out of view).
-                    if (!string.IsNullOrEmpty(preview) && _view.TextViewLines.ContainsBufferPosition(point))
+                    var textBlock = new TextBlock
                     {
-                        var span = new SnapshotSpan(snapshot, holePos, 0);
-                        var charBounds = _view.TextViewLines.GetCharacterBounds(point);
+                        Text = preview,
+                        Foreground = textProps.ForegroundBrush ?? FallbackGhostBrush,
+                        Opacity = 0.45,
+                        FontStyle = FontStyles.Italic,
+                        FontFamily = textProps.Typeface.FontFamily,
+                        FontSize = textProps.FontRenderingEmSize,
+                        IsHitTestVisible = false
+                    };
 
-                        // Match the editor's font and zoom so the ghost lines up with real text.
-                        var textProps = _view.FormattedLineSource.DefaultTextProperties;
-                        var textBlock = new TextBlock
+                    Canvas.SetLeft(textBlock, charBounds.Left);
+                    Canvas.SetTop(textBlock, charBounds.TextTop);
+                    _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, span, "GhostCoderPreview", textBlock, null);
+                }
+            }
+
+            // 3. Outside-in bracket navigation cue when caret is away from the next hole
+            if (textProps != null && holePos <= snapshot.Length)
+            {
+                int caretPos = _view.Caret.Position.BufferPosition.Position;
+                bool away = matchRes.Holes.Count > 0 || caretPos < holePos;
+                if (away && caretPos >= cur.Start && caretPos <= cur.End)
+                {
+                    int a = Math.Min(caretPos, holePos);
+                    int b = Math.Max(caretPos, holePos);
+                    string between = b <= snapshot.Length ? snapshot.GetText(a, b - a) : string.Empty;
+                    if (!string.IsNullOrEmpty(CodeMatcher.StripWs(between)))
+                    {
+                        var caretPoint = new SnapshotPoint(snapshot, caretPos);
+                        if (_view.TextViewLines.ContainsBufferPosition(caretPoint))
                         {
-                            Text = preview,
-                            Foreground = new SolidColorBrush(Color.FromArgb(160, 140, 140, 140)),
-                            FontFamily = textProps.Typeface.FontFamily,
-                            FontSize = textProps.FontRenderingEmSize
-                        };
-
-                        Canvas.SetLeft(textBlock, charBounds.Left);
-                        Canvas.SetTop(textBlock, charBounds.TextTop);
-                        _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, span, "GhostCoderPreview", textBlock, null);
+                            var charBounds = _view.TextViewLines.GetCharacterBounds(caretPoint);
+                            var nav = new TextBlock
+                            {
+                                Text = caretPos > holePos ? " ◂ step inside (←)" : " ▸ move on (→)",
+                                Foreground = NavHintBrush,
+                                FontWeight = FontWeights.SemiBold,
+                                FontFamily = textProps.Typeface.FontFamily,
+                                FontSize = textProps.FontRenderingEmSize,
+                                IsHitTestVisible = false
+                            };
+                            Canvas.SetLeft(nav, charBounds.Left);
+                            Canvas.SetTop(nav, charBounds.TextTop);
+                            _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, new SnapshotSpan(snapshot, caretPos, 0), "GhostCoderNav", nav, null);
+                        }
                     }
                 }
             }
@@ -177,8 +253,8 @@ namespace GhostCoder.Editor
                 {
                     var delBorder = new Border
                     {
-                        Background = new SolidColorBrush(Color.FromArgb(40, 255, 60, 60)),
-                        BorderBrush = new SolidColorBrush(Color.FromArgb(160, 255, 80, 80)),
+                        Background = DeleteBgBrush,
+                        BorderBrush = DeleteBorderBrush,
                         BorderThickness = new Thickness(1),
                         Width = geometry.Bounds.Width,
                         Height = geometry.Bounds.Height
@@ -190,7 +266,7 @@ namespace GhostCoder.Editor
                         Y1 = geometry.Bounds.Height / 2,
                         X2 = geometry.Bounds.Width,
                         Y2 = geometry.Bounds.Height / 2,
-                        Stroke = new SolidColorBrush(Color.FromArgb(200, 255, 80, 80)),
+                        Stroke = DeleteStrikeBrush,
                         StrokeThickness = 1.5
                     };
                     delBorder.Child = line;

@@ -514,7 +514,7 @@ namespace GhostCoder
         {
             try
             {
-                _mcpServer = new McpServer(name: "ghost-coder-vs2026", version: "0.7.0");
+                _mcpServer = new McpServer(name: "ghost-coder-vs2026", version: GhostCoderPanel.ExtensionVersionValue ?? "0.13.0");
 
                 _mcpServer.RegisterTool("ghost_coder_start", async (args, call) =>
                 {
@@ -646,7 +646,27 @@ namespace GhostCoder
                     ide = "VisualStudio2026"
                 };
 
-                File.WriteAllText(_windowRegistryFile, JsonConvert.SerializeObject(data, Formatting.Indented));
+                string json = JsonConvert.SerializeObject(data, Formatting.Indented);
+                string tmp = $"{_windowRegistryFile}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllText(tmp, json);
+                    if (File.Exists(_windowRegistryFile))
+                    {
+                        File.Replace(tmp, _windowRegistryFile, null);
+                    }
+                    else
+                    {
+                        File.Move(tmp, _windowRegistryFile);
+                    }
+                }
+                finally
+                {
+                    if (File.Exists(tmp))
+                    {
+                        try { File.Delete(tmp); } catch { }
+                    }
+                }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {

@@ -79,6 +79,13 @@ async function callClaude({ apiKey, model, maxTokens, system, user, signal, effo
     throw new Error(`API error (${res.status}): ${msg}`);
   }
   const data = JSON.parse(body);
+  if (data.stop_reason === 'refusal') {
+    const explanation = data.stop_details && data.stop_details.explanation;
+    throw new Error(`The model declined this request.${explanation ? ` ${explanation}` : ''}`);
+  }
+  if (data.stop_reason === 'max_tokens') {
+    throw new Error('The plan was cut off (max_tokens reached). Try a smaller task.');
+  }
   return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
 }
 

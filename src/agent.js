@@ -98,7 +98,9 @@ async function validatePlan(plan, root, originUri) {
     if (!s.file) uri = originUri;
     else uri = api.resolveIn(root, s.file);
     if (!uri) {
-      errors.push(`${label}: "file" is required (and project_root must be an absolute path).`);
+      errors.push(s.file && root
+        ? `${label}: file path is outside the project root or invalid: ${s.file}`
+        : `${label}: "file" is required (and project_root must be an absolute path).`);
       continue;
     }
     const k = api.keyOf(uri);
@@ -220,9 +222,9 @@ ${planRules(lang, true)}
 `;
 }
 
-async function writeFileAsync(file, content) {
+async function writeFileAsync(file, content, mode) {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  await fs.promises.writeFile(file, content, 'utf8');
+  await fs.promises.writeFile(file, content, mode ? { encoding: 'utf8', mode } : 'utf8');
 }
 
 const projectRulePaths = () => (vscode.workspace.workspaceFolders || [])
@@ -297,7 +299,7 @@ async function writeRegistryNow() {
   registryFile = path.join(GC_HOME(), 'windows', `${workspaceHash().slice(0, 12)}-${process.pid}.json`);
   const data = { pid: process.pid, port: server.port, token, folders: workspaceFolderPaths(), name: SERVER_NAME, updatedAt: Date.now() };
   const tmp = `${registryFile}.${crypto.randomBytes(4).toString('hex')}.tmp`; // unique: writes can overlap
-  await writeFileAsync(tmp, JSON.stringify(data));
+  await writeFileAsync(tmp, JSON.stringify(data), 0o600);
   await fs.promises.rename(tmp, registryFile);
 }
 
