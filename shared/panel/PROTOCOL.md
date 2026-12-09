@@ -49,6 +49,20 @@ has an API key, and answers a choice with `setModel` / `setEffort`.
 `efforts` are the effort levels the model supports, lowest first; none: the model takes no effort setting (the picker
 is disabled). Both editors build the list from `GET /v1/models` the same way (`shared/testcases/models.json`).
 
+### `update` — the answer to `checkUpdates` (and quiet auto-update progress)
+```jsonc
+{ "type": "update",
+  "status": "available",           // "latest" | "available" | "installing" | "installed" | "error"
+  "current": "0.14.1",             // installed version (normalized, no leading v)
+  "latest": "0.15.0",              // newest GitHub release tag (omitted on some errors)
+  "url": "https://github.com/…", // release page when known
+  "message": "…" }                 // optional: why the check/install failed (status "error")
+```
+The host compares the installed extension version to the latest GitHub Release for
+`Ozcanserifoglu/ghost-coder`. When auto-update is on (default) and a newer VSIX exists, the host
+downloads and installs it (`installing` → `installed`), then asks the user to reload. The panel
+shows the result under Settings; `openUpdate` still opens the release page when a URL is present.
+
 ### `state` — after `ready` and on every change of the session
 ```json
 {
@@ -258,3 +272,5 @@ rules in `shared/testcases/history.json`).
 | `usageWarning` | `message` | A plan limit reached 90 % (once per window until it resets; the panel shows it as a banner too): show it where the user sees it while the panel is hidden (VS Code: a notification, Visual Studio: the status bar). |
 | `replay` | `id` | Start that recent plan again from the first step (only if `here`). The host checks it against the files as an agent's plan is checked; if it no longer fits (its changes are still there), answer with `error` (and optional `replayFix` when git can reset the plan's files). |
 | `replayReset` | `id` | After explicit user confirmation in a modal dialog, revert only the plan's tracked files via git and remove any untracked `create_file` targets, then replay the plan. |
+| `checkUpdates` | | Ask GitHub Releases whether a newer build exists; when auto-update is on, install it. Answered with `update`. |
+| `openUpdate` | `url` | Open that release page in the browser (only https://github.com/Ozcanserifoglu/ghost-coder/…). |

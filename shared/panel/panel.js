@@ -14,6 +14,14 @@ const LOCALES = {
     skySection: 'BACKGROUND SCENE',
     skyNames: { auto: 'Theme default', none: 'None', oled: 'Night sky', cyberpunk: 'Cyberpunk', light: 'Daylight', voltage: 'Voltage', paper: 'Paper hills', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi desk' },
     settingsFoot: 'Your own skins go in ~/.ghost-coder/skins',
+    checkUpdates: 'Check for updates',
+    updateChecking: 'Checking…',
+    updateInstalling: (v) => `Installing v${v}…`,
+    updateInstalled: (v) => `v${v} installed — reload the window`,
+    updateLatest: (v) => `You're on the latest (v${v})`,
+    updateAvailable: (v) => `Update available: v${v}`,
+    updateFailed: (m) => `Couldn't check: ${m}`,
+    openUpdate: 'Open release',
     close: 'Close',
     details: 'Details',
     stepOf: (i, n, kind) => `Step ${i} of ${n} · ${kind}`,
@@ -146,6 +154,14 @@ const LOCALES = {
     skySection: 'ARKA PLAN SAHNESİ',
     skyNames: { auto: 'Tema varsayılanı', none: 'Yok', oled: 'Gece gökyüzü', cyberpunk: 'Cyberpunk', light: 'Gündüz', voltage: 'Voltage', paper: 'Kağıt tepeler', aurora: 'Aurora', sakura: 'Sakura', lofi: 'Lofi masa' },
     settingsFoot: 'Kendi kostümlerin ~/.ghost-coder/skins klasöründe durur',
+    checkUpdates: 'Güncellemeleri kontrol et',
+    updateChecking: 'Kontrol ediliyor…',
+    updateInstalling: (v) => `v${v} kuruluyor…`,
+    updateInstalled: (v) => `v${v} kuruldu — pencereyi yeniden yükle`,
+    updateLatest: (v) => `En güncel sürümdesin (v${v})`,
+    updateAvailable: (v) => `Güncelleme var: v${v}`,
+    updateFailed: (m) => `Kontrol edilemedi: ${m}`,
+    openUpdate: 'Sürümü aç',
     close: 'Kapat',
     details: 'Detaylar',
     stepOf: (i, n, kind) => `Adım ${i}/${n} · ${kind}`,
@@ -315,6 +331,8 @@ lang = ui.lang === 'tr' ? 'tr' : 'en';
 STRINGS = LOCALES[lang];
 let errorMessage = null;
 let errorDetails = [];
+let updateBusy = false;
+let updateInfo = null; // last "update" message from the host ({ status, current, latest?, url?, message? })
 let errorReplayFix = null;
 let usageNotice = null; // a plan limit nearly reached (yellow banner below an error)
 const USAGE_WARN_AT = 90; // % of a window
@@ -519,7 +537,14 @@ root.innerHTML = `
         <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span id="lblOnTop">${esc(STRINGS.alwaysOnTop)}</span></label>
       </div>
     </div>
-    <div class="settings-foot" id="lblSettingsFoot">${esc(STRINGS.settingsFoot)}</div>
+    <div class="settings-foot">
+      <div id="lblSettingsFoot">${esc(STRINGS.settingsFoot)}</div>
+      <div class="update-row">
+        <button class="link" data-a="checkUpdates" id="btnCheckUpdates">${esc(STRINGS.checkUpdates)}</button>
+        <span class="dim" id="updateState"></span>
+        <button class="link strong" data-a="openUpdate" id="btnOpenUpdate" hidden>${esc(STRINGS.openUpdate)}</button>
+      </div>
+    </div>
   </div>
   <div class="footer" id="footer"><span id="mcp" class="ellipsis"></span><span id="hintMode"></span></div>`;
 
@@ -696,6 +721,9 @@ function applyLang(id) {
   setText('lblRecall', STRINGS.recallMode);
   setText('lblOnTop', STRINGS.alwaysOnTop);
   setText('lblSettingsFoot', STRINGS.settingsFoot);
+  setText('btnCheckUpdates', STRINGS.checkUpdates);
+  setText('btnOpenUpdate', STRINGS.openUpdate);
+  renderUpdate();
   if ($('selLang')) $('selLang').value = lang;
   modelSig = ''; // refresh localized effort/model labels
   renderThemes();
@@ -1226,6 +1254,42 @@ function renderModels() {
     : modelsError ? STRINGS.modelsFailed(modelsError) : modelList === null ? STRINGS.modelsLoading : '';
 }
 
+function renderUpdate() {
+  const btn = $('btnCheckUpdates');
+  const stateEl = $('updateState');
+  const open = $('btnOpenUpdate');
+  if (!btn || !stateEl || !open) return;
+  btn.disabled = updateBusy;
+  btn.textContent = STRINGS.checkUpdates;
+  open.textContent = STRINGS.openUpdate;
+  if (updateBusy && (!updateInfo || updateInfo.status !== 'installing')) {
+    stateEl.textContent = STRINGS.updateChecking;
+    open.hidden = true;
+    return;
+  }
+  if (!updateInfo) {
+    stateEl.textContent = '';
+    open.hidden = true;
+    return;
+  }
+  if (updateInfo.status === 'installing') {
+    stateEl.textContent = STRINGS.updateInstalling(updateInfo.latest || '?');
+    open.hidden = true;
+  } else if (updateInfo.status === 'installed') {
+    stateEl.textContent = STRINGS.updateInstalled(updateInfo.latest || '?');
+    open.hidden = !updateInfo.url;
+  } else if (updateInfo.status === 'available') {
+    stateEl.textContent = STRINGS.updateAvailable(updateInfo.latest || '?');
+    open.hidden = !updateInfo.url;
+  } else if (updateInfo.status === 'latest') {
+    stateEl.textContent = STRINGS.updateLatest(updateInfo.latest || updateInfo.current || '?');
+    open.hidden = true;
+  } else {
+    stateEl.textContent = STRINGS.updateFailed(updateInfo.message || 'error');
+    open.hidden = !updateInfo.url;
+  }
+}
+
 function renderChrome() {
   const s = state;
   const cur = s.steps[s.stepIdx];
@@ -1475,6 +1539,16 @@ document.addEventListener('click', (e) => {
       input.value = '';
       return;
     }
+    case 'checkUpdates':
+      if (updateBusy) return;
+      updateBusy = true;
+      updateInfo = null;
+      renderUpdate();
+      host.post({ type: 'checkUpdates' });
+      return;
+    case 'openUpdate':
+      if (updateInfo && typeof updateInfo.url === 'string') host.post({ type: 'openUpdate', url: updateInfo.url });
+      return;
     default: host.post({ type: a });
   }
 });
@@ -1607,6 +1681,17 @@ host.listen((m) => {
       if (ui.settingsOpen) { ui.settingsOpen = false; saveUi(); renderChrome(); }
       $('task').focus();
       $('task').select();
+      break;
+    case 'update':
+      updateBusy = m.status === 'installing';
+      updateInfo = {
+        status: m.status,
+        current: m.current,
+        latest: m.latest,
+        url: typeof m.url === 'string' ? m.url : null,
+        message: typeof m.message === 'string' ? m.message : '',
+      };
+      renderUpdate();
       break;
   }
 });

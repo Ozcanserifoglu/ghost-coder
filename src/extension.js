@@ -12,6 +12,7 @@ const agents = require('./agents');
 const usage = require('./usage');
 const history = require('./history');
 const git = require('./git');
+const updates = require('./updates');
 
 const SECRET_KEY = 'ghostCoder.anthropicApiKey';
 const SAVED_SETTINGS_KEY = 'ghostCoder.savedSettings';
@@ -202,6 +203,9 @@ function activate(context) {
   });
 
   agent.setup(context, { startSession, getStatus, keyOf, resolveIn, stopSession, onAgentChange: () => { postHostInfo(); postAgents(); } });
+
+  // Quiet auto-update from GitHub Releases (VSIX install). Delayed so activation stays snappy.
+  setTimeout(() => { autoUpdateIfNeeded().catch((err) => console.error('Ghost Coder auto-update:', err)); }, 4000);
 }
 
 async function deactivate() {
@@ -1411,6 +1415,10 @@ async function onPanelMessage(m) {
     }
   } else if (m.type === 'openSkinsFolder') {
     vscode.env.openExternal(vscode.Uri.file(await skins.ensureUserFolder()));
+  } else if (m.type === 'checkUpdates') {
+    await checkAndMaybeInstallUpdate({ quiet: false });
+  } else if (m.type === 'openUpdate' && typeof m.url === 'string' && updates.isReleaseUrl(m.url)) {
+    vscode.env.openExternal(vscode.Uri.parse(m.url));
   }
   else if (m.type === 'check') checkFileStep(true);
   else if (m.type === 'generate' && typeof m.task === 'string') startCommand(m.task);
@@ -1572,6 +1580,82 @@ function watchSkins() {
     }
   }
   return () => { clearTimeout(timer); watchers.forEach((w) => w.close()); };
+}
+
+const PENDING_UPDATE_KEY = 'ghostCoder.pendingUpdateVersion';
+
+function currentExtensionVersion() {
+  return ctx && ctx.extension ? ctx.extension.packageJSON.version : null;
+}
+
+function autoUpdateEnabled() {
+  return vscode.workspace.getConfiguration('ghostCoder').get('autoUpdate') !== false;
+}
+
+async function promptReloadAfterUpdate(latest) {
+  const reload = 'Reload';
+  const pick = await vscode.window.showInformationMessage(
+    `Ghost Coder v${latest} is installed. Reload the window to finish the update.`,
+    reload,
+  );
+  if (pick === reload) await vscode.commands.executeCommand('workbench.action.reloadWindow');
+}
+
+async function installExtensionVsix(vsixUrl) {
+  await updates.installUpdate(vsixUrl, {
+    install: async (file) => {
+      await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(file));
+    },
+  });
+}
+
+/** Check GitHub Releases; when a newer VSIX exists and auto-update is on, download and install it. */
+async function checkAndMaybeInstallUpdate({ quiet } = {}) {
+  const current = currentExtensionVersion();
+  const result = await updates.checkForUpdates(current, { flavor: 'vscode' });
+  if (result.status !== 'available') {
+    if (!quiet) postPanel({ type: 'update', ...result });
+    return result;
+  }
+
+  const pending = ctx.globalState.get(PENDING_UPDATE_KEY);
+  if (pending === result.latest) {
+    if (!quiet) postPanel({ type: 'update', status: 'installed', current: result.current, latest: result.latest, url: result.url });
+    if (!quiet) await promptReloadAfterUpdate(result.latest);
+    return { ...result, status: 'installed' };
+  }
+
+  if (!autoUpdateEnabled() || !result.vsixUrl) {
+    if (!quiet) postPanel({ type: 'update', ...result });
+    return result;
+  }
+
+  postPanel({ type: 'update', status: 'installing', current: result.current, latest: result.latest, url: result.url });
+  try {
+    await installExtensionVsix(result.vsixUrl);
+    await ctx.globalState.update(PENDING_UPDATE_KEY, result.latest);
+    postPanel({ type: 'update', status: 'installed', current: result.current, latest: result.latest, url: result.url });
+    await promptReloadAfterUpdate(result.latest);
+    return { ...result, status: 'installed' };
+  } catch (err) {
+    const message = (err && err.message) || String(err);
+    postPanel({ type: 'update', status: 'error', current: result.current, latest: result.latest, url: result.url, message });
+    if (!quiet) {
+      vscode.window.showWarningMessage(`Ghost Coder could not auto-update: ${message}`);
+    }
+    return { status: 'error', current: result.current, latest: result.latest, url: result.url, message };
+  }
+}
+
+async function autoUpdateIfNeeded() {
+  if (!autoUpdateEnabled()) return;
+  const current = updates.normalizeVersion(currentExtensionVersion());
+  const pending = ctx.globalState.get(PENDING_UPDATE_KEY);
+  if (current && pending && current === pending) {
+    await ctx.globalState.update(PENDING_UPDATE_KEY, undefined);
+    return;
+  }
+  await checkAndMaybeInstallUpdate({ quiet: true });
 }
 
 /** Editor facts the panel shows (see shared/panel/PROTOCOL.md, "host"). */

@@ -691,6 +691,8 @@ html[data-theme="auto"] .history li:hover { background: var(--inset); }
 .settings-body { padding: 2px 2px 2px 0; }
 .pane > .label, .pane > .row { display: flex; margin: 12px 0 6px; }
 .settings-foot { border-top: 1px solid var(--line); padding-top: 7px; margin-top: 8px; font-size: 9.5px; color: var(--dim); }
+.settings-foot .update-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.settings-foot .update-row .link:disabled { opacity: 0.5; cursor: default; }
 
 /* Theme chips: a coloured dot and the name; the chosen one filled */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }

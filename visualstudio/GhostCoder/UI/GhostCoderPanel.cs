@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -18,6 +20,7 @@ using GhostCoder.Core.Planning;
 using GhostCoder.Core.Session;
 using GhostCoder.Core.Skins;
 using GhostCoder.Core.Stats;
+using GhostCoder.Core.Updates;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -416,6 +419,71 @@ namespace GhostCoder.UI
             }
         }
 
+        private void CheckForUpdates() => RunUpdateCheck(quiet: false);
+
+        /// <summary>Check GitHub Releases; when a newer VSIX exists, download it and open the installer.</summary>
+        internal void RunUpdateCheck(bool quiet)
+        {
+            var package = _package;
+            if (package == null) return;
+            if (quiet && !package.AutoUpdate) return;
+            string? current = ExtensionVersion.Value;
+            package.JoinableTaskFactory.RunAsync(async () =>
+            {
+                var result = await UpdateChecker.CheckAsync(current, flavor: "vs2026").ConfigureAwait(false);
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (result.Status != "available" || string.IsNullOrEmpty(result.VsixUrl) || !package.AutoUpdate)
+                {
+                    if (!quiet) PostUpdate(result);
+                    return;
+                }
+
+                PostUpdate(result, status: "installing");
+                try
+                {
+                    string file = await UpdateChecker.DownloadVsixAsync(result.VsixUrl!).ConfigureAwait(false);
+                    await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
+                    PostUpdate(result, status: "installed");
+                }
+                catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is UnauthorizedAccessException
+                    || ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception || ex is TaskCanceledException)
+                {
+                    await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    PostUpdate(result, status: "error", message: ex.Message);
+                    if (!quiet) ActivityLog.TryLogError("GhostCoder", $"Auto-update failed: {ex.Message}");
+                }
+            }).FileAndForget("GhostCoder/CheckForUpdates");
+        }
+
+        private void PostUpdate(UpdateChecker.Result result, string? status = null, string? message = null)
+        {
+            var msg = new JObject
+            {
+                ["type"] = "update",
+                ["status"] = status ?? result.Status,
+                ["current"] = result.Current,
+            };
+            if (result.Latest != null) msg["latest"] = result.Latest;
+            if (result.Url != null) msg["url"] = result.Url;
+            string? err = message ?? result.Message;
+            if (err != null) msg["message"] = err;
+            Post(msg);
+        }
+
+        private static void OpenUpdateUrl(string? url)
+        {
+            if (!UpdateChecker.IsReleaseUrl(url)) return;
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url!) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception || ex is InvalidOperationException)
+            {
+                ActivityLog.TryLogError("GhostCoder", $"Could not open the release page: {ex.Message}");
+            }
+        }
+
         /// <summary>The coding agents and whether our bridge is in their config (PROTOCOL.md, "agents").</summary>
         private void PostAgents()
         {
@@ -728,6 +796,12 @@ namespace GhostCoder.UI
                     break;
                 case "openSkinsFolder":
                     OpenSkinsFolder();
+                    break;
+                case "checkUpdates":
+                    CheckForUpdates();
+                    break;
+                case "openUpdate":
+                    OpenUpdateUrl(message["url"]?.ToString());
                     break;
                 case "connectAgent":
                 case "disconnectAgent":

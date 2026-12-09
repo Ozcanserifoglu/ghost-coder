@@ -236,11 +236,16 @@
           "type": "boolean",
           "default": true,
           "description": "During a session, save the file after each correctly typed line (and when a type or delete step completes)."
+        },
+        "ghostCoder.autoUpdate": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a newer GitHub Release exists, download and install the VSIX automatically (reload when prompted)."
         }
       }
     }
   },
   "scripts": {
-    "test": "node test/matcher.test.js && node test/shared.test.js && node test/stats.test.js && node test/ghost.test.js && node test/skins.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js && node test/agents.test.js && node test/external.test.js && node test/guide.test.js && node test/panel.test.js && node test/git.test.js"
+    "test": "node test/matcher.test.js && node test/shared.test.js && node test/stats.test.js && node test/ghost.test.js && node test/skins.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js && node test/agents.test.js && node test/external.test.js && node test/guide.test.js && node test/panel.test.js && node test/git.test.js && node test/updates.test.js"
   }
 }

@@ -26,6 +26,7 @@ using GhostCoder.Core.Planning;
 using GhostCoder.Core.Security;
 using GhostCoder.Core.Session;
 using GhostCoder.Core.Stats;
+using GhostCoder.Core.Updates;
 using GhostCoder.Editor;
 using GhostCoder.Services;
 using GhostCoder.UI;
@@ -57,6 +58,7 @@ namespace GhostCoder
         private const string WindowPositionProperty = "PanelWindowPosition";
         private const string OpenOnStartupProperty = "OpenPanelOnStartup";
         private const string AlwaysOnTopProperty = "PanelAlwaysOnTop";
+        private const string AutoUpdateProperty = "AutoUpdate";
         private const string GhostModeProperty = "GhostMode";
         private const string RecallModeProperty = "RecallMode";
         private const string SaveAfterEveryLineProperty = "SaveAfterEveryLine";
@@ -85,6 +87,9 @@ namespace GhostCoder
 
         /// <summary>Show the panel window (without the focus) when Visual Studio starts.</summary>
         public bool OpenOnStartup { get; private set; } = true;
+
+        /// <summary>When a newer GitHub Release exists, download the VSIX and open its installer.</summary>
+        public bool AutoUpdate { get; private set; } = true;
 
         /// <summary>Recall mode: a plan started again gets fewer hints with every run (off by default).</summary>
         public bool RecallMode { get; private set; }
@@ -135,6 +140,7 @@ namespace GhostCoder
             DisableConflictingFeatures = _settings.GetBoolean(SettingsCollection, DisableConflictingFeaturesProperty, true);
             OpenOnStartup = _settings.GetBoolean(SettingsCollection, OpenOnStartupProperty, true);
             AlwaysOnTop = _settings.GetBoolean(SettingsCollection, AlwaysOnTopProperty, false);
+            AutoUpdate = _settings.GetBoolean(SettingsCollection, AutoUpdateProperty, true);
             RecallMode = _settings.GetBoolean(SettingsCollection, RecallModeProperty, false);
             SaveAfterEveryLine = _settings.GetBoolean(SettingsCollection, SaveAfterEveryLineProperty, true);
             AgentOrder = _settings.GetString(SettingsCollection, AgentOrderProperty, string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
@@ -179,6 +185,34 @@ namespace GhostCoder
 
             // The package loads with Visual Studio (ProvideAutoLoad), so this is "when Visual Studio starts".
             if (OpenOnStartup) ShowPanel(activate: false);
+
+            // Quiet auto-update from GitHub Releases (opens the VSIX installer when a newer build exists).
+            JoinableTaskFactory.RunAsync(async () =>
+            {
+                await Task.Delay(4000, cancellationToken).ConfigureAwait(false);
+                await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+                if (_panelWindow != null) _panelWindow.Panel.RunUpdateCheck(quiet: true);
+                else await AutoUpdateWithoutPanelAsync(cancellationToken);
+            }).FileAndForget("GhostCoder/AutoUpdate");
+        }
+
+        private async Task AutoUpdateWithoutPanelAsync(CancellationToken cancellationToken)
+        {
+            if (!AutoUpdate) return;
+            string? current = GhostCoderPanel.ExtensionVersionValue;
+            var result = await UpdateChecker.CheckAsync(current, flavor: "vs2026", cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (result.Status != "available" || string.IsNullOrEmpty(result.VsixUrl)) return;
+            try
+            {
+                string file = await UpdateChecker.DownloadVsixAsync(result.VsixUrl!, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is UnauthorizedAccessException
+                || ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception || ex is TaskCanceledException)
+            {
+                ActivityLog.TryLogError("GhostCoder", $"Auto-update failed: {ex.Message}");
+            }
         }
 
         private void RegisterCommands(OleMenuCommandService commandService)

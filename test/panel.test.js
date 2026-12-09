@@ -390,4 +390,38 @@ function send(env, msg) {
   assert.ok(env.posted.some((m) => m.type === 'replayReset' && m.id === 'plan-42'), 'clicking reset posts replayReset with plan id');
 }
 
+// 8. Check for updates: button posts checkUpdates, update message fills status, openUpdate posts url
+{
+  const env = createDomHarness();
+  send(env, { type: 'host', name: 'vscode', mcp: null, hasApiKey: false, features: { compact: true }, version: '0.14.1' });
+  const checkBtn = env.document.getElementById('btnCheckUpdates');
+  assert.ok(checkBtn, 'settings foot has Check for updates');
+  env.document.dispatchClick({ dataset: { a: 'checkUpdates' }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } });
+  assert.ok(env.posted.some((m) => m.type === 'checkUpdates'), 'click posts checkUpdates');
+  assert.strictEqual(env.document.getElementById('updateState').textContent, 'Checking…');
+
+  send(env, {
+    type: 'update',
+    status: 'installing',
+    current: '0.14.1',
+    latest: '0.15.0',
+    url: 'https://github.com/Ozcanserifoglu/ghost-coder/releases/tag/v0.15.0',
+  });
+  assert.ok(env.document.getElementById('updateState').textContent.includes('0.15.0'), 'shows installing version');
+  assert.strictEqual(env.document.getElementById('btnOpenUpdate').hidden, true, 'Open release hidden while installing');
+
+  send(env, {
+    type: 'update',
+    status: 'installed',
+    current: '0.14.1',
+    latest: '0.15.0',
+    url: 'https://github.com/Ozcanserifoglu/ghost-coder/releases/tag/v0.15.0',
+  });
+  assert.ok(/reload/i.test(env.document.getElementById('updateState').textContent), 'shows reload hint after install');
+  assert.strictEqual(env.document.getElementById('btnOpenUpdate').hidden, false, 'Open release visible after install');
+
+  env.document.dispatchClick({ dataset: { a: 'openUpdate' }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } });
+  assert.ok(env.posted.some((m) => m.type === 'openUpdate' && /releases\/tag\/v0\.15\.0/.test(m.url)), 'openUpdate posts release url');
+}
+
 console.log('Panel UI & protocol tests passed ✓');
