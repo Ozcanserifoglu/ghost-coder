@@ -25,6 +25,7 @@ using GhostCoder.Core.Models;
 using GhostCoder.Core.Planning;
 using GhostCoder.Core.Security;
 using GhostCoder.Core.Session;
+using GhostCoder.Core.Skins;
 using GhostCoder.Core.Stats;
 using GhostCoder.Core.Updates;
 using GhostCoder.Editor;
@@ -89,8 +90,11 @@ namespace GhostCoder
         /// <summary>Show the panel window (without the focus) when Visual Studio starts.</summary>
         public bool OpenOnStartup { get; private set; } = true;
 
-        /// <summary>When a newer GitHub Release exists, download the VSIX and open its installer.</summary>
+        /// <summary>Look for a newer GitHub Release when Visual Studio starts (it is only installed when the user says so).</summary>
         public bool AutoUpdate { get; private set; } = true;
+
+        /// <summary>The newer version found at the start, for the panel's banner; null: none.</summary>
+        public UpdateChecker.Result? AvailableUpdate { get; set; }
 
         /// <summary>Recall mode: a plan started again gets fewer hints with every run (off by default).</summary>
         public bool RecallMode { get; private set; }
@@ -192,33 +196,23 @@ namespace GhostCoder
             // The package loads with Visual Studio (ProvideAutoLoad), so this is "when Visual Studio starts".
             if (OpenOnStartup) ShowPanel(activate: false);
 
-            // Quiet auto-update from GitHub Releases (opens the VSIX installer when a newer build exists).
             JoinableTaskFactory.RunAsync(async () =>
             {
                 await Task.Delay(4000, cancellationToken).ConfigureAwait(false);
-                await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-                if (_panelWindow != null) _panelWindow.Panel.RunUpdateCheck(quiet: true);
-                else await AutoUpdateWithoutPanelAsync(cancellationToken);
+                await CheckForUpdateAtStartAsync(cancellationToken);
             }).FileAndForget("GhostCoder/AutoUpdate");
         }
 
-        private async Task AutoUpdateWithoutPanelAsync(CancellationToken cancellationToken)
+        /// <summary>Only tells about a newer version: nothing is downloaded or opened before the user clicks Install.</summary>
+        private async Task CheckForUpdateAtStartAsync(CancellationToken cancellationToken)
         {
             if (!AutoUpdate) return;
-            string? current = GhostCoderPanel.ExtensionVersionValue;
-            var result = await UpdateChecker.CheckAsync(current, flavor: "vs2026", cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (result.Status != "available" || string.IsNullOrEmpty(result.VsixUrl)) return;
-            try
-            {
-                string file = await UpdateChecker.DownloadVsixAsync(result.VsixUrl!, cancellationToken: cancellationToken).ConfigureAwait(false);
-                await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
-            }
-            catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is UnauthorizedAccessException
-                || ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception || ex is TaskCanceledException)
-            {
-                ActivityLog.TryLogError("GhostCoder", $"Auto-update failed: {ex.Message}");
-            }
+            var result = await UpdateChecker.CheckAsync(GhostCoderPanel.ExtensionVersionValue, flavor: "vs2026", cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (result.Status != "available") return;
+            await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            AvailableUpdate = result;
+            if (_panelWindow != null) _panelWindow.Panel.PostAvailableUpdate();
+            else if (_editorHost != null) await _editorHost.SetStatusBarMessageAsync($"Ghost Coder v{result.Latest} is available: open the panel to install it.");
         }
 
         private void RegisterCommands(OleMenuCommandService commandService)
@@ -375,6 +369,14 @@ namespace GhostCoder
             SettingsChanged?.Invoke();
         }
 
+        public void SetAutoUpdate(bool value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            AutoUpdate = value;
+            _settings?.SetBoolean(SettingsCollection, AutoUpdateProperty, value);
+            SettingsChanged?.Invoke();
+        }
+
         public void SetAlwaysOnTop(bool value)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -452,6 +454,14 @@ namespace GhostCoder
             string filePath = view != null ? SessionGate.GetFilePath(view) : string.Empty;
             if (view == null || string.IsNullOrEmpty(filePath)) return "Open a file in the editor first.";
 
+            if (SecretFiles.IsSecret(filePath))
+            {
+                int send = VsShellUtilities.ShowMessageBox(this,
+                    $"{Path.GetFileName(filePath)} looks like a file with passwords or keys. Its whole content would be sent to the Anthropic API with your task.\n\nSend it anyway?",
+                    "Ghost Coder", OLEMSGICON.OLEMSGICON_WARNING, OLEMSGBUTTON.OLEMSGBUTTON_YESNO, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_SECOND);
+                if (send != (int)VSConstants.MessageBoxResult.IDYES) return null;
+            }
+
             if (ActiveSession.State == SessionState.InProgress)
             {
                 int answer = VsShellUtilities.ShowMessageBox(this, "A session is already running. Stop it and start a new one?", "Ghost Coder",
@@ -479,7 +489,18 @@ namespace GhostCoder
             Plan plan;
             try
             {
-                plan = await new LlmClient().GeneratePlanAsync(apiKey!, userMessage, model: Model, effort: Effort, cancellationToken: cancellationToken);
+                // Checked like an agent's plan; one that does not fit the files goes back to the model once.
+                var client = new LlmClient();
+                plan = await client.GeneratePlanAsync(apiKey!, userMessage, model: Model, effort: Effort, cancellationToken: cancellationToken);
+                var problems = await PlanValidator.ValidatePlanAsync(plan, projectRoot, filePath, Files, addMissing: true);
+                if (problems.Count > 0)
+                {
+                    GhostOutputPane.WriteLine($"Plan does not fit the files, asking again: {string.Join("; ", problems)}");
+                    await TaskScheduler.Default;
+                    plan = await client.GeneratePlanAsync(apiKey!, LlmClient.BuildRetryMessage(userMessage, problems), model: Model, effort: Effort, cancellationToken: cancellationToken);
+                    problems = await PlanValidator.ValidatePlanAsync(plan, projectRoot, filePath, Files, addMissing: true);
+                    if (problems.Count > 0) return $"The plan does not fit your files, so it was not started. {problems[0]}";
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -493,6 +514,42 @@ namespace GhostCoder
             await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
             await ActiveSession.StartAsync(plan, projectRoot, filePath, caretOffset);
             return null;
+        }
+
+        /// <summary>What a plan is checked against: the open buffers, else the disk.</summary>
+        private IFileProvider Files => _editorHost != null ? new OpenBufferFileProvider(_editorHost) : (IFileProvider)new DiskFileProvider();
+
+        /// <summary>What the user typed in the current step so far (the document may not be saved).</summary>
+        public async Task<string> TypedInStepAsync(ActiveStepState step)
+        {
+            string text = _editorHost == null ? string.Empty : await _editorHost.GetDocumentTextAsync(step.FilePath) ?? string.Empty;
+            int start = Math.Min(step.Start, text.Length);
+            return text.Substring(start, Math.Max(0, Math.Min(step.End, text.Length) - start));
+        }
+
+        /// <summary>
+        /// The model's explanation of a line (LineExplainer): with the API key, else through the connected Claude Code.
+        /// Problems are InvalidOperationException, AgentConfigException, HttpRequestException, JsonException or a timeout.
+        /// </summary>
+        public async Task<string> ExplainAsync(string userMessage, CancellationToken cancellationToken)
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            string? apiKey = LoadApiKey();
+            string model = Model;
+            string effort = Effort;
+            await TaskScheduler.Default;
+            string system = PromptTemplates.ExplainPrompt(SkinLibrary.SelectedLang(SkinLibrary.ReadSettings()) == "tr" ? "Turkish" : "English");
+            if (!string.IsNullOrEmpty(apiKey))
+            {
+                return (await new LlmClient().AskAsync(apiKey!, system, userMessage, model, LineExplainer.MaxTokens, effort,
+                    "The answer was cut off (max_tokens reached).", cancellationToken).ConfigureAwait(false)).Trim();
+            }
+            if (!CreateAgentConnections().List().Any(a => a.Id == "claude" && a.State == AgentState.Connected))
+            {
+                throw new InvalidOperationException("Add your Anthropic API key (settings → Editor) or connect Claude Code (settings → Agents) to get explanations.");
+            }
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return LineExplainer.AskClaudeCode(new ProcessAgentCli(home), system, userMessage);
         }
 
         private IWpfTextView? GetActiveTextView()
@@ -588,7 +645,7 @@ namespace GhostCoder
                         return new McpToolCallResult($"Invalid plan: {ex.Message}", true);
                     }
 
-                    var errors = await PlanValidator.ValidatePlanAsync(plan, projectRoot, null, new DiskFileProvider());
+                    var errors = await PlanValidator.ValidatePlanAsync(plan, projectRoot, null, Files);
                     if (errors.Count > 0)
                     {
                         GhostOutputPane.WriteLine($"Plan rejected ({call.Client ?? "mcp"}): {string.Join("; ", errors)}");
@@ -596,6 +653,18 @@ namespace GhostCoder
                     }
 
                     await JoinableTaskFactory.SwitchToMainThreadAsync();
+                    if (ActiveSession?.State == SessionState.InProgress)
+                    {
+                        // A plan the user is still typing is never replaced. Rejected right away: the bridge gives up on a call
+                        // after 60 seconds, so a question here could be answered too late.
+                        string progress = $"step {ActiveSession.CurrentStepIndex + 1}/{ActiveSession.Plan.Steps.Count}";
+                        GhostOutputPane.WriteLine($"Plan not started ({call.Client ?? "mcp"}): the user is still on {progress} of another plan.");
+                        if (_editorHost != null)
+                            await _editorHost.SetStatusBarMessageAsync($"Ghost Coder: {call.Client ?? "your agent"} sent a new plan. Stop the running one first, then ask for it again.");
+                        return new McpToolCallResult(
+                            $"The plan was NOT started: the user is still carrying out another Ghost Coder plan ({progress}). "
+                            + "Do NOT edit any files. Tell the user to finish or stop the running plan, and send this plan again when they say so.", true);
+                    }
                     if (ActiveSession != null)
                     {
                         // The agent's own name when it came through the bridge (X-Ghost-Client).
@@ -833,7 +902,7 @@ namespace GhostCoder
             {
                 return SimpleError($"That plan can't be started: {ex.Message}");
             }
-            var errors = await PlanValidator.ValidatePlanAsync(plan, root!, null, new DiskFileProvider());
+            var errors = await PlanValidator.ValidatePlanAsync(plan, root!, null, Files);
             if (errors.Count > 0)
             {
                 GhostOutputPane.WriteLine($"Replay blocked ({id}): {string.Join("; ", errors)}");
@@ -914,7 +983,7 @@ namespace GhostCoder
             await JoinableTaskFactory.SwitchToMainThreadAsync();
             int answer = VsShellUtilities.ShowMessageBox(
                 this,
-                $"Reset these files and restart the plan?\n\n{string.Join("\n\n", lines)}",
+                $"Reset these files and restart the plan?\n\n{string.Join("\n\n", lines)}\n\nThis undoes every uncommitted change in these files, also the ones you made before the plan. A copy of each file is saved in ~/.ghost-coder/backups first.",
                 "Ghost Coder",
                 OLEMSGICON.OLEMSGICON_WARNING,
                 OLEMSGBUTTON.OLEMSGBUTTON_YESNO,
@@ -928,7 +997,7 @@ namespace GhostCoder
                 GhostOutputPane.WriteLine($"Replay git reset failed ({id}): {res.Error}");
                 return SimpleError($"Couldn't reset files ({res.Error}).");
             }
-            GhostOutputPane.WriteLine($"Replay git reset succeeded ({id}): {string.Join(", ", gs.AllResettableFiles)}");
+            GhostOutputPane.WriteLine($"Replay git reset succeeded ({id}): {string.Join(", ", gs.AllResettableFiles)}. Their previous content is in {res.BackupDir}");
             return await ReplayAsync(id);
         }
 
@@ -967,7 +1036,7 @@ namespace GhostCoder
             int done = (int?)entry["done"] ?? 0;
             int startAt = Math.Max(0, Math.Min(done, plan.Steps.Count - 1));
             var remaining = new Plan { Summary = plan.Summary, Task = plan.Task, Steps = plan.Steps.Skip(startAt).ToList() };
-            var errors = await PlanValidator.ValidatePlanAsync(remaining, root!, null, new DiskFileProvider());
+            var errors = await PlanValidator.ValidatePlanAsync(remaining, root!, null, Files);
             if (errors.Count > 0)
             {
                 GhostOutputPane.WriteLine($"Resume blocked ({id}, step {startAt + 1}): {string.Join("; ", errors)}");

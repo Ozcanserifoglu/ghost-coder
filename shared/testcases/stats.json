@@ -59,6 +59,10 @@
     { "name": "skipped step: what was typed so far", "kind": "type", "code": "foo(bar);", "typed": "foo(b", "errorAt": null, "skipped": true, "expect": { "chars": 5, "lines": 0 } },
     { "name": "skipped step: only up to the first mistake", "kind": "type", "code": "foo(bar);", "typed": "foo(x", "errorAt": 4, "skipped": true, "expect": { "chars": 4, "lines": 0 } },
     { "name": "skipped step: whitespace is not counted", "kind": "type", "code": "let x = 1;", "typed": "let x =", "errorAt": null, "skipped": true, "expect": { "chars": 5, "lines": 0 } },
+    { "name": "accepted with Tab: only the typed part counts", "kind": "type", "code": "  a = 1;\n\n  b();", "typed": null, "errorAt": null, "skipped": false, "accepted": 4, "expect": { "chars": 4, "lines": 1 } },
+    { "name": "everything accepted with Tab", "kind": "type", "code": "foo(bar);\nbaz();", "typed": null, "errorAt": null, "skipped": false, "accepted": 15, "expect": { "chars": 0, "lines": 0 } },
+    { "name": "accepted, deleted and accepted again: never below zero", "kind": "type", "code": "foo();", "typed": null, "errorAt": null, "skipped": false, "accepted": 12, "expect": { "chars": 0, "lines": 0 } },
+    { "name": "skipped step: Tab does not count either", "kind": "type", "code": "foo(bar);", "typed": "foo(b", "errorAt": null, "skipped": true, "accepted": 4, "expect": { "chars": 1, "lines": 0 } },
     { "name": "skipped before typing", "kind": "type", "code": "foo();", "typed": null, "errorAt": null, "skipped": true, "expect": { "chars": 0, "lines": 0 } },
     { "name": "delete_code earns nothing", "kind": "delete_code", "code": "old();", "typed": null, "errorAt": null, "skipped": false, "expect": { "chars": 0, "lines": 0 } },
     { "name": "create_file earns nothing", "kind": "create_file", "code": "", "typed": null, "errorAt": null, "skipped": false, "expect": { "chars": 0, "lines": 0 } }

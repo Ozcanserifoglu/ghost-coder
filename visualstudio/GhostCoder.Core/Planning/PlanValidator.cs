@@ -28,11 +28,13 @@ namespace GhostCoder.Core.Planning
             return false;
         }
 
+        /// <param name="addMissing">A "type" step for a file that does not exist is fine: the session asks the user to create it first.</param>
         public static async Task<List<string>> ValidatePlanAsync(
             Plan plan,
             string? projectRoot,
             string? originFilePath,
-            IFileProvider fileProvider)
+            IFileProvider fileProvider,
+            bool addMissing = false)
         {
             var errors = new List<string>();
             var virtualFiles = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -113,6 +115,10 @@ namespace GhostCoder.Core.Planning
                         errors.Add($"{stepLabel}: file does not exist.");
                     }
                     virtualFiles[normKey] = null;
+                }
+                else if (text == null && step.Kind == StepKind.Type && addMissing)
+                {
+                    virtualFiles[normKey] = step.Code;
                 }
                 else if (text == null)
                 {

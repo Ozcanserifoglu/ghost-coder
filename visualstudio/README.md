@@ -40,7 +40,7 @@ GhostCoder/
 1. **AI Code Plans**: Supports `type`, `delete_code`, `create_file`, and `delete_file` steps.
 2. **Interactive Ghost Text**: Rendered at the caret or bracket hole position with low-contrast styling on Visual Studio's `IAdornmentLayer`.
 3. **Outside-In Bracket Typing**: Experience typing outer structures first (`foo() {}`), then pressing left arrow `←` to fill inner arguments, or choose linear left-to-right typing.
-4. **Code Deletion Strikethrough**: Code to delete is highlighted in translucent red with strikethrough. Once deleted, the editor automatically transitions to the next step.
+4. **Code Deletion Strikethrough**: Code to delete is highlighted in translucent red with strikethrough. Once all of it is deleted, the editor automatically transitions to the next step.
 5. **Panel Window & Statusbar**:
    - A small borderless window floating over Visual Studio (drag it by its header, its height follows the content) showing progress, the current step's code, details and settings. It runs the same web panel as VS Code (`shared/panel`).
    - Status bar integration updating progress on `IVsStatusbar`.
@@ -61,8 +61,15 @@ GhostCoder/
 | Shortcut | Command | Action |
 |---|---|---|
 | `Ctrl+Alt+G` | `Ghost Coder: Start Session` | Opens the panel with the task box focused; `Ctrl+Enter` generates the plan (needs an Anthropic API key, saved encrypted from the panel) |
+| `Tab` | | Fills in the rest of the ghost line (or the next word, or nothing: panel settings → Editor) |
 | `Ctrl+Alt+.` | `Ghost Coder: Skip Step` | Types or deletes code for you (never deletes files) |
 | `Ctrl+Alt+H` | `Ghost Coder: Toggle Hint Mode` | Cycles hint mode: line → word → off |
+
+---
+
+## Updates
+
+When Visual Studio starts, Ghost Coder looks for a newer release and shows a banner in the panel. **Install** downloads it, checks its SHA-256 and opens the installer; close Visual Studio to finish. Turn the check off in the panel (Settings → Editor).
 
 ---
 
@@ -72,7 +79,7 @@ GhostCoder/
 ```powershell
 dotnet test
 ```
-All 13 tests run in < 100ms and verify Matcher, YAML indent sensitivity, Outside-in brackets, Virtual file validation, Path traversal security, MCP server protocol, and Session safety.
+They cover the matcher, plan validation, path safety, the MCP server and bridge, sessions, statistics and updates, and run the cases shared with the VS Code extension (`shared/testcases`).
 
 ### 2. Build the VSIX Package
 ```powershell

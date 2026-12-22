@@ -9,6 +9,7 @@ const PROMPTS = path.join(__dirname, '..', 'shared', 'prompts');
 const readPrompt = (f) => fs.readFileSync(path.join(PROMPTS, f), 'utf8').replace(/\r\n/g, '\n').replace(/\n+$/, '');
 const RULES = readPrompt('plan-rules.md');
 const SYSTEM = readPrompt('system.md');
+const EXPLAIN = readPrompt('explain.md');
 const VARIANTS = JSON.parse(readPrompt('variants.json'));
 
 function renderPrompt(template, vars) {
@@ -22,6 +23,26 @@ function renderPrompt(template, vars) {
 const planRules = (language, agent) => renderPrompt(RULES, { language, ...VARIANTS[agent ? 'agent' : 'editor'] });
 
 const SYSTEM_PROMPT = (language) => renderPrompt(SYSTEM, { language, planRules: planRules(language, false) });
+
+const EXPLAIN_PROMPT = (language) => renderPrompt(EXPLAIN, { language });
+
+// Files that usually hold passwords or keys (shared/testcases/secret-files.json). Judged by the name only.
+const SECRET_FILES = [
+  /^\.env(\..+)?$/, /\.env$/, /^\.(npmrc|pypirc|netrc|git-credentials|pgpass|htpasswd)$/, /^_netrc$/,
+  /^credentials(\.json)?$/, /^secrets\.(json|ya?ml|toml)$/, /^local\.settings\.json$/, /^service-account.*\.json$/,
+  /\.(tfvars|pem|key|pfx|p12|jks|keystore|ppk|kdbx)$/, /^id_(rsa|dsa|ecdsa|ed25519)$/, /^kubeconfig$/,
+];
+const ENV_TEMPLATE = /^\.env\.(example|sample|template|dist)$/;
+
+/** Whether a file's content must not go out with a plan request without asking. */
+function isSecretFile(file) {
+  const name = String(file || '').split(/[\\/]/).pop().toLowerCase();
+  return !ENV_TEMPLATE.test(name) && SECRET_FILES.some((re) => re.test(name));
+}
+
+/** The request again, after the plan it gave did not fit the files. */
+const buildRetryMessage = (message, errors) => `${message}\n\nA plan you made for this task was rejected because it does not fit the files. `
+  + `Return a complete corrected plan. Problems:\n- ${errors.join('\n- ')}`;
 
 function buildUserMessage({ fileName, languageId, text, cursorLine, selection, prompt, projectFiles = [], otherFiles = [] }) {
   const MAX = 120000;
@@ -55,7 +76,7 @@ ${prompt}`;
 // Effort levels of the Messages API (output_config.effort); a model supports some of them (see parseModels).
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-async function callClaude({ apiKey, model, maxTokens, system, user, signal, effort }) {
+async function callClaude({ apiKey, model, maxTokens, system, user, signal, effort, cutOff = 'The plan was cut off (max_tokens reached). Try a smaller task.' }) {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     signal,
@@ -84,7 +105,7 @@ async function callClaude({ apiKey, model, maxTokens, system, user, signal, effo
     throw new Error(`The model declined this request.${explanation ? ` ${explanation}` : ''}`);
   }
   if (data.stop_reason === 'max_tokens') {
-    throw new Error('The plan was cut off (max_tokens reached). Try a smaller task.');
+    throw new Error(cutOff);
   }
   return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
 }
@@ -170,4 +191,4 @@ function normalizePlan(input) {
   return plan;
 }
 
-module.exports = { SYSTEM_PROMPT, planRules, renderPrompt, buildUserMessage, callClaude, parsePlan, normalizePlan, EFFORTS, parseModels, listModels };
+module.exports = { SYSTEM_PROMPT, EXPLAIN_PROMPT, planRules, renderPrompt, buildUserMessage, buildRetryMessage, isSecretFile, callClaude, parsePlan, normalizePlan, EFFORTS, parseModels, listModels };

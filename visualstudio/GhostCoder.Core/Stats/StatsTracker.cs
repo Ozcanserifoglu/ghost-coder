@@ -97,18 +97,18 @@ namespace GhostCoder.Core.Stats
         /// <summary>
         /// What the user typed themselves in a step. A typed step earns all of its code; a skipped one only what
         /// was typed correctly before skipping (up to <paramref name="errorAt"/>). Whitespace is not counted.
-        /// Other kinds earn nothing.
+        /// Other kinds earn nothing. <paramref name="accepted"/>: the characters (without whitespace) Tab filled in;
+        /// they are not typed, and the lines shrink in proportion.
         /// </summary>
-        public static StepCredit Credit(StepKind kind, string code, string? typed, int? errorAt, bool skipped)
+        public static StepCredit Credit(StepKind kind, string code, string? typed, int? errorAt, bool skipped, long accepted = 0)
         {
             if (kind != StepKind.Type) return new StepCredit(0, 0);
-            if (!skipped)
-            {
-                return new StepCredit(CodeMatcher.StripWs(code).Length, code.Split('\n').Count(l => !string.IsNullOrWhiteSpace(l)));
-            }
-            string t = typed ?? string.Empty;
-            string good = errorAt.HasValue ? t.Substring(0, System.Math.Min(System.Math.Max(errorAt.Value, 0), t.Length)) : t;
-            return new StepCredit(CodeMatcher.StripWs(good).Length, 0);
+            string t = skipped ? typed ?? string.Empty : code;
+            string good = skipped && errorAt.HasValue ? t.Substring(0, System.Math.Min(System.Math.Max(errorAt.Value, 0), t.Length)) : t;
+            long chars = CodeMatcher.StripWs(good).Length;
+            long lines = skipped ? 0 : code.Split('\n').Count(l => !string.IsNullOrWhiteSpace(l));
+            long own = System.Math.Max(0, chars - accepted);
+            return new StepCredit(own, own == chars ? lines : lines * own / chars);
         }
     }
 }

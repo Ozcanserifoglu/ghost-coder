@@ -108,6 +108,11 @@ namespace GhostCoder.Tests
             errors = await PlanValidator.ValidatePlanAsync(invalidPlan4, root, null, fileProvider);
             Assert.AreEqual(1, errors.Count);
             StringAssert.Contains(errors[0], "outside the project root");
+
+            // 6. Generate plan: a "type" step may name a file that is still missing (the session asks for it first)
+            var missing = new Plan { Steps = new List<PlanStep> { new PlanStep { Kind = StepKind.Type, File = "later.js", Title = "t", Code = "a();" } } };
+            Assert.AreEqual(1, (await PlanValidator.ValidatePlanAsync(missing, root, null, fileProvider)).Count);
+            Assert.AreEqual(0, (await PlanValidator.ValidatePlanAsync(missing, root, null, fileProvider, addMissing: true)).Count);
         }
     }
 }

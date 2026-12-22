@@ -64,12 +64,15 @@ class StatsTracker {
 /**
  * What the user typed themselves in a step. A typed step earns all of its code; a skipped one only what was
  * typed correctly before skipping (up to errorAt). Whitespace is not counted. Other kinds earn nothing.
+ * `accepted`: the non-whitespace characters Tab filled in; they are not typed, and the lines shrink in proportion.
  */
-function stepCredit(kind, code, typed, errorAt, skipped) {
+function stepCredit(kind, code, typed, errorAt, skipped, accepted = 0) {
   if (kind !== 'type') return { chars: 0, lines: 0 };
-  if (!skipped) return { chars: stripWs(code).length, lines: code.split('\n').filter((l) => l.trim()).length };
-  const good = (typed || '').slice(0, errorAt != null ? errorAt : undefined);
-  return { chars: stripWs(good).length, lines: 0 };
+  const good = skipped ? (typed || '').slice(0, errorAt != null ? errorAt : undefined) : code;
+  const chars = stripWs(good).length;
+  const lines = skipped ? 0 : code.split('\n').filter((l) => l.trim()).length;
+  const own = Math.max(0, chars - accepted);
+  return { chars: own, lines: own === chars ? lines : Math.floor((lines * own) / chars) };
 }
 
 /* ------------------------------------------------------------------ */

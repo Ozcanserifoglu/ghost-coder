@@ -398,15 +398,18 @@ function runCli(file, args, cwd) {
     // stdin is closed: the tool must never wait for an answer.
     const child = spawn(command, argv, { cwd, windowsHide: true, windowsVerbatimArguments: verbatim, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
+    let stdout = ''; // the answer alone: tools print warnings on stderr
     const add = (chunk) => { if (output.length < MAX_OUTPUT) output += chunk; };
-    child.stdout.on('data', add);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { add(chunk); if (stdout.length < MAX_OUTPUT) stdout += chunk; });
     child.stderr.on('data', add);
     const timer = setTimeout(() => {
       child.kill();
       reject(new AgentConfigError(`${path.basename(file)} did not finish in ${CLI_TIMEOUT_MS / 1000} seconds.`));
     }, CLI_TIMEOUT_MS);
     child.on('error', (err) => { clearTimeout(timer); reject(new AgentConfigError(`Could not start ${path.basename(file)} (${err.message}).`)); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, output: output.trim().slice(0, MAX_OUTPUT) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, output: output.trim().slice(0, MAX_OUTPUT), stdout: stdout.trim().slice(0, MAX_OUTPUT) }); });
   });
 }
 

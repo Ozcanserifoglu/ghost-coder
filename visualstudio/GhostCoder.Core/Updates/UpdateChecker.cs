@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
@@ -24,7 +25,7 @@ namespace GhostCoder.Core.Updates
         public static string? NormalizeVersion(string? version)
         {
             if (string.IsNullOrWhiteSpace(version)) return null;
-            string s = version.Trim();
+            string s = version!.Trim();
             if (s.Length > 0 && (s[0] == 'v' || s[0] == 'V')) s = s.Substring(1);
             if (s.Length == 0) return null;
             foreach (char c in s)
@@ -66,25 +67,28 @@ namespace GhostCoder.Core.Updates
                 && u.AbsolutePath.EndsWith(".vsix", StringComparison.OrdinalIgnoreCase);
         }
 
-        public static string? PickVsixUrl(JObject data, string flavor = "vs2026")
+        /// <summary>The VSIX of a release for this editor, with the SHA-256 GitHub computed at the upload (null: none given).</summary>
+        public static (string Url, string? Sha256)? PickVsix(JObject data, string flavor = "vs2026")
         {
             var assets = data["assets"] as JArray;
             if (assets == null) return null;
             foreach (var token in assets)
             {
                 if (token is not JObject a) continue;
-                string? name = a["name"]?.ToString();
+                string name = a["name"]?.ToString() ?? string.Empty;
                 string? download = a["browser_download_url"]?.ToString();
-                if (string.IsNullOrEmpty(name) || !IsAssetUrl(download)) continue;
+                if (name.Length == 0 || !IsAssetUrl(download)) continue;
+                string digest = a["digest"]?.ToString() ?? string.Empty;
+                string? sha256 = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) && digest.Length == 71 ? digest.Substring(7) : null;
                 if (flavor == "vs2026")
                 {
-                    if (name.IndexOf("VS2026", StringComparison.OrdinalIgnoreCase) >= 0) return download;
+                    if (name.IndexOf("VS2026", StringComparison.OrdinalIgnoreCase) >= 0) return (download!, sha256);
                 }
                 else if (name.StartsWith("ghost-coder-", StringComparison.OrdinalIgnoreCase)
                     && name.EndsWith(".vsix", StringComparison.OrdinalIgnoreCase)
                     && name.IndexOf("VS2026", StringComparison.OrdinalIgnoreCase) < 0)
                 {
-                    return download;
+                    return (download!, sha256);
                 }
             }
             return null;
@@ -98,6 +102,9 @@ namespace GhostCoder.Core.Updates
             public string? Latest { get; set; }
             public string? Url { get; set; }
             public string? VsixUrl { get; set; }
+            public string? Sha256 { get; set; }
+            /// <summary>There is a newer version and its file can be checked after the download.</summary>
+            public bool CanInstall => Status == "available" && !string.IsNullOrEmpty(VsixUrl) && !string.IsNullOrEmpty(Sha256);
             public string? Message { get; set; }
         }
 
@@ -122,14 +129,15 @@ namespace GhostCoder.Core.Updates
 
                 string? html = data["html_url"]?.ToString();
                 string url = IsReleaseUrl(html) ? html! : ReleasesPage;
-                string? vsixUrl = PickVsixUrl(data, flavor);
+                var vsix = PickVsix(data, flavor);
                 return new Result
                 {
                     Status = CompareVersions(latest, current) > 0 ? "available" : "latest",
                     Current = current,
                     Latest = latest,
                     Url = url,
-                    VsixUrl = vsixUrl,
+                    VsixUrl = vsix?.Url,
+                    Sha256 = vsix?.Sha256,
                 };
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is Newtonsoft.Json.JsonException || ex is FormatException)
@@ -138,10 +146,11 @@ namespace GhostCoder.Core.Updates
             }
         }
 
-        /// <summary>Download the VSIX to a temp file and return its path.</summary>
-        public static async Task<string> DownloadVsixAsync(string vsixUrl, HttpClient? http = null, CancellationToken cancellationToken = default)
+        /// <summary>Download the VSIX to a temp file, only if it is the file GitHub lists (SHA-256), and return its path.</summary>
+        public static async Task<string> DownloadVsixAsync(string vsixUrl, string? sha256, HttpClient? http = null, CancellationToken cancellationToken = default)
         {
             if (!IsAssetUrl(vsixUrl)) throw new InvalidOperationException("Refusing to download from an unexpected URL");
+            if (string.IsNullOrEmpty(sha256)) throw new InvalidOperationException("The release has no checksum for this file, install it from the release page");
             HttpClient client = http ?? Http;
             using var response = await client.GetAsync(vsixUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
@@ -151,10 +160,16 @@ namespace GhostCoder.Core.Updates
             {
                 await input.CopyToAsync(output, 81920, cancellationToken).ConfigureAwait(false);
             }
-            if (new FileInfo(dest).Length < 100)
+            string actual;
+            using (var file = File.OpenRead(dest))
+            using (var hash = SHA256.Create())
             {
-                try { File.Delete(dest); } catch { /* ignore */ }
-                throw new InvalidOperationException("Downloaded VSIX looks empty");
+                actual = BitConverter.ToString(hash.ComputeHash(file)).Replace("-", string.Empty);
+            }
+            if (!actual.Equals(sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(dest); } catch (IOException) { /* only a temp file; it is never opened */ }
+                throw new InvalidOperationException("The downloaded file does not match the checksum of the release");
             }
             return dest;
         }

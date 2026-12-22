@@ -21,6 +21,11 @@ const LOCALES = {
     updateLatest: (v) => `You're on the latest (v${v})`,
     updateAvailable: (v) => `Update available: v${v}`,
     updateFailed: (m) => `Couldn't check: ${m}`,
+    updateInstallerOpen: (v) => `v${v}: the installer is open. Close Visual Studio to finish.`,
+    updateBanner: (v) => `Ghost Coder v${v} is available.`,
+    installUpdate: 'Install',
+    autoUpdate: 'Install new versions automatically',
+    autoUpdateVs: 'Look for a new version when Visual Studio starts',
     openUpdate: 'Open release',
     close: 'Close',
     details: 'Details',
@@ -82,6 +87,9 @@ const LOCALES = {
     recallMode: 'Recall mode: hints fade each time you start a recent plan again',
     saveAfterEveryLine: 'Save the file after every correctly typed line',
     why: 'Why this step?',
+    explainLine: 'Explain this line',
+    explaining: 'Asking the model…',
+    explainFailed: (m) => `Couldn't explain it: ${m}`,
     model: 'Model',
     modelNeedsKey: 'Add your API key to choose',
     modelsLoading: 'Loading…',
@@ -168,6 +176,11 @@ const LOCALES = {
     updateLatest: (v) => `En güncel sürümdesin (v${v})`,
     updateAvailable: (v) => `Güncelleme var: v${v}`,
     updateFailed: (m) => `Kontrol edilemedi: ${m}`,
+    updateInstallerOpen: (v) => `v${v}: kurucu açıldı. Bitirmek için Visual Studio'yu kapat.`,
+    updateBanner: (v) => `Ghost Coder v${v} çıktı.`,
+    installUpdate: 'Kur',
+    autoUpdate: 'Yeni sürümleri otomatik kur',
+    autoUpdateVs: 'Visual Studio açılırken yeni sürüm var mı bak',
     openUpdate: 'Sürümü aç',
     close: 'Kapat',
     details: 'Detaylar',
@@ -229,6 +242,9 @@ const LOCALES = {
     recallMode: 'Hatırlama modu: eski bir planı tekrar açtıkça ipuçları azalır',
     saveAfterEveryLine: 'Doğru yazılan her satırdan sonra dosyayı kaydet',
     why: 'Neden bu adım?',
+    explainLine: 'Bu satırı açıkla',
+    explaining: 'Modele soruluyor…',
+    explainFailed: (m) => `Açıklanamadı: ${m}`,
     model: 'Model',
     modelNeedsKey: 'Seçmek için API anahtarını ekle',
     modelsLoading: 'Yükleniyor…',
@@ -349,6 +365,9 @@ let errorDetails = [];
 let updateBusy = false;
 let updateInfo = null; // last "update" message from the host ({ status, current, latest?, url?, message? })
 let errorReplayFix = null;
+let lineExp = null; // "Explain this line": the last lineExplanation of the current step
+let lineExpHtml = '';
+let updateDismissed = null; // the version whose banner the user closed
 let usageNotice = null; // a plan limit nearly reached (yellow banner below an error)
 const USAGE_WARN_AT = 90; // % of a window
 let stats = null; // last "stats" message; the section stays hidden until one arrives
@@ -486,6 +505,7 @@ root.innerHTML = `
       ${['line', 'word', 'off'].map((m) => `<button data-a="ghostMode" data-mode="${m}" title="${esc(STRINGS.hint[m])}">${esc(STRINGS.hintPick[m])}</button>`).join('')}
     </div>
     <section id="session"></section>
+    <div id="lineExplain" role="status"></div>
     <section id="taskBox">
       <div class="composer" id="composer">
         <textarea id="task" rows="1" placeholder="${esc(STRINGS.taskPlaceholder)}"></textarea>
@@ -554,6 +574,7 @@ root.innerHTML = `
         <label class="check"><input type="checkbox" id="chkConflicting"><span id="lblConflicting">${esc(STRINGS.conflicting)}</span></label>
         <label class="check"><input type="checkbox" id="chkSaveAfterLine"><span id="lblSaveAfterLine">${esc(STRINGS.saveAfterEveryLine)}</span></label>
         <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span id="lblStartup">${esc(STRINGS.openOnStartup)}</span></label>
+        <label class="check" id="rowAutoUpdate" hidden><input type="checkbox" id="chkAutoUpdate"><span id="lblAutoUpdate">${esc(STRINGS.autoUpdate)}</span></label>
         <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span id="lblRecall">${esc(STRINGS.recallMode)}</span></label>
         <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span id="lblOnTop">${esc(STRINGS.alwaysOnTop)}</span></label>
       </div>
@@ -563,6 +584,7 @@ root.innerHTML = `
       <div class="update-row">
         <button class="link" data-a="checkUpdates" id="btnCheckUpdates">${esc(STRINGS.checkUpdates)}</button>
         <span class="dim" id="updateState"></span>
+        <button class="link strong" data-a="installUpdate" id="btnInstallUpdate" hidden>${esc(STRINGS.installUpdate)}</button>
         <button class="link strong" data-a="openUpdate" id="btnOpenUpdate" hidden>${esc(STRINGS.openUpdate)}</button>
       </div>
     </div>
@@ -752,6 +774,7 @@ function applyLang(id) {
   setText('lblSettingsFoot', STRINGS.settingsFoot);
   setText('btnCheckUpdates', STRINGS.checkUpdates);
   setText('btnOpenUpdate', STRINGS.openUpdate);
+  setText('btnInstallUpdate', STRINGS.installUpdate);
   renderUpdate();
   if ($('selLang')) $('selLang').value = lang;
   modelSig = ''; // refresh localized effort/model labels
@@ -896,7 +919,7 @@ let celebrated = ''; // the finished plan whose confetti already fell
 
 // Live typing speed (WPM) tracker: counts active typing intervals (gaps <= 15s) across the current session.
 const WPM_IDLE_MS = 15 * 1000;
-let wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, finalWpm: null };
+let wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, accepted: 0, finalWpm: null };
 
 function updateWpm(s) {
   if (s.phase !== 'in_progress') {
@@ -904,18 +927,19 @@ function updateWpm(s) {
       const cur = currentWpm();
       if (cur != null) wpm.finalWpm = cur;
     } else {
-      wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, finalWpm: null };
+      wpm = { planKey: '', lastAt: 0, activeMs: 0, chars: 0, stepIdx: -1, progress: 0, accepted: 0, finalWpm: null };
     }
     return;
   }
   const key = `${s.summary || ''}|${s.steps.length}`;
   const now = Date.now();
   if (wpm.planKey !== key) {
-    wpm = { planKey: key, lastAt: 0, activeMs: 0, chars: 0, stepIdx: s.stepIdx, progress: s.progress || 0, finalWpm: null };
+    wpm = { planKey: key, lastAt: 0, activeMs: 0, chars: 0, stepIdx: s.stepIdx, progress: s.progress || 0, accepted: s.accepted || 0, finalWpm: null };
     return;
   }
   const prog = s.progress || 0;
-  if (s.stepIdx === wpm.stepIdx && prog > wpm.progress) {
+  // What Tab filled in is not typing speed.
+  if (s.stepIdx === wpm.stepIdx && prog > wpm.progress && (s.accepted || 0) === wpm.accepted) {
     const delta = prog - wpm.progress;
     // Ignore large jumps from skipping a step
     if (delta <= 12) {
@@ -927,6 +951,7 @@ function updateWpm(s) {
   }
   wpm.stepIdx = s.stepIdx;
   wpm.progress = prog;
+  wpm.accepted = s.accepted || 0;
 }
 
 function currentWpm() {
@@ -1032,8 +1057,20 @@ function renderSession() {
   const folded = document.querySelector('#session .explanation.clamp');
   const more = folded && folded.nextElementSibling;
   if (more && more.dataset.a === 'why' && folded.scrollHeight <= folded.clientHeight + 1 && !(state.recall > 0)) { folded.classList.remove('clamp'); more.remove(); }
+  renderLineExplain();
   renderStepList();
   renderChrome();
+}
+
+/** The answer to "Explain this line". Its own element: the session section is redrawn with every key. */
+function renderLineExplain() {
+  const m = lineExp;
+  const html = !m ? '' : `<div class="line-explain"><div class="line-explain-head"><code class="ellipsis">${esc(m.line)}</code>`
+    + `<button class="link" data-a="dismissLine">${esc(STRINGS.dismiss)}</button></div>`
+    + `<div>${esc(m.status === 'loading' ? STRINGS.explaining : m.status === 'error' ? STRINGS.explainFailed(m.message) : m.text)}</div></div>`;
+  if (html === lineExpHtml) return;
+  lineExpHtml = html;
+  $('lineExplain').innerHTML = html;
 }
 
 /* Details: every step of the plan, ticked off; clicking any step peeks at its explanation and code without changing active typing. */
@@ -1241,7 +1278,8 @@ function stepBody(cur) {
     const plain = dedent(cur.code || '').text;
     return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code${ui.hideCode ? ' hidden' : ''}">${typedCodeHtml(cur.code || '', state.progress, state.error)}</pre></div></div>
       <div class="links"><button class="link strong" data-a="focusEditor">${esc(STRINGS.backToEditor)}</button>
-      <button class="link" data-a="toggleCode">${esc(ui.hideCode ? STRINGS.showCode : STRINGS.hideCode)}</button></div>`;
+      <button class="link" data-a="toggleCode">${esc(ui.hideCode ? STRINGS.showCode : STRINGS.hideCode)}</button>
+      <button class="link" data-a="explainLine">${esc(STRINGS.explainLine)}</button></div>`;
   }
   if (cur.kind === 'delete_code') {
     const plain = dedent(cur.code || '').text;
@@ -1294,6 +1332,7 @@ function renderUpdate() {
   const stateEl = $('updateState');
   const open = $('btnOpenUpdate');
   if (!btn || !stateEl || !open) return;
+  $('btnInstallUpdate').hidden = updateBusy || !updateInfo || updateInfo.status !== 'available' || !updateInfo.canInstall;
   btn.disabled = updateBusy;
   btn.textContent = STRINGS.checkUpdates;
   open.textContent = STRINGS.openUpdate;
@@ -1311,7 +1350,7 @@ function renderUpdate() {
     stateEl.textContent = STRINGS.updateInstalling(updateInfo.latest || '?');
     open.hidden = true;
   } else if (updateInfo.status === 'installed') {
-    stateEl.textContent = STRINGS.updateInstalled(updateInfo.latest || '?');
+    stateEl.textContent = (hostInfo.name === 'visualstudio' ? STRINGS.updateInstallerOpen : STRINGS.updateInstalled)(updateInfo.latest || '?');
     open.hidden = !updateInfo.url;
   } else if (updateInfo.status === 'available') {
     stateEl.textContent = STRINGS.updateAvailable(updateInfo.latest || '?');
@@ -1396,6 +1435,9 @@ function renderChrome() {
   // Host options: a switch only for the ones the host sends.
   $('rowStartup').hidden = typeof hostInfo.openOnStartup !== 'boolean';
   $('chkStartup').checked = !!hostInfo.openOnStartup;
+  $('rowAutoUpdate').hidden = typeof hostInfo.autoUpdate !== 'boolean';
+  $('chkAutoUpdate').checked = !!hostInfo.autoUpdate;
+  $('lblAutoUpdate').textContent = hostInfo.name === 'visualstudio' ? STRINGS.autoUpdateVs : STRINGS.autoUpdate;
   $('rowRecall').hidden = typeof hostInfo.recallMode !== 'boolean';
   $('chkRecall').checked = !!hostInfo.recallMode;
   $('rowOnTop').hidden = typeof hostInfo.alwaysOnTop !== 'boolean';
@@ -1412,7 +1454,10 @@ function renderChrome() {
       : '';
 
   const notice = errorMessage || usageNotice;
-  if (!notice) {
+  if (!notice && updateInfo && updateInfo.status === 'available' && updateInfo.canInstall && !updateBusy && updateInfo.latest !== updateDismissed) {
+    $('banner').innerHTML = `<div class="banner notice"><span class="grow">${esc(STRINGS.updateBanner(updateInfo.latest))}</span>`
+      + `<button class="link strong" data-a="installUpdate">${esc(STRINGS.installUpdate)}</button><button class="link" data-a="dismissUpdate">${esc(STRINGS.dismiss)}</button></div>`;
+  } else if (!notice) {
     $('banner').innerHTML = '';
   } else if (errorMessage) {
     const extraDetails = errorDetails.length > 1
@@ -1592,6 +1637,15 @@ document.addEventListener('click', (e) => {
       renderUpdate();
       host.post({ type: 'checkUpdates' });
       return;
+    case 'installUpdate':
+      if (updateBusy) return;
+      updateBusy = true;
+      renderUpdate();
+      renderChrome();
+      host.post({ type: 'installUpdate' });
+      return;
+    case 'dismissUpdate': updateDismissed = updateInfo && updateInfo.latest; renderChrome(); return;
+    case 'dismissLine': lineExp = null; renderLineExplain(); reportHeight(); return;
     case 'openUpdate':
       if (updateInfo && typeof updateInfo.url === 'string') host.post({ type: 'openUpdate', url: updateInfo.url });
       return;
@@ -1622,6 +1676,7 @@ $('selEffort').addEventListener('change', (e) => {
 });
 $('chkRecall').addEventListener('change', (e) => host.post({ type: 'setRecallMode', value: e.target.checked }));
 $('chkStartup').addEventListener('change', (e) => host.post({ type: 'setOpenOnStartup', value: e.target.checked }));
+$('chkAutoUpdate').addEventListener('change', (e) => host.post({ type: 'setAutoUpdate', value: e.target.checked }));
 $('chkOnTop').addEventListener('change', (e) => host.post({ type: 'setAlwaysOnTop', value: e.target.checked }));
 
 /* The task box starts one line tall (24px, centered with the send button) and grows with the text (up to ~5 lines). */
@@ -1679,12 +1734,19 @@ host.listen((m) => {
       if (!Array.isArray(state.steps)) state.steps = [];
       if (state.phase === 'in_progress') { errorMessage = null; errorDetails = []; errorReplayFix = null; }
       if (state.stepIdx !== prevStep || state.phase !== prevPhase) ui.previewStep = null;
+      if (state.phase !== 'in_progress' || (lineExp && lineExp.stepIdx !== state.stepIdx)) lineExp = null;
       updateWpm(state);
       if (ghost) ghost.observe(state);
       renderSession();
       if (historyMsg) renderHistory(); // Again is off during a session
       break;
     }
+    case 'lineExplanation':
+      if (state.phase !== 'in_progress' || m.stepIdx !== state.stepIdx) break; // an answer for a step that is over
+      lineExp = { stepIdx: m.stepIdx, status: m.status, line: String(m.line || ''), text: String(m.text || ''), message: String(m.message || '') };
+      renderLineExplain();
+      reportHeight();
+      break;
     case 'stats':
       stats = m;
       renderStats();
@@ -1736,8 +1798,10 @@ host.listen((m) => {
         latest: m.latest,
         url: typeof m.url === 'string' ? m.url : null,
         message: typeof m.message === 'string' ? m.message : '',
+        canInstall: m.canInstall === true,
       };
       renderUpdate();
+      renderChrome();
       break;
   }
 });

@@ -113,6 +113,14 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   assert.strictEqual(st.state, 'in_progress');
   assert.strictEqual(st.step, 1);
 
+  // A second plan never replaces the one being typed without the user's yes
+  const second = { project_root: '/proj', summary: 's2', steps: [{ kind: 'type', file: 'src/app.js', title: 'other', explanation: '', code: 'other();' }] };
+  r = await call('ghost_coder_start', second);
+  assert.strictEqual(r.isError, true);
+  assert.ok(/NOT started/.test(r.content[0].text) && /Do NOT edit/.test(r.content[0].text), r.content[0].text);
+  assert.ok(messages.some((m) => /sent a new plan. Replace the running one \(step 1\/2\)/.test(m)), messages.join(' | '));
+  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).step, 1, 'the running plan goes on');
+
   const ln = app.text.indexOf('console.log');
   applyEdit(app, ln, app.text.length, ''); // the user deleted the line
   await sleep(600);
@@ -136,6 +144,13 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   assert.strictEqual(r.isError, false, r.content[0].text);
   await sleep(100);
   assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).state, 'in_progress');
+  const vscode = require('vscode');
+  const warn = vscode.window.showWarningMessage;
+  vscode.window.showWarningMessage = async (m, ...items) => items.find((i) => i === 'Replace');
+  r = await call('ghost_coder_start', second);
+  vscode.window.showWarningMessage = warn;
+  assert.strictEqual(r.isError, false, 'the user said Replace: ' + r.content[0].text);
+  await sleep(100);
   await M.commands['ghostCoder.toggleAgentMode']();
   await agent._test.whenIdle();
   await M.commands['ghostCoder.toggleAgentMode']();

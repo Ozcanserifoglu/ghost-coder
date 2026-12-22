@@ -234,7 +234,7 @@ namespace GhostCoder.Tests
 
             foreach (var c in root["stepCredit"]!)
             {
-                var credit = StatsTracker.Credit(WireNames.ParseStepKind((string)c["kind"]!), (string)c["code"]!, (string?)c["typed"], (int?)c["errorAt"], (bool)c["skipped"]!);
+                var credit = StatsTracker.Credit(WireNames.ParseStepKind((string)c["kind"]!), (string)c["code"]!, (string?)c["typed"], (int?)c["errorAt"], (bool)c["skipped"]!, (long?)c["accepted"] ?? 0);
                 AssertJson(c["expect"]!, new JObject { ["chars"] = credit.Chars, ["lines"] = credit.Lines }, (string)c["name"]!);
             }
 
@@ -346,6 +346,61 @@ namespace GhostCoder.Tests
                     Assert.AreEqual((int)c["expectFileLines"]!, file.Split('\n').Length, name);
                 }
             }
+        }
+
+        [TestMethod]
+        public void UserMessage_Retry()
+        {
+            foreach (var c in JObject.Parse(File.ReadAllText(SharedPath("testcases", "user-message.json")))["retry"]!)
+            {
+                Assert.AreEqual((string)c["expect"]!, LlmClient.BuildRetryMessage((string)c["message"]!, c["errors"]!.Values<string>().OfType<string>()), (string)c["name"]!);
+            }
+        }
+
+        [TestMethod]
+        public void SecretFileNames()
+        {
+            var root = JObject.Parse(File.ReadAllText(SharedPath("testcases", "secret-files.json")));
+            foreach (string f in root["secret"]!.Values<string>().OfType<string>()) Assert.IsTrue(GhostCoder.Core.Security.SecretFiles.IsSecret(f), "secret: " + f);
+            foreach (string f in root["normal"]!.Values<string>().OfType<string>()) Assert.IsFalse(GhostCoder.Core.Security.SecretFiles.IsSecret(f), "not secret: " + f);
+            var picked = LlmClient.PickOtherFiles(new[] { ("src/a.js", "a"), (".env", "TOKEN=x") });
+            CollectionAssert.AreEqual(new[] { "src/a.js" }, picked.Select(f => f.Path).ToArray());
+        }
+
+        [TestMethod]
+        public void ExplainLine()
+        {
+            var root = JObject.Parse(File.ReadAllText(SharedPath("testcases", "explain.json")));
+            foreach (var c in root["currentLine"]!)
+            {
+                var line = LineExplainer.CurrentLine((string)c["code"]!, (int)c["index"]!);
+                Assert.AreEqual((int)c["expect"]!["number"]!, line.Number, (string)c["name"]!);
+                Assert.AreEqual((string)c["expect"]!["text"]!, line.Text, (string)c["name"]!);
+            }
+            foreach (var c in root["message"]!)
+            {
+                var i = c["input"]!;
+                string actual = LineExplainer.BuildMessage((string?)i["file"], (string)i["title"]!, (string?)i["explanation"], (string)i["code"]!,
+                    new CodeLine((int)i["line"]!["number"]!, (string)i["line"]!["text"]!), (string)i["typed"]!);
+                Assert.AreEqual((string)c["expect"]!, actual, (string)c["name"]!);
+            }
+            StringAssert.Contains(PromptTemplates.ExplainPrompt("Turkish"), "(in Turkish)");
+        }
+
+        [TestMethod]
+        public void ExplainLine_ClaudeCodeWarningsAreNotTheAnswer()
+        {
+            Assert.AreEqual("It sorts.", LineExplainer.AskClaudeCode(new ClaudeCli(new CliResult(0, "It sorts.\nWarning: sign in", "It sorts.\n")), "s", "u"));
+            var ex = Assert.ThrowsExactly<AgentConfigException>(() => LineExplainer.AskClaudeCode(new ClaudeCli(new CliResult(1, "not signed in", "")), "s", "u"));
+            StringAssert.Contains(ex.Message, "not signed in");
+        }
+
+        private sealed class ClaudeCli : IAgentCli
+        {
+            private readonly CliResult _result;
+            public ClaudeCli(CliResult result) { _result = result; }
+            public string? Find(string name) => name == "claude" ? "claude.exe" : null;
+            public CliResult Run(string path, IReadOnlyList<string> args) => _result;
         }
 
         [TestMethod]

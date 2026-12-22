@@ -10,12 +10,16 @@ namespace GhostCoder.Core.Agents
     public sealed class CliResult
     {
         public int ExitCode { get; }
+        /// <summary>stdout and stderr.</summary>
         public string Output { get; }
+        /// <summary>The answer alone: tools print warnings on stderr.</summary>
+        public string StdOut { get; }
 
-        public CliResult(int exitCode, string output)
+        public CliResult(int exitCode, string output, string? stdOut = null)
         {
             ExitCode = exitCode;
             Output = output;
+            StdOut = stdOut ?? output;
         }
     }
 
@@ -111,7 +115,8 @@ namespace GhostCoder.Core.Agents
             process.WaitForExit(); // let the output readers finish
             string output = (stdout.Result + "\n" + stderr.Result).Trim();
             if (output.Length > MaxOutput) output = output.Substring(0, MaxOutput);
-            return new CliResult(process.ExitCode, output);
+            string answer = stdout.Result.Length > MaxOutput ? stdout.Result.Substring(0, MaxOutput) : stdout.Result;
+            return new CliResult(process.ExitCode, output, answer);
         }
 
         /// <summary>A command line that CommandLineToArgvW (and the C runtime) splits back into exactly these arguments.</summary>

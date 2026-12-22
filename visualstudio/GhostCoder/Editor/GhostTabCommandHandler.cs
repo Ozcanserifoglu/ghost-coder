@@ -57,8 +57,11 @@ namespace GhostCoder.Editor
             // Applying directly to ITextBuffer records a normal undo unit and triggers DocumentChangeForwarder.
             using (var edit = buffer.CreateEdit())
             {
-                edit.Replace(new Span(clampedStart, clampedLen), insertText);
-                edit.Apply();
+                if (edit.Replace(new Span(clampedStart, clampedLen), insertText)) // false: a read-only region
+                {
+                    session.NoteAccepted(insertText);
+                    edit.Apply();
+                }
             }
 
             var newSnapshot = buffer.CurrentSnapshot;
