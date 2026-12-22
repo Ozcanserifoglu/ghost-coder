@@ -61,7 +61,18 @@ function git(cwd, args) {
     assert.deepStrictEqual(status.trackedChanged, ['app.js'], 'only plan tracked files listed');
     assert.deepStrictEqual(status.untrackedCreated, ['new.js'], 'only plan create_file untracked files listed');
 
+    // Without the copies nothing is reset.
+    fs.writeFileSync(path.join(base, 'blocked'), 'a file where the folder should be');
+    const refused = await resetPlanFiles(repo, status, path.join(base, 'blocked'));
+    assert.strictEqual(refused.ok, false);
+    assert.ok(/backup failed/.test(refused.error), refused.error);
+    assert.strictEqual(fs.readFileSync(path.join(repo, 'app.js'), 'utf8'), 'const x = 999;\n', 'nothing reset without a backup');
+
+    process.env.GHOST_CODER_HOME = path.join(base, 'home');
     const res = await resetPlanFiles(repo, status);
+    assert.ok(res.backupDir.startsWith(path.join(base, 'home', 'backups')), res.backupDir);
+    assert.strictEqual(fs.readFileSync(path.join(res.backupDir, 'app.js'), 'utf8'), 'const x = 999;\n', 'the changes are kept as a copy');
+    assert.strictEqual(fs.readFileSync(path.join(res.backupDir, 'new.js'), 'utf8'), 'export const created = true;\n');
     assert.strictEqual(res.ok, true);
     assert.strictEqual(fs.readFileSync(path.join(repo, 'app.js'), 'utf8'), 'const x = 1;\n', 'app.js reverted');
     assert.strictEqual(fs.existsSync(path.join(repo, 'new.js')), false, 'new.js removed');

@@ -219,6 +219,13 @@ async function type(str) {
   assert.strictEqual((decorations.get(`/proj/src/d.js#${DECO.ghost}`) || []).length, 0, 'ghost should be cleared');
   console.log('Scenario 4 (external change) passed ✓');
 
+  await ext._whenStatsSaved();
+  const statsNow = () => {
+    const day = JSON.parse(require('fs').readFileSync(require('path').join(process.env.GHOST_CODER_HOME, 'stats.json'), 'utf8')).days;
+    return day[require('../src/stats').localDay()];
+  };
+  const typedBefore = statsNow().chars;
+
   /* ---------- Scenario 5: Tab accepts ghost text (line, newline+indent, error recovery) ---------- */
   M.config.bracketOrder = 'linear';
   messages.length = 0;
@@ -268,6 +275,7 @@ async function type(str) {
   if (process.env.MOCK_LOG) console.log(JSON.stringify(stats.days[today]));
   const rec = stats.days[today];
   assert.ok(rec, 'today should be recorded');
+  assert.strictEqual(rec.chars - typedBefore, 2, 'scenario 5: only the "tr" typed by hand counts, not what Tab filled in');
   assert.deepStrictEqual([rec.sessions, rec.finished, rec.stopped, rec.agents], [5, 4, 1, { api: 5 }]);
   assert.ok(rec.chars > 0 && rec.lines > 0 && rec.steps > 0, JSON.stringify(rec));
   assert.ok(rec.skippedSteps >= 2, 'scenario 2 skipped steps: ' + JSON.stringify(rec));

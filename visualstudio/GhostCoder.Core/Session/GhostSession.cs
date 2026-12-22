@@ -39,6 +39,8 @@ namespace GhostCoder.Core.Session
         public string? Snapshot { get; set; }
         /// <summary>delete_code: the document before the first change outside the marked code (undoing back to it clears the warning).</summary>
         public string? GoodSnapshot { get; set; }
+        /// <summary>Characters (without whitespace) Tab filled in: the statistics don't count them as typed.</summary>
+        public long AcceptedChars { get; set; }
     }
 
     public class GhostSession
@@ -225,7 +227,7 @@ namespace GhostCoder.Core.Session
                     typed = doc.Substring(a, Math.Max(0, Math.Min(cur.End, doc.Length) - a));
                 }
                 var res = cur.MatchResult;
-                _skipCredit = StatsTracker.Credit(step.Kind, step.Code, typed, res != null && res.Error ? res.ErrorAt : (int?)null, true);
+                _skipCredit = StatsTracker.Credit(step.Kind, step.Code, typed, res != null && res.Error ? res.ErrorAt : (int?)null, true, cur.AcceptedChars);
             }
 
             if (cur.Kind == StepKind.Type)
@@ -392,6 +394,7 @@ namespace GhostCoder.Core.Session
                 return false;
             }
 
+            NoteAccepted(insertText);
             await SelfEditAsync(() => _host.ReplaceTextAsync(cur.FilePath, replaceStart, replaceLength, insertText));
             await OnDocumentChangedAsync(cur.FilePath, replaceStart, replaceLength, insertText);
             if (State == SessionState.InProgress && CurrentStepState != null && CurrentStepState.FilePath == cur.FilePath)
@@ -399,6 +402,15 @@ namespace GhostCoder.Core.Session
                 await _host.SetSelectionAsync(cur.FilePath, caretAfter, 0);
             }
             return true;
+        }
+
+        /// <summary>
+        /// Tab is about to insert this text into the current step. Call it before the edit: the edit's change event may
+        /// already complete the step.
+        /// </summary>
+        public void NoteAccepted(string insertText)
+        {
+            if (CurrentStepState != null) CurrentStepState.AcceptedChars += CodeMatcher.StripWs(insertText).Length;
         }
 
         public void CycleGhostMode()
@@ -515,7 +527,8 @@ namespace GhostCoder.Core.Session
             await _host.OpenFileAsync(filePath);
             string docText = await _host.GetDocumentTextAsync(filePath) ?? string.Empty;
 
-            int pos = docText.Length;
+            int pos = _lastEnd.TryGetValue(filePath, out int last) ? Math.Min(last, docText.Length) : docText.Length;
+            bool fromAnchor = false;
             if (!string.IsNullOrEmpty(step.Anchor))
             {
                 int nearLine = _lastEnd.TryGetValue(filePath, out int lastOff) ? LineNumberAtOffset(docText, Math.Min(lastOff, docText.Length)) : 0;
@@ -523,21 +536,33 @@ namespace GhostCoder.Core.Session
                 if (anchorLine >= 0)
                 {
                     pos = GetLineEndOffset(docText, anchorLine);
+                    fromAnchor = true;
                 }
-            }
-            else if (_lastEnd.TryGetValue(filePath, out int last))
-            {
-                pos = Math.Min(last, docText.Length);
+                else
+                {
+                    await _host.ShowMessageAsync($"Ghost Coder: line \"{step.Anchor!.Trim()}\" not found, continuing where you left off.", "warning");
+                }
             }
 
             string indent = System.Text.RegularExpressions.Regex.Match(step.Code, @"^[ \t]*").Value;
-            bool openAbove = _openAbove.TryGetValue(filePath, out bool oa) && oa;
+            bool openAbove = !fromAnchor && _openAbove.TryGetValue(filePath, out bool oa) && oa;
             _openAbove.Remove(filePath);
 
             // Keep the file's own line endings so CRLF files don't end up with mixed endings.
             string nl = DetectNewline(docText);
             int startPos;
-            if (pos >= docText.Length || docText.Length == 0)
+            // After a delete step the new code goes where the old code was: into the line if it was left empty, else above it.
+            int lineStart = LineStart(docText, pos);
+            int lineEnd = LineEnd(docText, pos);
+            if (openAbove && string.IsNullOrWhiteSpace(docText.Substring(lineStart, lineEnd - lineStart)))
+            {
+                if (docText.Substring(lineStart, lineEnd - lineStart) != indent)
+                {
+                    await SelfEditAsync(() => _host.ReplaceTextAsync(filePath, lineStart, lineEnd - lineStart, indent));
+                }
+                startPos = lineStart + indent.Length;
+            }
+            else if (pos >= docText.Length || docText.Length == 0)
             {
                 string toInsert = (docText.EndsWith("\n") || docText.Length == 0) ? indent : nl + indent;
                 await SelfEditAsync(() => _host.InsertTextAsync(filePath, docText.Length, toInsert));
@@ -545,8 +570,8 @@ namespace GhostCoder.Core.Session
             }
             else if (openAbove)
             {
-                await SelfEditAsync(() => _host.InsertTextAsync(filePath, pos, indent + nl));
-                startPos = pos + indent.Length;
+                await SelfEditAsync(() => _host.InsertTextAsync(filePath, lineStart, indent + nl));
+                startPos = lineStart + indent.Length;
             }
             else
             {
@@ -585,13 +610,25 @@ namespace GhostCoder.Core.Session
                 return;
             }
 
-            CurrentStepState!.Start = found.Start;
-            CurrentStepState.End = found.End;
+            // The whole lines, when nothing else is on them.
+            int start = found.Start;
+            int end = found.End;
+            int firstLine = LineStart(text, start);
+            if (string.IsNullOrWhiteSpace(text.Substring(firstLine, start - firstLine))) start = firstLine;
+            int lastLineEnd = LineEnd(text, end);
+            if (string.IsNullOrWhiteSpace(text.Substring(end, lastLineEnd - end)))
+            {
+                int newline = text.IndexOf('\n', lastLineEnd);
+                end = newline >= 0 ? newline + 1 : text.Length;
+            }
+
+            CurrentStepState!.Start = start;
+            CurrentStepState.End = end;
             CurrentStepState.InitialSnapshot = text;
             CurrentStepState.Snapshot = text;
 
-            await _host.SetSelectionAsync(filePath, found.Start, 0);
-            await _host.RevealRangeAsync(filePath, found.Start, found.End - found.Start);
+            await _host.SetSelectionAsync(filePath, start, 0);
+            await _host.RevealRangeAsync(filePath, start, end - start);
         }
 
         private async Task BeginFileStepAsync(PlanStep step, string filePath)
@@ -694,9 +731,12 @@ namespace GhostCoder.Core.Session
                     if (cur.WrongPlaceWarning && currentDoc == cur.GoodSnapshot) cur.WrongPlaceWarning = false; // undone with Ctrl+Z
                     cur.Snapshot = currentDoc;
 
-                    // Check if deleted
-                    var found = CodeMatcher.FindLoose(currentDoc, step.Code, cur.Start);
-                    if (found == null)
+                    // Done when nothing is left of the marked code. Its place is followed, not searched for: half of it
+                    // deleted is not done, and the same code somewhere else doesn't matter.
+                    var left = CodeMatcher.AdjustRegion(new TextRegion(cur.Start, cur.End), changeStart, changeStart + changeLength, insertedText.Length);
+                    cur.Start = Math.Min(left.Start, currentDoc.Length);
+                    cur.End = Math.Min(left.End, currentDoc.Length);
+                    if (string.IsNullOrWhiteSpace(currentDoc.Substring(cur.Start, cur.End - cur.Start)))
                     {
                         _openAbove[filePath] = true;
                         _lastEnd[filePath] = cur.Start;
@@ -705,11 +745,6 @@ namespace GhostCoder.Core.Session
                             await _host.ShowMessageAsync("Ghost Coder: you also changed something outside the red area, you may want to check it.", "warning");
                         }
                         await CompleteStepAsync();
-                    }
-                    else
-                    {
-                        cur.Start = found.Start;
-                        cur.End = found.End;
                     }
                 }
 
@@ -796,7 +831,7 @@ namespace GhostCoder.Core.Session
             {
                 var credit = done.Skipped
                     ? _skipCredit ?? new StepCredit(0, 0)
-                    : StatsTracker.Credit(done.Kind, done.Code, null, null, false);
+                    : StatsTracker.Credit(done.Kind, done.Code, null, null, false, cur?.AcceptedChars ?? 0);
                 _tracker?.Step(done.Skipped, credit);
             }
             if (done != null && cur != null && cur.Kind == StepKind.Type && cur.End > cur.Start)
@@ -893,6 +928,17 @@ namespace GhostCoder.Core.Session
             }
 
             return Path.IsPathRooted(file) ? file! : string.Empty;
+        }
+
+        private static int LineStart(string text, int offset) =>
+            offset <= 0 ? 0 : text.LastIndexOf('\n', Math.Min(offset, text.Length) - 1) + 1;
+
+        /// <summary>The end of the line's text: before its "\r\n" or "\n".</summary>
+        private static int LineEnd(string text, int offset)
+        {
+            int newline = offset >= text.Length ? -1 : text.IndexOf('\n', offset);
+            int end = newline < 0 ? text.Length : newline;
+            return end > offset && text[end - 1] == '\r' ? end - 1 : end;
         }
 
         private static int LineNumberAtOffset(string text, int offset)

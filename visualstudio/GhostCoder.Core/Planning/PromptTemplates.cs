@@ -36,6 +36,10 @@ namespace GhostCoder.Core.Planning
                 ["planRules"] = PlanRules(language, false)
             });
 
+        /// <summary>The system prompt of "Explain this line".</summary>
+        public static string ExplainPrompt(string language) =>
+            Render(Read("explain.md"), new Dictionary<string, string> { ["language"] = language });
+
         public static string Render(string template, IReadOnlyDictionary<string, string> vars) =>
             Placeholder.Replace(template, m => vars.TryGetValue(m.Groups[1].Value, out var v)
                 ? v

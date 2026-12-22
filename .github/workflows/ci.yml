@@ -21,4 +21,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - uses: microsoft/setup-msbuild@v2
       - run: dotnet test visualstudio/GhostCoder.Tests/GhostCoder.Tests.csproj
+      - run: msbuild visualstudio/GhostCoder/GhostCoder.csproj -restore -p:Configuration=Release -v:m

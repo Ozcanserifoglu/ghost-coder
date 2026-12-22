@@ -483,6 +483,39 @@ function send(env, msg) {
   const tabWordBtn = { dataset: { a: 'tabAccept', mode: 'word' }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } };
   env.document.dispatchClick(tabWordBtn);
   assert.ok(env.posted.some((m) => m.type === 'setTabAccept' && m.mode === 'word'), 'clicking tabAccept posts setTabAccept');
+
+  // 11. Explain this line: the answer survives a redraw of the step, is escaped, and goes with the step
+  const click = (a) => env.document.dispatchClick({ dataset: { a }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } });
+  const el = (id) => env.document.getElementById(id);
+  const running = (stepIdx, progress) => send(env, {
+    type: 'state', phase: 'in_progress', stepIdx, progress,
+    steps: [
+      { kind: 'type', file: 'a.js', title: 'S1', explanation: '', code: 'a();', done: stepIdx > 0, skipped: false },
+      { kind: 'type', file: 'a.js', title: 'S2', explanation: '', code: 'b();', done: false, skipped: false },
+    ],
+  });
+  running(0, 0);
+  assert.ok(el('session').innerHTML.includes('data-a="explainLine"'));
+  click('explainLine');
+  assert.ok(env.posted.some((m) => m.type === 'explainLine'));
+  send(env, { type: 'lineExplanation', stepIdx: 0, line: 'a();', status: 'ready', text: 'Calls <b>a</b>.' });
+  running(0, 1);
+  assert.ok(el('lineExplain').innerHTML.includes('Calls &lt;b&gt;a&lt;/b&gt;.'), el('lineExplain').innerHTML);
+  running(1, 0);
+  assert.strictEqual(el('lineExplain').innerHTML, '', 'the next step starts without it');
+  send(env, { type: 'lineExplanation', stepIdx: 0, line: 'a();', status: 'ready', text: 'late' });
+  assert.strictEqual(el('lineExplain').innerHTML, '', 'a late answer is dropped');
+
+  // 12. A new version: a banner that installs only on a click
+  send(env, { type: 'host', name: 'visualstudio', mcp: null, hasApiKey: false, autoUpdate: true, features: {} });
+  assert.strictEqual(el('rowAutoUpdate').hidden, false);
+  assert.strictEqual(el('chkAutoUpdate').checked, true);
+  send(env, { type: 'update', status: 'available', current: '0.1.0', latest: '0.2.0', canInstall: true });
+  assert.ok(el('banner').innerHTML.includes('data-a="installUpdate"'), el('banner').innerHTML);
+  assert.ok(!env.posted.some((m) => m.type === 'installUpdate'), 'nothing installs by itself');
+  click('installUpdate');
+  assert.ok(env.posted.some((m) => m.type === 'installUpdate'));
+  assert.ok(!el('banner').innerHTML.includes('installUpdate'), 'not twice');
 }
 
 console.log('Panel UI & protocol tests passed ✓');

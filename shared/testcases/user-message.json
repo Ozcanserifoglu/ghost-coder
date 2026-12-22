@@ -1,5 +1,13 @@
 {
   "_comment": "The user message of a plan request (Ctrl+Alt+G / Generate). input.textLines = { count, line }: that many copies of the line, joined by \\n. Both hosts run these (test/shared.test.js, SharedCaseTests.cs).",
+  "retry": [
+    {
+      "name": "the first plan did not fit the files",
+      "message": "Task:\nPrint a twice.",
+      "errors": ["Step 1 (type a.js): anchor line not found: \"x\".", "Step 2 (delete_file b.js): file does not exist."],
+      "expect": "Task:\nPrint a twice.\n\nA plan you made for this task was rejected because it does not fit the files. Return a complete corrected plan. Problems:\n- Step 1 (type a.js): anchor line not found: \"x\".\n- Step 2 (delete_file b.js): file does not exist."
+    }
+  ],
   "cases": [
     {
       "name": "project files, other open files, a selection",

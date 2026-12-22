@@ -65,11 +65,17 @@ No API key needed: Cursor's own agent (with whichever model you picked) finds th
 
 Want the agent to work normally (editing files itself)? Click **Ghost Agent** in the status bar to turn agent mode off. Click again to turn it back on. Turning it off also stops a running Ghost session.
 
+If the agent sends a new plan while you are still typing one, the running plan stays. VS Code, Cursor and Antigravity ask whether to replace it; in Visual Studio, stop the running plan first and ask the agent again.
+
 Every plan from the agent is first checked against your real files (does the code to delete exist, can the anchor line be found, does the file exist...). If something's off, the plan goes back to the agent to fix before it ever reaches you.
 
 ## Usage without the agent (your own API key)
 
 `Ctrl+Alt+G` (Mac: `Cmd+Alt+G`) → describe what you want. The first time, it asks for an Anthropic API key (console.anthropic.com). This mode also works in plain VS Code.
+
+A plan from this mode is checked against your files too. If it doesn't fit, the model gets one chance to correct it.
+
+The request contains your current file, your project's file list and your other open files. Files that usually hold passwords or keys (`.env`, `*.pem`, `credentials.json`...) are left out by name, and if one of them is the current file, Ghost Coder asks first. A key inside an ordinary source file is not detected.
 
 In the panel (settings → Editor) pick the **model** from the ones your key can use. If that model supports effort levels, pick the **effort** too, from low to max. Automatic effort sends nothing, so the model keeps its own default. This only applies to Generate plan: agents such as Claude Code keep using their own model. It works the same in VS Code and in Visual Studio.
 
@@ -78,10 +84,18 @@ In the panel (settings → Editor) pick the **model** from the ones your key can
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Alt+G` | Start a new session with your API key |
+| `Tab` | Fill in the rest of the ghost line. Panel settings → Editor changes it to the next word, or turns it off. Code filled in by Tab doesn't count in your typing stats |
+| `Ctrl+Alt+,` | Go back one step (VS Code, Cursor, Antigravity; in the panel everywhere) |
 | `Ctrl+Alt+.` | Stuck? Do this step for me (except deleting files) |
 | `Ctrl+Alt+H` | Hint mode: line → word → off |
 
 Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in the panel blurs the code (hover to reveal), handy for testing yourself.
+
+**Explain this line** (under the step in the panel, or **Ghost Coder: Explain this line** in the VS Code family) explains the line you are about to type and, if you made a mistake, what is wrong with it. It uses your API key, or the connected Claude Code if you have no key, and counts towards that key or plan. It sends the step, not your file. Other agents can't answer it yet.
+
+**Resume** continues a stopped plan from the step you were on, right after stopping or later from the recent plans.
+
+**Again** starts a recent plan from the beginning. If its changes are still in your files, **Reset files & retry** undoes them with git after asking. That also undoes other uncommitted changes in the same files, so a copy of each file goes to `~/.ghost-coder/backups` first.
 
 **Recall mode** (panel settings → Editor, off by default): start a recent plan again with **Again** and the hints fade with every run (the next word, then only mistakes), so you end up writing it from memory. It never shows more than the hint mode you picked, and the step explanation hides behind **Why this step?** during those runs.
 
@@ -130,6 +144,7 @@ Typing from left to right is always accepted too. To have the ghost suggest that
 
 - Indentation, spacing and line-ending differences don't matter (`a+b` = `a + b`).
 - A space between two words is required: `returnx` is wrong, `return x` is right.
+- Where a space changes the meaning it has to match: inside strings, in CSS (`.a .b` and `.a.b`), in HTML/XML/JSX tags and in shell scripts. In Python and YAML so do line breaks and indentation.
 - Every other character must match exactly.
 
 ## Good to know
@@ -138,6 +153,7 @@ Typing from left to right is always accepted too. To have the ghost suggest that
 - Brackets and quotes the editor closes by itself, and inline suggestions, are also paused during a session and restored afterwards (turn this off with `ghostCoder.disableConflictingFeatures`). If the editor crashes in the middle of a session, the settings come back on the next start.
 - During a session the file is saved after each correctly typed line (and when a type or delete step completes). Turn that off with `ghostCoder.saveAfterEveryLine` or the checkbox in panel settings → Editor.
 - **Antigravity:** at the start of a step, while the cursor is on an empty line, Antigravity's own `Ctrl+L for Agent` hint can cover the ghost text. It goes away as soon as you type the first character, and the step's code is always in the panel too. (Antigravity hides that hint only for its own suggestions and has no setting for it.)
+- **Updates:** Ghost Coder looks for a new release by itself. VS Code, Cursor and Antigravity install it and ask you to reload; Visual Studio shows a banner and waits for you to click **Install**. The download is only installed if its SHA-256 matches the one on the release. Turn it off in panel settings → Editor (`ghostCoder.autoUpdate`).
 - Creating/deleting files needs a project folder open in Cursor. With a single file open, that file's folder is used as the root.
 - Renaming a file isn't a separate step: if needed it's planned as "create new file + type + delete old file".
 - Step explanations are in English by default; change `ghostCoder.explanationLanguage` (e.g. `Turkish`) to get them in another language.
@@ -170,6 +186,8 @@ Releases: every push to `main` bumps the version, builds the VSIX and publishes 
 | `src/bridge.js` | Stdio MCP server Cursor launches from `~/.cursor/mcp.json`; routes calls to the right window |
 | `src/mcp.js` | Minimal MCP server with no dependencies (Streamable HTTP, JSON responses) |
 | `src/llm.js` | Plan format/rules and the direct Anthropic API call |
+| `src/explain.js` | "Explain this line" |
+| `src/overrides.js` | Editor settings turned off during a session, shared by all windows |
 
 ## License
 

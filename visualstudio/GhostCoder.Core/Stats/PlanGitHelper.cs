@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 using GhostCoder.Core.Models;
 using GhostCoder.Core.Security;
+using GhostCoder.Core.Skins;
 
 namespace GhostCoder.Core.Stats
 {
@@ -81,16 +82,40 @@ namespace GhostCoder.Core.Stats
             return result;
         }
 
-        /// <summary>Reverts tracked files and removes untracked create_file files ONLY after explicit user confirmation.</summary>
-        public static async Task<(bool Ok, string? Error)> ResetFilesAsync(string root, PlanGitStatus status)
+        /// <summary>A new folder for the copies of one reset: ~/.ghost-coder/backups/&lt;time&gt;.</summary>
+        public static string NewBackupDir() =>
+            Path.Combine(SkinLibrary.Home(), "backups", DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH-mm-ss-fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
+
+        /// <summary>
+        /// Reverts tracked files and removes untracked create_file files ONLY after explicit user confirmation. git can't
+        /// tell the plan's changes from the ones the user made in the same files before it, so every file is copied to
+        /// <paramref name="backupDir"/> first; without the copies nothing is reset.
+        /// </summary>
+        public static async Task<(bool Ok, string? Error, string? BackupDir)> ResetFilesAsync(string root, PlanGitStatus status, string? backupDir = null)
         {
             if (string.IsNullOrWhiteSpace(root) || status == null || !status.CanReset)
             {
-                return (false, "Nothing to reset.");
+                return (false, "Nothing to reset.", null);
             }
 
             var tracked = status.TrackedChanged.Select(f => SafeRelPath(root, f)).Where(f => f != null).Cast<string>().ToList();
             var untracked = status.UntrackedCreated.Select(f => SafeRelPath(root, f)).Where(f => f != null).Cast<string>().ToList();
+
+            string backup = backupDir ?? NewBackupDir();
+            try
+            {
+                foreach (string rel in tracked.Concat(untracked))
+                {
+                    if (!PathValidator.IsSafePath(root, rel, out string source) || !File.Exists(source)) continue; // deleted: git has it
+                    string copy = Path.Combine(backup, rel.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+                    File.Copy(source, copy, true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return (false, $"the backup failed: {ex.Message}", null);
+            }
 
             if (tracked.Count > 0)
             {
@@ -105,7 +130,7 @@ namespace GhostCoder.Core.Stats
                 }
                 if (!res.Ok)
                 {
-                    return (false, string.IsNullOrWhiteSpace(res.Stderr) ? "git checkout failed" : res.Stderr.Trim());
+                    return (false, string.IsNullOrWhiteSpace(res.Stderr) ? "git checkout failed" : res.Stderr.Trim(), null);
                 }
             }
 
@@ -119,7 +144,7 @@ namespace GhostCoder.Core.Stats
                 }
             }
 
-            return (true, null);
+            return (true, null, backup);
         }
 
         public static string? SafeRelPath(string root, string? file)

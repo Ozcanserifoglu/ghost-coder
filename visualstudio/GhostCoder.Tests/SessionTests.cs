@@ -150,6 +150,94 @@ namespace GhostCoder.Tests
             Assert.AreEqual(SessionState.Finished, session.State, "Session should be finished after typing last step");
         }
 
+        private static async Task<(GhostSession Session, MockEditorHost Host, string File)> StartDelete(string text, string code, string? newCode = null, string? anchor = null)
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\del.js";
+            host.Files[file] = text;
+            var session = new GhostSession(host);
+            var steps = new List<PlanStep> { new PlanStep { Kind = StepKind.DeleteCode, File = "del.js", Title = "Delete", Code = code } };
+            if (newCode != null) steps.Add(new PlanStep { Kind = StepKind.Type, File = "del.js", Title = "New", Code = newCode, Anchor = anchor });
+            await session.StartAsync(new Plan { ProjectRoot = @"C:\Proj", Steps = steps }, @"C:\Proj", file);
+            return (session, host, file);
+        }
+
+        private static async Task Delete(GhostSession session, MockEditorHost host, string file, int start, int length)
+        {
+            await host.DeleteTextAsync(file, start, length);
+            await session.OnDocumentChangedAsync(file, start, length, "");
+        }
+
+        [TestMethod]
+        public async Task DeleteCode_IsDoneOnlyWhenAllOfItIsGone()
+        {
+            var (session, host, file) = await StartDelete("a();\nold(1);\nb();\n", "old(1);");
+            for (int left = "old(1);".Length; left > 0; left--)
+            {
+                Assert.AreEqual(SessionState.InProgress, session.State, $"{left} characters left");
+                await Delete(session, host, file, "a();\n".Length + left - 1, 1);
+            }
+            Assert.AreEqual(SessionState.Finished, session.State);
+        }
+
+        [TestMethod]
+        public async Task DeleteCode_TheSameLineElsewhereDoesNotKeepItOpen()
+        {
+            var (session, host, file) = await StartDelete("old();\nkeep();\nold();\n", "old();");
+            await Delete(session, host, file, 0, "old();\n".Length);
+            Assert.AreEqual(SessionState.Finished, session.State);
+            Assert.AreEqual("keep();\nold();\n", host.Files[file]);
+        }
+
+        [TestMethod]
+        [DataRow("\n")]
+        [DataRow("\r\n")]
+        public async Task DeleteCode_TheNewCodeGoesWhereTheOldWas(string nl)
+        {
+            string text = $"{{{nl}  old();{nl}  b();{nl}}}{nl}";
+            int at = 1 + nl.Length;
+
+            // Only the text deleted: its empty line is used again.
+            var (session, host, file) = await StartDelete(text, "  old();", "  neu();");
+            await Delete(session, host, file, at, "  old();".Length);
+            Assert.AreEqual(1, session.CurrentStepIndex);
+            Assert.AreEqual($"{{{nl}  {nl}  b();{nl}}}{nl}", host.Files[file]);
+
+            // The whole line deleted: a new one is opened there.
+            (session, host, file) = await StartDelete(text, "  old();", "  neu();");
+            await Delete(session, host, file, at, ("  old();" + nl).Length);
+            Assert.AreEqual(1, session.CurrentStepIndex);
+            Assert.AreEqual($"{{{nl}  {nl}  b();{nl}}}{nl}", host.Files[file]);
+        }
+
+        [TestMethod]
+        public async Task TypeStep_AnchorNotFound_SaysSoAndContinuesAfterTheLastStep()
+        {
+            var (session, host, file) = await StartDelete("a();\nold();\nb();\n", "old();", "neu();", "gone();");
+            await Delete(session, host, file, "a();\n".Length, "old();\n".Length);
+            Assert.AreEqual(1, session.CurrentStepIndex);
+            Assert.IsTrue(host.Messages.Any(m => m.Contains("\"gone();\" not found")), string.Join(" | ", host.Messages));
+            Assert.AreEqual("a();\n\nb();\n", host.Files[file]);
+        }
+
+        [TestMethod]
+        public async Task TabAcceptedCode_IsNotCountedAsTyped()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\tab.js";
+            host.Files[file] = "";
+            var session = new GhostSession(host);
+            GhostCoder.Core.Stats.SessionSummary? summary = null;
+            session.SessionEnded += s => summary = s;
+            await session.StartAsync(new Plan { ProjectRoot = @"C:\Proj", Steps = new List<PlanStep> { new PlanStep { Kind = StepKind.Type, File = "tab.js", Title = "t", Code = "one();\ntwo();" } } }, @"C:\Proj", file);
+            await host.InsertTextAsync(file, 0, "one();\n");
+            await session.OnDocumentChangedAsync(file, 0, 0, "one();\n");
+            Assert.IsTrue(await session.AcceptGhostAsync());
+            Assert.AreEqual(SessionState.Finished, session.State);
+            Assert.AreEqual(6L, summary!.Chars);
+            Assert.AreEqual(1L, summary.Lines);
+        }
+
         [TestMethod]
         public async Task DeleteCode_ChangeOutsideTheMarkedCode_IsOneMistakeUntilUndone()
         {
@@ -486,8 +574,16 @@ namespace GhostCoder.Tests
                 CollectionAssert.AreEqual(new[] { "app.cs" }, status.TrackedChanged);
                 CollectionAssert.AreEqual(new[] { "created.cs" }, status.UntrackedCreated);
 
-                var res = await GhostCoder.Core.Stats.PlanGitHelper.ResetFilesAsync(baseDir, status);
+                // Without the copies nothing is reset.
+                string blocked = Path.Combine(baseDir, "unrelated.txt");
+                Assert.IsFalse((await GhostCoder.Core.Stats.PlanGitHelper.ResetFilesAsync(baseDir, status, blocked)).Ok);
+                Assert.IsTrue(File.Exists(Path.Combine(baseDir, "created.cs")), "nothing reset without a backup");
+
+                string backup = Path.Combine(baseDir, "backup");
+                var res = await GhostCoder.Core.Stats.PlanGitHelper.ResetFilesAsync(baseDir, status, backup);
                 Assert.IsTrue(res.Ok, res.Error);
+                Assert.IsTrue(File.Exists(Path.Combine(backup, "app.cs")) && File.Exists(Path.Combine(backup, "created.cs")), "copies kept");
+                Assert.AreNotEqual("int a = 1;\n", File.ReadAllText(Path.Combine(backup, "app.cs")), "the changed content");
                 Assert.AreEqual("int a = 1;\n", File.ReadAllText(Path.Combine(baseDir, "app.cs")));
                 Assert.IsFalse(File.Exists(Path.Combine(baseDir, "created.cs")));
                 Assert.AreEqual("int b = 88;\n", File.ReadAllText(Path.Combine(baseDir, "other.cs")));

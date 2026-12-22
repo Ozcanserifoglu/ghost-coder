@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
 const { match, ghostPreview, acceptChunk, adjustRegion, stripWs, findLoose, shiftOffset, bracketPairs } = require('./matcher');
-const { SYSTEM_PROMPT, buildUserMessage, callClaude, parsePlan, normalizePlan, EFFORTS, listModels } = require('./llm');
+const { SYSTEM_PROMPT, EXPLAIN_PROMPT, buildUserMessage, buildRetryMessage, isSecretFile, callClaude, parsePlan, normalizePlan, EFFORTS, listModels } = require('./llm');
 const agent = require('./agent');
 const { StatsTracker, stepCredit, recordSession, loadStats, statsMessage, localDay } = require('./stats');
 const skins = require('./skins');
@@ -13,9 +13,11 @@ const usage = require('./usage');
 const history = require('./history');
 const git = require('./git');
 const updates = require('./updates');
+const overrides = require('./overrides');
+const explain = require('./explain');
 
 const SECRET_KEY = 'ghostCoder.anthropicApiKey';
-const SAVED_SETTINGS_KEY = 'ghostCoder.savedSettings';
+const SAVED_SETTINGS_KEY = 'ghostCoder.savedSettings'; // up to 0.16; now a file shared by the windows (overrides.js)
 const EXCLUDE = '{**/node_modules/**,**/.git/**,**/dist/**,**/build/**,**/out/**,**/.next/**,**/venv/**,**/.venv/**,**/__pycache__/**,**/target/**,**/*.vsix}';
 
 // Editor features turned off during a session (they clash with the ghost text or reformat the file on save).
@@ -102,23 +104,35 @@ async function exists(uri) {
 /* Settings override / restore                                          */
 /* ------------------------------------------------------------------ */
 
+const overridesFile = () => path.join(ctx.globalStorageUri.fsPath, 'saved-settings.json');
+let overridesWork = Promise.resolve();
+/** One change of the shared settings after the other; a problem never stops a session. */
+function queueOverrides(work) {
+  overridesWork = overridesWork.then(work).catch((err) => console.error(`Ghost Coder: couldn't change the editor settings: ${err.message}`));
+  return overridesWork;
+}
+
+function readOverridden() {
+  const saved = {};
+  const read = (full) => {
+    const [section, ...rest] = full.split('.');
+    saved[full] = vscode.workspace.getConfiguration(section).inspect(rest.join('.'))?.globalValue ?? null;
+  };
+  OVERRIDES.forEach(([full]) => read(full));
+  if (isCursorApp()) read(CURSOR_TAB_LANGS);
+  return saved;
+}
+
 async function applyOverrides() {
   if (!vscode.workspace.getConfiguration('ghostCoder').get('disableConflictingFeatures')) return;
-  if (ctx.globalState.get(SAVED_SETTINGS_KEY)) return;
-  const saved = {};
-  for (const [full, value] of OVERRIDES) {
-    const [section, ...rest] = full.split('.');
-    const key = rest.join('.');
-    const cfg = vscode.workspace.getConfiguration(section);
-    saved[full] = cfg.inspect(key)?.globalValue ?? null;
-    try {
-      await cfg.update(key, value, vscode.ConfigurationTarget.Global);
-    } catch (_) { /* setting not available in this editor */ }
-  }
-  if (isCursorApp()) {
-    saved[CURSOR_TAB_LANGS] = vscode.workspace.getConfiguration('cursor').inspect('cpp.disabledLanguages')?.globalValue ?? null;
-  }
-  await ctx.globalState.update(SAVED_SETTINGS_KEY, saved);
+  await queueOverrides(() => overrides.claim(overridesFile(), readOverridden, async () => {
+    for (const [full, value] of OVERRIDES) {
+      const [section, ...rest] = full.split('.');
+      try {
+        await vscode.workspace.getConfiguration(section).update(rest.join('.'), value, vscode.ConfigurationTarget.Global);
+      } catch (_) { /* setting not available in this editor */ }
+    }
+  }));
 }
 
 /** Disables Cursor Tab for this language during the session (restoreOverrides puts the old list back). */
@@ -134,9 +148,7 @@ async function disableCursorTabFor(languageId) {
   } catch (_) { /* older Cursor: setting doesn't exist */ }
 }
 
-async function restoreOverrides() {
-  const saved = ctx && ctx.globalState.get(SAVED_SETTINGS_KEY);
-  if (!saved) return;
+async function putBack(saved) {
   for (const full of Object.keys(saved)) {
     const [section, ...rest] = full.split('.');
     const cfg = vscode.workspace.getConfiguration(section);
@@ -144,7 +156,19 @@ async function restoreOverrides() {
       await cfg.update(rest.join('.'), saved[full] === null ? undefined : saved[full], vscode.ConfigurationTarget.Global);
     } catch (_) { /* ignore */ }
   }
-  await ctx.globalState.update(SAVED_SETTINGS_KEY, undefined);
+}
+
+/** This window runs no session: the user's settings come back, unless another window's session still needs them off. */
+async function restoreOverrides() {
+  if (!ctx) return;
+  await queueOverrides(async () => {
+    const old = ctx.globalState.get(SAVED_SETTINGS_KEY); // left by a crash of an older version
+    if (old) {
+      await putBack(old);
+      await ctx.globalState.update(SAVED_SETTINGS_KEY, undefined);
+    }
+    await overrides.release(overridesFile(), putBack);
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -153,7 +177,7 @@ async function restoreOverrides() {
 
 function activate(context) {
   ctx = context;
-  restoreOverrides(); // in case a previous session crashed
+  restoreOverrides(); // in case a previous session crashed (another window's running session is left alone)
 
   deco = {
     region: vscode.window.createTextEditorDecorationType({
@@ -210,6 +234,7 @@ function activate(context) {
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, { onDidChangeCodeLenses: lens.event, provideCodeLenses: provideStepLenses }),
     vscode.workspace.onDidChangeConfiguration(onConfigChange),
     vscode.commands.registerCommand('ghostCoder.explainStep', explainStep),
+    vscode.commands.registerCommand('ghostCoder.explainLine', explainLine),
     vscode.commands.registerCommand('ghostCoder.openFloating', openFloating),
     vscode.commands.registerCommand('ghostCoder.start', startCommand),
     vscode.commands.registerCommand('ghostCoder.prevStep', prevStep),
@@ -237,7 +262,7 @@ function activate(context) {
     if (vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false) ensurePanel(false);
   });
 
-  agent.setup(context, { startSession, getStatus, keyOf, resolveIn, stopSession, onAgentChange: () => { postHostInfo(); postAgents(); } });
+  agent.setup(context, { startSession, confirmReplace, getStatus, keyOf, resolveIn, stopSession, onAgentChange: () => { postHostInfo(); postAgents(); } });
 
   // Quiet auto-update from GitHub Releases (VSIX install). Delayed so activation stays snappy.
   setTimeout(() => { autoUpdateIfNeeded().catch((err) => console.error('Ghost Coder auto-update:', err)); }, 4000);
@@ -319,7 +344,7 @@ async function collectContext(doc) {
   const otherFiles = [];
   let budget = 40000;
   for (const d of vscode.workspace.textDocuments) {
-    if (d.uri.scheme !== 'file' || keyOf(d.uri) === keyOf(doc.uri)) continue;
+    if (d.uri.scheme !== 'file' || keyOf(d.uri) === keyOf(doc.uri) || isSecretFile(d.uri.path)) continue;
     const t = d.getText();
     if (t.length > budget) continue;
     budget -= t.length;
@@ -366,6 +391,14 @@ async function startCommand(taskFromPanel) {
 
   const cfg = vscode.workspace.getConfiguration('ghostCoder');
   const doc = editor.document;
+  if (isSecretFile(doc.uri.path)) {
+    const ans = await vscode.window.showWarningMessage(
+      `${relOf(doc.uri)} looks like a file with passwords or keys. Its whole content would be sent to the Anthropic API with your task.`,
+      { modal: true },
+      'Send it anyway',
+    );
+    if (ans !== 'Send it anyway') return;
+  }
   const cursor = editor.selection.active;
   const selection = editor.selection.isEmpty ? '' : doc.getText(editor.selection);
 
@@ -381,25 +414,34 @@ async function startCommand(taskFromPanel) {
       { location: vscode.ProgressLocation.Notification, title: 'Ghost Coder: preparing the solution…', cancellable: true },
       async (_p, token) => {
         token.onCancellationRequested(() => ac.abort());
-        const raw = await callClaude({
+        const ask = async (user) => parsePlan(await callClaude({
           apiKey,
           model: cfg.get('model'),
           maxTokens: cfg.get('maxTokens'),
           effort: cfg.get('effort'),
           system: SYSTEM_PROMPT(cfg.get('explanationLanguage')),
-          user: buildUserMessage({
-            fileName: relOf(doc.uri),
-            languageId: doc.languageId,
-            text: doc.getText(),
-            cursorLine: cursor.line,
-            selection,
-            prompt,
-            projectFiles: context.projectFiles,
-            otherFiles: context.otherFiles,
-          }),
+          user,
           signal: ac.signal,
+        }));
+        const user = buildUserMessage({
+          fileName: relOf(doc.uri),
+          languageId: doc.languageId,
+          text: doc.getText(),
+          cursorLine: cursor.line,
+          selection,
+          prompt,
+          projectFiles: context.projectFiles,
+          otherFiles: context.otherFiles,
         });
-        return parsePlan(raw);
+        // Checked like an agent's plan; one that does not fit the files goes back to the model once.
+        const check = (p) => agent.validatePlan(p, context.root, doc.uri, { addMissing: true });
+        const first = await ask(user);
+        const problems = await check(first);
+        if (!problems.length) return first;
+        const second = await ask(buildRetryMessage(user, problems));
+        const left = await check(second);
+        if (left.length) throw new Error(`The plan does not fit your files, so it was not started. ${left[0]}`);
+        return second;
       },
     );
   } catch (err) {
@@ -465,6 +507,32 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
   await applyOverrides();
   await ensurePanel(false);
   await beginStep(clampedStart);
+}
+
+const REPLACE_WAIT_MS = 45 * 1000; // the bridge gives up on a call after 60 seconds
+let askingReplace = false;
+/** An agent sent a plan: with a session running the user decides (no answer: the running plan stays). */
+async function confirmReplace(agentName) {
+  if (!session) return true;
+  if (askingReplace) return false;
+  askingReplace = true;
+  let timer;
+  let late = false;
+  try {
+    const asked = vscode.window.showWarningMessage(
+      `Ghost Coder: ${agentName === 'mcp' ? 'your agent' : agentName} sent a new plan. Replace the running one (step ${session.stepIdx + 1}/${session.plan.steps.length})? You can resume it later from the recent plans.`,
+      'Replace',
+      'Keep the running plan',
+    );
+    asked.then((pick) => {
+      if (late && pick === 'Replace') vscode.window.showInformationMessage('Ghost Coder: that plan is not waiting any more. Ask the agent to send it again.');
+    }, () => {});
+    const pick = await Promise.race([asked, new Promise((r) => { timer = setTimeout(() => { late = true; r(null); }, REPLACE_WAIT_MS); })]);
+    return pick === 'Replace' || !session;
+  } finally {
+    clearTimeout(timer);
+    askingReplace = false;
+  }
 }
 
 /** Status summary the agent can query. */
@@ -591,7 +659,7 @@ function markSkipped(step) {
   // Credit what was typed before skipping (the skip then fills in the rest).
   const cur = session.cur;
   const res = cur && cur.kind === 'type' ? session.result : null;
-  step._credit = stepCredit(step.kind, step.code, cur && cur.typed, res && res.error ? res.errorAt : null, true);
+  step._credit = stepCredit(step.kind, step.code, cur && cur.typed, res && res.error ? res.errorAt : null, true, (cur && cur.accepted) || 0);
 }
 
 function getTabAcceptMode() {
@@ -661,7 +729,11 @@ async function acceptGhost() {
   const eol = vscode.EndOfLine && doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
   const insertText = eol === '\r\n' ? rawChunk.replace(/\r?\n/g, '\r\n') : rawChunk;
   const range = new vscode.Range(doc.positionAt(replaceStart), doc.positionAt(replaceEnd));
-  await editor.edit((eb) => eb.replace(range, insertText), { undoStopBefore: true, undoStopAfter: true });
+  // Counted before the edit: the change event may already complete the step.
+  const accepted = stripWs(insertText).length;
+  cur.accepted = (cur.accepted || 0) + accepted;
+  const applied = await editor.edit((eb) => eb.replace(range, insertText), { undoStopBefore: true, undoStopAfter: true });
+  if (applied === false) cur.accepted -= accepted;
   if (session && session.cur && session.cur.key === cur.key && session.result) {
     const nextPos = doc.positionAt(session.cur.start + session.result.holeAt);
     editor.selection = new vscode.Selection(nextPos, nextPos);
@@ -935,7 +1007,7 @@ async function completeStep() {
   clearStepTimers();
   const step = currentStep();
   step.done = true;
-  const credit = step.skipped ? step._credit : stepCredit(step.kind, step.code, null, null, false);
+  const credit = step.skipped ? step._credit : stepCredit(step.kind, step.code, null, null, false, (session.cur && session.cur.accepted) || 0);
   session.tracker.step({ skipped: !!step.skipped, ...credit });
   const cur = session.cur;
   if (cur && (cur.kind === 'type' || cur.kind === 'delete_code')) {
@@ -1110,7 +1182,7 @@ async function resetAndReplayPlan(id) {
   if (gs.trackedChanged.length) lines.push(`Revert via git checkout:\n• ${gs.trackedChanged.join('\n• ')}`);
   if (gs.untrackedCreated.length) lines.push(`Delete untracked file(s) created by this plan:\n• ${gs.untrackedCreated.join('\n• ')}`);
   const choice = await vscode.window.showWarningMessage(
-    `Reset these files and restart the plan?\n\n${lines.join('\n\n')}`,
+    `Reset these files and restart the plan?\n\n${lines.join('\n\n')}\n\nThis undoes every uncommitted change in these files, also the ones you made before the plan. A copy of each file is saved in ~/.ghost-coder/backups first.`,
     { modal: true },
     'Reset & Retry',
   );
@@ -1120,6 +1192,7 @@ async function resetAndReplayPlan(id) {
     fail(`Couldn't reset files (${res.error}).`);
     return;
   }
+  vscode.window.showInformationMessage(`Ghost Coder: the files were reset. Their previous content is in ${res.backupDir}`);
   await replayPlan(id);
 }
 
@@ -1531,6 +1604,58 @@ function explainStep() {
   vscode.window.showInformationMessage(`Ghost Coder · step ${session.stepIdx + 1}/${session.plan.steps.length}: ${step.title}${step.explanation ? ` — ${step.explanation}` : ''}`);
 }
 
+/**
+ * "Explain this line": the line to type next, explained by the model (the API key, else the connected Claude Code).
+ * The answer goes to the panel (shared/panel/PROTOCOL.md, "lineExplanation"); the same line is asked only once.
+ */
+async function explainLine() {
+  const s = session;
+  const cur = s && s.cur;
+  if (!cur || cur.kind !== 'type' || !s.result) {
+    vscode.window.setStatusBarMessage('Ghost Coder: no line to explain right now', 2500);
+    return;
+  }
+  const step = currentStep();
+  const stepIdx = s.stepIdx;
+  const line = explain.currentLine(step.code, s.result.targetIndex);
+  const typed = s.result.error ? explain.lineAt(cur.typed, s.result.errorAt).text : '';
+  const key = JSON.stringify([step.code, line.number, typed]);
+  if (s.explaining === key) return;
+  await ensurePanel(false);
+  const send = (m) => { if (session === s && s.stepIdx === stepIdx) postPanel({ type: 'lineExplanation', stepIdx, line: line.text, ...m }); };
+  if (!s.explained) s.explained = new Map();
+  if (s.explained.has(key)) {
+    send({ status: 'ready', text: s.explained.get(key) });
+    return;
+  }
+  s.explaining = key;
+  send({ status: 'loading' });
+  try {
+    const cfg = vscode.workspace.getConfiguration('ghostCoder');
+    const system = EXPLAIN_PROMPT(cfg.get('explanationLanguage') || 'English');
+    const user = explain.buildExplainMessage({ file: step.file || relOf(cur.uri), title: step.title, explanation: step.explanation, code: step.code, line, typed });
+    const text = (await askModel(system, user, cfg)).trim();
+    if (!text) throw new Error('The model gave no answer.');
+    s.explained.set(key, text);
+    if (s.explaining === key) send({ status: 'ready', text });
+  } catch (err) {
+    if (s.explaining === key) send({ status: 'error', message: String(err.message || err).slice(0, 300) });
+  } finally {
+    if (s.explaining === key) s.explaining = null;
+  }
+}
+
+async function askModel(system, user, cfg) {
+  const apiKey = await storedApiKey();
+  if (apiKey) {
+    return callClaude({ apiKey, model: cfg.get('model'), effort: cfg.get('effort'), maxTokens: explain.MAX_TOKENS, system, user, cutOff: 'The answer was cut off (max_tokens reached).' });
+  }
+  if (!agentConnections().list().some((a) => a.id === 'claude' && a.state === 'connected')) {
+    throw new Error('Add your Anthropic API key (settings → Editor) or connect Claude Code (settings → Agents) to get explanations.');
+  }
+  return explain.askClaudeCode(agents.processCli(require('os').homedir()), system, user);
+}
+
 function onConfigChange(e) {
   if (e.affectsConfiguration('ghostCoder.statusBar') && !session) idleStatus();
   if (e.affectsConfiguration('ghostCoder.tabAccept')) {
@@ -1753,8 +1878,15 @@ async function onPanelMessage(m) {
     }
   } else if (m.type === 'openSkinsFolder') {
     vscode.env.openExternal(vscode.Uri.file(await skins.ensureUserFolder()));
+  } else if (m.type === 'explainLine') {
+    await explainLine();
   } else if (m.type === 'checkUpdates') {
     await checkAndMaybeInstallUpdate({ quiet: false });
+  } else if (m.type === 'installUpdate') {
+    await checkAndMaybeInstallUpdate({ quiet: false, install: true });
+  } else if (m.type === 'setAutoUpdate' && typeof m.value === 'boolean') {
+    await vscode.workspace.getConfiguration('ghostCoder').update('autoUpdate', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
   } else if (m.type === 'openUpdate' && typeof m.url === 'string' && updates.isReleaseUrl(m.url)) {
     vscode.env.openExternal(vscode.Uri.parse(m.url));
   }
@@ -1943,18 +2075,19 @@ async function promptReloadAfterUpdate(latest) {
   if (pick === reload) await vscode.commands.executeCommand('workbench.action.reloadWindow');
 }
 
-async function installExtensionVsix(vsixUrl) {
-  await updates.installUpdate(vsixUrl, {
+async function installExtensionVsix(vsixUrl, sha256) {
+  await updates.installUpdate(vsixUrl, sha256, {
     install: async (file) => {
       await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(file));
     },
   });
 }
 
-/** Check GitHub Releases; when a newer VSIX exists and auto-update is on, download and install it. */
-async function checkAndMaybeInstallUpdate({ quiet } = {}) {
+/** Check GitHub Releases; when a newer VSIX exists and auto-update is on (or the user clicked Install), install it. */
+async function checkAndMaybeInstallUpdate({ quiet, install = false } = {}) {
   const current = currentExtensionVersion();
-  const result = await updates.checkForUpdates(current, { flavor: 'vscode' });
+  const { vsixUrl, sha256, ...result } = await updates.checkForUpdates(current, { flavor: 'vscode' });
+  if (result.status === 'available') result.canInstall = !!(vsixUrl && sha256);
   if (result.status !== 'available') {
     if (!quiet) postPanel({ type: 'update', ...result });
     return result;
@@ -1967,14 +2100,14 @@ async function checkAndMaybeInstallUpdate({ quiet } = {}) {
     return { ...result, status: 'installed' };
   }
 
-  if (!autoUpdateEnabled() || !result.vsixUrl) {
+  if (!result.canInstall || !(install || autoUpdateEnabled())) {
     if (!quiet) postPanel({ type: 'update', ...result });
     return result;
   }
 
   postPanel({ type: 'update', status: 'installing', current: result.current, latest: result.latest, url: result.url });
   try {
-    await installExtensionVsix(result.vsixUrl);
+    await installExtensionVsix(vsixUrl, sha256);
     await ctx.globalState.update(PENDING_UPDATE_KEY, result.latest);
     postPanel({ type: 'update', status: 'installed', current: result.current, latest: result.latest, url: result.url });
     await promptReloadAfterUpdate(result.latest);
@@ -2011,6 +2144,7 @@ async function postHostInfo() {
     disableConflicting: vscode.workspace.getConfiguration('ghostCoder').get('disableConflictingFeatures') !== false,
     saveAfterEveryLine: vscode.workspace.getConfiguration('ghostCoder').get('saveAfterEveryLine') !== false,
     openOnStartup: vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false,
+    autoUpdate: autoUpdateEnabled(),
     recallMode: vscode.workspace.getConfiguration('ghostCoder').get('recallMode') === true,
     ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode') || 'line',
     tabAccept: getTabAcceptMode(),
@@ -2050,6 +2184,7 @@ function panelState() {
     }),
     progress: res && cur && cur.kind === 'type' ? res.targetIndex : 0,
     error: res && cur && cur.kind === 'type' ? res.error : false,
+    accepted: (cur && cur.accepted) || 0,
     wrongPlace: !!(cur && cur.wrongPlace),
   };
 }

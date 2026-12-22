@@ -65,7 +65,7 @@ for (const c of st.session) {
   }
   assert.deepStrictEqual(summary, c.expect, c.name);
 }
-for (const c of st.stepCredit) assert.deepStrictEqual(S.stepCredit(c.kind, c.code, c.typed, c.errorAt, c.skipped), c.expect, c.name);
+for (const c of st.stepCredit) assert.deepStrictEqual(S.stepCredit(c.kind, c.code, c.typed, c.errorAt, c.skipped, c.accepted), c.expect, c.name);
 for (const c of st.addSession) assert.deepStrictEqual(S.addSession({ version: 1, days: clone(c.days) }, c.day, c.summary).days, c.expect, c.name);
 for (const c of st.prune) {
   const data = { version: 1, days: Object.fromEntries(c.days.map((d) => [d, dayRec(1)])) };
@@ -133,6 +133,18 @@ for (const c of st.parse) {
       assert.strictEqual(out.slice(out.indexOf('<file>\n') + 7, out.indexOf('\n</file>')).split('\n').length, c.expectFileLines, c.name);
     }
   }
+
+  for (const c of cases('user-message').retry) assert.strictEqual(require('../src/llm').buildRetryMessage(c.message, c.errors), c.expect, c.name);
+
+  // ---------- Files whose content is not sent ----------
+  for (const f of cases('secret-files').secret) assert.ok(require('../src/llm').isSecretFile(f), `secret: ${f}`);
+  for (const f of cases('secret-files').normal) assert.ok(!require('../src/llm').isSecretFile(f), `not secret: ${f}`);
+
+  // ---------- Explain this line ----------
+  const E = require('../src/explain');
+  for (const c of cases('explain').currentLine) assert.deepStrictEqual(E.currentLine(c.code, c.index), c.expect, c.name);
+  for (const c of cases('explain').message) assert.strictEqual(E.buildExplainMessage(c.input), c.expect, c.name);
+  assert.ok(require('../src/llm').EXPLAIN_PROMPT('Turkish').includes('(in Turkish)'));
 
   // ---------- The model picker (GET /v1/models) ----------
   const L = require('../src/llm');

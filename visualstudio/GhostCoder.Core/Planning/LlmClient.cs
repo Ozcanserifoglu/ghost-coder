@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using GhostCoder.Core.Models;
+using GhostCoder.Core.Security;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -37,14 +38,17 @@ namespace GhostCoder.Core.Planning
         private const int MaxFileChars = 120000; // a bigger current file is cut to the lines around the cursor
         private const int LinesAroundCursor = 800;
 
-        /// <summary>The open files (other than the current one) to send, in order, while they fit the budget.</summary>
+        /// <summary>
+        /// The open files (other than the current one) to send, in order, while they fit the budget. Files that usually
+        /// hold passwords or keys stay here.
+        /// </summary>
         public static List<(string Path, string Text)> PickOtherFiles(IEnumerable<(string Path, string Text)> open)
         {
             var result = new List<(string Path, string Text)>();
             int budget = OtherFilesBudget;
             foreach (var f in open)
             {
-                if (f.Text.Length > budget) continue;
+                if (f.Text.Length > budget || SecretFiles.IsSecret(f.Path)) continue;
                 budget -= f.Text.Length;
                 result.Add(f);
             }
@@ -103,6 +107,11 @@ namespace GhostCoder.Core.Planning
             return sb.ToString();
         }
 
+        /// <summary>The request again, after the plan it gave did not fit the files.</summary>
+        public static string BuildRetryMessage(string message, IEnumerable<string> errors) =>
+            message + "\n\nA plan you made for this task was rejected because it does not fit the files. "
+            + "Return a complete corrected plan. Problems:\n- " + string.Join("\n- ", errors);
+
         public async Task<Plan> GeneratePlanAsync(
             string apiKey,
             string prompt,
@@ -112,15 +121,30 @@ namespace GhostCoder.Core.Planning
             string? effort = null,
             CancellationToken cancellationToken = default)
         {
+            return ParsePlan(await AskAsync(apiKey, SystemPrompt(language), prompt, model, maxTokens, effort,
+                "The plan was cut off (max_tokens reached). Try a smaller task.", cancellationToken).ConfigureAwait(false));
+        }
+
+        /// <summary>One question, one text answer. <paramref name="cutOff"/>: the error when the answer didn't fit.</summary>
+        public async Task<string> AskAsync(
+            string apiKey,
+            string system,
+            string user,
+            string model,
+            int maxTokens,
+            string? effort,
+            string cutOff,
+            CancellationToken cancellationToken = default)
+        {
             bool fallback = FallbackModels.Contains(model);
             var payload = new JObject
             {
                 ["model"] = model,
                 ["max_tokens"] = maxTokens,
-                ["system"] = SystemPrompt(language),
+                ["system"] = system,
                 ["messages"] = new JArray
                 {
-                    new JObject { ["role"] = "user", ["content"] = prompt }
+                    new JObject { ["role"] = "user", ["content"] = user }
                 },
             };
             if (!string.IsNullOrEmpty(effort) && ModelCatalog.Efforts.Contains(effort)) payload["output_config"] = new JObject { ["effort"] = effort };
@@ -156,16 +180,14 @@ namespace GhostCoder.Core.Planning
             }
             if (stopReason == "max_tokens")
             {
-                throw new InvalidOperationException("The plan was cut off (max_tokens reached). Try a smaller task.");
+                throw new InvalidOperationException(cutOff);
             }
 
             // Thinking blocks come first; the plan is in the text block(s).
-            string text = string.Concat(
+            return string.Concat(
                 (json["content"] as JArray ?? new JArray())
                     .Where(c => c["type"]?.ToString() == "text")
                     .Select(c => c["text"]?.ToString()));
-
-            return ParsePlan(text);
         }
 
         public static Plan ParsePlan(string raw)

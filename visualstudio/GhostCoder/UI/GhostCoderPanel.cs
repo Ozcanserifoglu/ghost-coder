@@ -264,6 +264,7 @@ namespace GhostCoder.UI
                 ["disableConflicting"] = _package?.DisableConflictingFeatures ?? true,
                 ["saveAfterEveryLine"] = _package?.SaveAfterEveryLine ?? true,
                 ["openOnStartup"] = _package?.OpenOnStartup ?? true,
+                ["autoUpdate"] = _package?.AutoUpdate ?? true,
                 ["recallMode"] = _package?.RecallMode ?? false,
                 ["model"] = _package?.Model ?? LlmClient.DefaultModel,
                 ["effort"] = _package?.Effort ?? string.Empty,
@@ -420,31 +421,37 @@ namespace GhostCoder.UI
             }
         }
 
-        private void CheckForUpdates() => RunUpdateCheck(quiet: false);
-
-        /// <summary>Check GitHub Releases; when a newer VSIX exists, download it and open the installer.</summary>
-        internal void RunUpdateCheck(bool quiet)
+        /// <summary>The newer version found when Visual Studio started (the panel shows a banner with Install).</summary>
+        internal void PostAvailableUpdate()
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (_package?.AvailableUpdate != null) PostUpdate(_package.AvailableUpdate);
+        }
+
+        /// <summary>Check GitHub Releases; <paramref name="install"/> (the user clicked Install): download the VSIX and open its installer.</summary>
+        private void RunUpdateCheck(bool install)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
             var package = _package;
             if (package == null) return;
-            if (quiet && !package.AutoUpdate) return;
             string? current = ExtensionVersion.Value;
             package.JoinableTaskFactory.RunAsync(async () =>
             {
                 var result = await UpdateChecker.CheckAsync(current, flavor: "vs2026").ConfigureAwait(false);
                 await package.JoinableTaskFactory.SwitchToMainThreadAsync();
-                if (result.Status != "available" || string.IsNullOrEmpty(result.VsixUrl) || !package.AutoUpdate)
+                if (!install || !result.CanInstall)
                 {
-                    if (!quiet) PostUpdate(result);
+                    PostUpdate(result);
                     return;
                 }
 
                 PostUpdate(result, status: "installing");
                 try
                 {
-                    string file = await UpdateChecker.DownloadVsixAsync(result.VsixUrl!).ConfigureAwait(false);
+                    string file = await UpdateChecker.DownloadVsixAsync(result.VsixUrl!, result.Sha256).ConfigureAwait(false);
                     await package.JoinableTaskFactory.SwitchToMainThreadAsync();
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
+                    package.AvailableUpdate = null;
                     PostUpdate(result, status: "installed");
                 }
                 catch (Exception ex) when (ex is HttpRequestException || ex is IOException || ex is UnauthorizedAccessException
@@ -452,19 +459,21 @@ namespace GhostCoder.UI
                 {
                     await package.JoinableTaskFactory.SwitchToMainThreadAsync();
                     PostUpdate(result, status: "error", message: ex.Message);
-                    if (!quiet) ActivityLog.TryLogError("GhostCoder", $"Auto-update failed: {ex.Message}");
+                    ActivityLog.TryLogError("GhostCoder", $"Update failed: {ex.Message}");
                 }
             }).FileAndForget("GhostCoder/CheckForUpdates");
         }
 
         private void PostUpdate(UpdateChecker.Result result, string? status = null, string? message = null)
         {
+            ThreadHelper.ThrowIfNotOnUIThread();
             var msg = new JObject
             {
                 ["type"] = "update",
                 ["status"] = status ?? result.Status,
                 ["current"] = result.Current,
             };
+            if (status == null && result.CanInstall) msg["canInstall"] = true;
             if (result.Latest != null) msg["latest"] = result.Latest;
             if (result.Url != null) msg["url"] = result.Url;
             string? err = message ?? result.Message;
@@ -483,6 +492,71 @@ namespace GhostCoder.UI
             {
                 ActivityLog.TryLogError("GhostCoder", $"Could not open the release page: {ex.Message}");
             }
+        }
+
+        // UI thread only: "Explain this line" answers by question, and the question being asked.
+        private readonly Dictionary<string, string> _explained = new Dictionary<string, string>();
+        private string? _explaining;
+
+        /// <summary>
+        /// "Explain this line": the line to type next, explained by the model (PROTOCOL.md, "lineExplanation"). The same
+        /// line is asked only once; an answer for a step that is over is dropped.
+        /// </summary>
+        private void ExplainLine()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var package = _package;
+            var session = _session;
+            var step = session?.CurrentStep;
+            var cur = session?.CurrentStepState;
+            var match = cur?.MatchResult;
+            if (package == null || session == null || step == null || cur == null || match == null
+                || session.State != SessionState.InProgress || cur.Kind != StepKind.Type) return;
+
+            int stepIdx = session.CurrentStepIndex;
+            var line = LineExplainer.CurrentLine(step.Code, match.TargetIndex);
+            void Send(string status, string? key = null, string? value = null)
+            {
+                ThreadHelper.ThrowIfNotOnUIThread();
+                if (session.CurrentStepState != cur) return;
+                var message = new JObject { ["type"] = "lineExplanation", ["stepIdx"] = stepIdx, ["line"] = line.Text, ["status"] = status };
+                if (key != null) message[key] = value;
+                Post(message);
+            }
+
+            package.JoinableTaskFactory.RunAsync(async () =>
+            {
+                string typed = match.Error ? LineExplainer.LineAt(await package.TypedInStepAsync(cur), match.ErrorAt).Text : string.Empty;
+                string question = LineExplainer.BuildMessage(step.File ?? Path.GetFileName(cur.FilePath), step.Title, step.Explanation, step.Code, line, typed);
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (_explaining == question) return;
+                if (_explained.TryGetValue(question, out string? known))
+                {
+                    Send("ready", "text", known);
+                    return;
+                }
+                _explaining = question;
+                Send("loading");
+                string? text = null;
+                string? error = null;
+                try
+                {
+                    text = await package.ExplainAsync(question, package.DisposalToken);
+                    if (text.Length == 0) error = "The model gave no answer.";
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || ex is AgentConfigException || ex is HttpRequestException
+                    || ex is JsonException || ex is IOException || ex is UnauthorizedAccessException
+                    || ex is System.ComponentModel.Win32Exception || ex is TaskCanceledException)
+                {
+                    error = ex is TaskCanceledException ? "The request timed out." : ex.Message;
+                }
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (error == null) _explained[question] = text!;
+                if (_explaining != question) return; // another line was asked meanwhile
+                _explaining = null;
+                if (error == null) Send("ready", "text", text);
+                else Send("error", "message", error.Length > 300 ? error.Substring(0, 300) : error);
+            }).FileAndForget("GhostCoder/PanelExplain");
         }
 
         /// <summary>The coding agents and whether our bridge is in their config (PROTOCOL.md, "agents").</summary>
@@ -728,6 +802,7 @@ namespace GhostCoder.UI
                 ["steps"] = steps,
                 ["progress"] = match?.TargetIndex ?? 0,
                 ["error"] = match?.Error ?? false,
+                ["accepted"] = cur?.AcceptedChars ?? 0,
                 ["wrongPlace"] = cur?.WrongPlaceWarning ?? false,
                 ["canResume"] = session.CanResume
             };
@@ -785,6 +860,10 @@ namespace GhostCoder.UI
                     PostAgents();
                     PostUsage(false);
                     PostHistory();
+                    PostAvailableUpdate();
+                    break;
+                case "explainLine":
+                    ExplainLine();
                     break;
                 case "replay":
                     if (message["id"]?.Type == JTokenType.String) Replay((string)message["id"]!);
@@ -822,7 +901,13 @@ namespace GhostCoder.UI
                     OpenSkinsFolder();
                     break;
                 case "checkUpdates":
-                    CheckForUpdates();
+                    RunUpdateCheck(install: false);
+                    break;
+                case "installUpdate":
+                    RunUpdateCheck(install: true);
+                    break;
+                case "setAutoUpdate":
+                    if (message["value"]?.Type == JTokenType.Boolean) _package?.SetAutoUpdate((bool)message["value"]!);
                     break;
                 case "openUpdate":
                     OpenUpdateUrl(message["url"]?.ToString());

@@ -18,7 +18,9 @@ untrusted text from a model or an agent: the panel always escapes it and never i
   "disableConflicting": true,       // IntelliSense / inline suggestions / auto brackets off during a session
   "saveAfterEveryLine": true,      // save the file after each correctly typed line during a session
   "ghostMode": "line",              // the hint mode new sessions start in: "line" | "word" | "off"
+  "tabAccept": "line",              // what Tab completes: "line" | "word" | "off"
   "openOnStartup": true,            // optional: the panel opens when the editor starts
+  "autoUpdate": true,               // optional: look for new versions by itself (see `update`)
   "alwaysOnTop": false,             // optional: the panel's window stays above other apps (features.window hosts)
   "features": { "reveal": true },   // optional actions this host supports
   "version": "0.7.0"                // optional: the extension's version, shown on the settings page
@@ -29,9 +31,9 @@ panel draws its own card, a close button, lets the header drag the window and re
 (`resizeWindow` / `dragWindow` / `closeWindow` below). Hosts without it never receive those messages.
 `features.compact: true` — the same compact, widget-like look in a docked view (the VS Code family's side bar), without
 the window behaviour. `features.window` implies it.
-`openOnStartup` / `alwaysOnTop` / `recallMode` — sent only by hosts that have the option; the panel shows a switch
+`openOnStartup` / `alwaysOnTop` / `recallMode` / `autoUpdate` — sent only by hosts that have the option; the panel shows a switch
 (settings → Editor) for each one it receives and answers with `setOpenOnStartup` / `setAlwaysOnTop` /
-`setRecallMode`. `recallMode` (off by default): a recent plan started again gets fewer hints with every run.
+`setRecallMode` / `setAutoUpdate`. `recallMode` (off by default): a recent plan started again gets fewer hints with every run.
 
 `model` / `effort` — sent only by hosts that call the API themselves (Generate plan with the user's API key): the model
 it asks and the effort level for it (`low`, `medium`, `high`, `xhigh`, `max`; empty: the model's own default). The panel
@@ -49,19 +51,22 @@ has an API key, and answers a choice with `setModel` / `setEffort`.
 `efforts` are the effort levels the model supports, lowest first; none: the model takes no effort setting (the picker
 is disabled). Both editors build the list from `GET /v1/models` the same way (`shared/testcases/models.json`).
 
-### `update` — the answer to `checkUpdates` (and quiet auto-update progress)
+### `update` — the answer to `checkUpdates` / `installUpdate`, and what the check at the start found
 ```jsonc
 { "type": "update",
   "status": "available",           // "latest" | "available" | "installing" | "installed" | "error"
   "current": "0.14.1",             // installed version (normalized, no leading v)
   "latest": "0.15.0",              // newest GitHub release tag (omitted on some errors)
   "url": "https://github.com/…", // release page when known
+  "canInstall": true,              // optional: the host can install it (the panel offers Install)
   "message": "…" }                 // optional: why the check/install failed (status "error")
 ```
 The host compares the installed extension version to the latest GitHub Release for
-`Ozcanserifoglu/ghost-coder`. When auto-update is on (default) and a newer VSIX exists, the host
-downloads and installs it (`installing` → `installed`), then asks the user to reload. The panel
-shows the result under Settings; `openUpdate` still opens the release page when a URL is present.
+`Ozcanserifoglu/ghost-coder`. With `autoUpdate` on (default) the VS Code family downloads and installs a newer
+version by itself (`installing` → `installed`), then asks the user to reload; Visual Studio only looks for one when it
+starts, because its installer needs Visual Studio closed. A host never installs a file whose SHA-256 is not the one
+GitHub lists for the release asset. For `available` with `canInstall` the panel shows a banner with Install
+(`installUpdate`); the result is also under Settings, where `openUpdate` opens the release page.
 
 ### `state` — after `ready` and on every change of the session
 ```json
@@ -81,12 +86,26 @@ shows the result under Settings; `openUpdate` still opens the release page when 
       "done": false, "skipped": false }
   ],
   "progress": 12,                   // current "type" step: characters of `code` already typed correctly
+  "accepted": 0,                    // current "type" step: characters (no whitespace) Tab filled in; they don't count
+                                    // for the typing speed
   "error": false,                   // current "type" step: the last typed character is wrong
   "wrongPlace": false,              // current "delete_code" step: something outside the marked code changed
+  "canResume": false,               // phase "stopped": the plan can go on where it was stopped (`resume`)
   "result": { "secs": 412, "errors": 3, "skipped": 1, "wpm": 54, "prev": { "secs": 430, "errors": 6, "wpm": 44 } }   // only when phase is "finished"; prev is present when replaying a plan from history
 }
 ```
 `kind` is one of `type`, `delete_code`, `create_file`, `delete_file`.
+
+### `lineExplanation` — the answer to `explainLine`
+```json
+{ "type": "lineExplanation", "stepIdx": 3, "line": "const s = [...items].sort();",
+  "status": "ready",                // "loading" | "ready" | "error"
+  "text": "…",                      // "ready": plain text
+  "message": "…" }                  // "error": why there is no answer
+```
+The line is the one to type next in the current `type` step. The host asks the model with the saved API key, or, without
+one, the connected Claude Code (`claude -p`, no tools); it sends the step, not the file (`shared/prompts/explain.md`,
+`shared/testcases/explain.json`). The same line is asked only once. The panel drops an answer for another step.
 
 ### `stats` — after `ready`, after every session is saved, and when the panel becomes visible again
 The user's own typing from `~/.ghost-coder/stats.json` (shared by all editors; see `shared/README.md`).
@@ -103,7 +122,7 @@ The user's own typing from `~/.ghost-coder/stats.json` (shared by all editors; s
   "streak": 2                              // days in a row with typed code (today may still be empty)
 }
 ```
-`chars` excludes whitespace and what a skip filled in. The panel shows nothing until the first `stats`.
+`chars` excludes whitespace and what a skip or Tab filled in. The panel shows nothing until the first `stats`.
 
 ### `skins` — after `ready`, when the panel becomes visible again, and when a skin file or the setting changes
 Ghost's skins: the built-in ones (`shared/skins`, the default `classic` first) and the user's own
@@ -244,8 +263,13 @@ rules in `shared/testcases/history.json`).
 | `cancel` | | Cancel the plan request in progress. |
 | `skip` | | Do the current step for the user (never deletes files). |
 | `stop` | | Stop the session. |
+| `prev` | | Go back to the previous step (what was typed in it is taken out again). |
+| `resume` | | Continue the stopped session where it was stopped (only if `canResume`). |
+| `resumePlan` | `id` | Continue that stopped recent plan from its first unfinished step (only if `here`). A plan that no longer fits is answered with `error`. |
+| `explainLine` | | Explain the line to type next; answered with `lineExplanation`. |
 | `mode` | | Cycle the hint mode (line → word → off). |
 | `setGhostMode` | `mode` | Pick the hint mode (`line` / `word` / `off`): for the running session and as the default for the next ones. |
+| `setTabAccept` | `mode` | What Tab completes: `line` / `word` / `off`. |
 | `check` | | The user says the current file step is done: check the file system now. |
 | `focusEditor` | | Bring the current step's file to the front. |
 | `copyPath` | | Copy the current step's file path. |
@@ -271,6 +295,8 @@ rules in `shared/testcases/history.json`).
 | `closeWindow` | | Hide the window; it keeps its state (only if `features.window`). |
 | `usageWarning` | `message` | A plan limit reached 90 % (once per window until it resets; the panel shows it as a banner too): show it where the user sees it while the panel is hidden (VS Code: a notification, Visual Studio: the status bar). |
 | `replay` | `id` | Start that recent plan again from the first step (only if `here`). The host checks it against the files as an agent's plan is checked; if it no longer fits (its changes are still there), answer with `error` (and optional `replayFix` when git can reset the plan's files). |
-| `replayReset` | `id` | After explicit user confirmation in a modal dialog, revert only the plan's tracked files via git and remove any untracked `create_file` targets, then replay the plan. |
-| `checkUpdates` | | Ask GitHub Releases whether a newer build exists; when auto-update is on, install it. Answered with `update`. |
+| `replayReset` | `id` | After explicit user confirmation in a modal dialog, copy the plan's changed files to `~/.ghost-coder/backups/<time>`, revert only its tracked files via git and remove any untracked `create_file` targets, then replay the plan. |
+| `checkUpdates` | | Ask GitHub Releases whether a newer build exists (the VS Code family installs it when `autoUpdate` is on). Answered with `update`. |
+| `installUpdate` | | Download the newer version and install it (Visual Studio: open its installer). Answered with `update`. |
+| `setAutoUpdate` | `value` | Look for new versions automatically, or not (only if the host sent `autoUpdate`). |
 | `openUpdate` | `url` | Open that release page in the browser (only https://github.com/Ozcanserifoglu/ghost-coder/…). |

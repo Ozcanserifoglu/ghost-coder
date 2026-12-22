@@ -489,6 +489,11 @@ html.docked .usage-body { max-height: max(112px, 34vh); }
 .link.why { display: block; margin: 0 0 8px; color: var(--select); }
 .link.why:hover { color: var(--bright); }
 .explanation + .link.why { margin-top: -4px; }
+/* "Explain this line": the line and the model's answer under the step */
+.line-explain { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); font-size: 10.5px; color: var(--text);
+  white-space: pre-line; overflow-wrap: anywhere; }
+.line-explain-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.line-explain-head code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 10px; color: var(--muted); }
 .step-title + .file + .link.why, .file + .link.why { margin-top: 4px; }
 
 /* Code card: file header bar + line-number gutter + clean monospace preview */
@@ -836,6 +841,7 @@ html.docked.details-closed #usage:not([hidden]) { margin-top: 6px; }
   html.docked:not(.side-open) #session { grid-area: session; }
   html.docked:not(.side-open) #taskBox { grid-area: task; }
   html.docked:not(.side-open) #details { grid-area: details; }
+  html.docked:not(.side-open) #lineExplain { grid-column: 2; }
 }
 
 /* Own window (features.window): the window follows the content's size; the settings page scrolls inside, so

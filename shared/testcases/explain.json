@@ -1,0 +1,19 @@
+{
+  "_comment": "\"Explain this line\": which line is explained and what is sent. Both hosts run these (test/shared.test.js, SharedCaseTests.cs).",
+  "currentLine": [
+    { "name": "nothing typed yet", "code": "  a();\n  b();", "index": 0, "expect": { "number": 1, "text": "a();" } },
+    { "name": "in the middle of a line", "code": "  a();\n  b();", "index": 9, "expect": { "number": 2, "text": "b();" } },
+    { "name": "a finished line: the next one", "code": "  a();\n  b();", "index": 6, "expect": { "number": 2, "text": "b();" } },
+    { "name": "blank lines are skipped", "code": "a();\n\n\nb();", "index": 4, "expect": { "number": 4, "text": "b();" } },
+    { "name": "at the end: the last line", "code": "a();\nb();", "index": 9, "expect": { "number": 2, "text": "b();" } },
+    { "name": "an index past the end", "code": "a();", "index": 99, "expect": { "number": 1, "text": "a();" } }
+  ],
+  "message": [
+    { "name": "with a mistake",
+      "input": { "file": "src/a.js", "title": "Sort", "explanation": "Sorts the list.", "code": "const s = [...items].sort();", "line": { "number": 1, "text": "const s = [...items].sort();" }, "typed": "const s = items" },
+      "expect": "File: src/a.js\nStep: Sort\nWhat the step does: Sorts the list.\n\n<code>\nconst s = [...items].sort();\n</code>\n\nThe line to explain (line 1):\n<line>\nconst s = [...items].sort();\n</line>\n\nThe student typed this instead:\n<typed>\nconst s = items\n</typed>" },
+    { "name": "no file, no explanation, no mistake",
+      "input": { "file": null, "title": "Call", "explanation": "", "code": "a();\nb();", "line": { "number": 2, "text": "b();" }, "typed": "" },
+      "expect": "File: (the open file)\nStep: Call\n\n<code>\na();\nb();\n</code>\n\nThe line to explain (line 2):\n<line>\nb();\n</line>" }
+  ]
+}

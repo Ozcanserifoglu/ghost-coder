@@ -5,6 +5,7 @@
 // touches files explicitly referenced by the plan.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
@@ -86,15 +87,34 @@ async function inspectPlanGitStatus(root, steps) {
   };
 }
 
+/** A new folder for the copies of one reset: ~/.ghost-coder/backups/<time>. */
+const newBackupDir = () => path.join(process.env.GHOST_CODER_HOME || path.join(os.homedir(), '.ghost-coder'), 'backups',
+  new Date().toISOString().replace(/[:.]/g, '-'));
+
 /**
  * Reverts only the tracked files and deletes only the untracked `create_file` files reported by inspectPlanGitStatus.
- * Call ONLY after explicit user confirmation.
+ * git can't tell the plan's changes from the ones the user made in the same files before it, so every file is copied
+ * to `backupDir` first; without the copies nothing is reset. Call ONLY after explicit user confirmation.
  */
-async function resetPlanFiles(root, status) {
+async function resetPlanFiles(root, status, backupDir = newBackupDir()) {
   if (!root || !status || !status.canReset) return { ok: false, error: 'Nothing to reset.' };
 
   const tracked = (status.trackedChanged || []).map((f) => safeRelPath(root, f)).filter(Boolean);
   const untracked = (status.untrackedCreated || []).map((f) => safeRelPath(root, f)).filter(Boolean);
+
+  const resolvedRoot = path.resolve(root);
+  try {
+    for (const rel of [...tracked, ...untracked]) {
+      const abs = path.resolve(resolvedRoot, rel);
+      const st = await fs.promises.lstat(abs).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+      if (!st || !st.isFile()) continue; // deleted: git has it
+      const copy = path.join(backupDir, rel);
+      await fs.promises.mkdir(path.dirname(copy), { recursive: true });
+      await fs.promises.copyFile(abs, copy);
+    }
+  } catch (err) {
+    return { ok: false, error: `the backup failed: ${err.message}` };
+  }
 
   if (tracked.length) {
     let res = await runGit(root, ['checkout', 'HEAD', '--', ...tracked]);
@@ -102,14 +122,13 @@ async function resetPlanFiles(root, status) {
     if (!res.ok) return { ok: false, error: (res.stderr || 'git checkout failed').trim() };
   }
 
-  const resolvedRoot = path.resolve(root);
   for (const rel of untracked) {
     const abs = path.resolve(resolvedRoot, rel);
     const st = await fs.promises.lstat(abs).catch(() => null);
     if (st && st.isFile()) await fs.promises.unlink(abs);
   }
 
-  return { ok: true };
+  return { ok: true, backupDir };
 }
 
-module.exports = { safeRelPath, inspectPlanGitStatus, resetPlanFiles };
+module.exports = { safeRelPath, inspectPlanGitStatus, resetPlanFiles, newBackupDir };

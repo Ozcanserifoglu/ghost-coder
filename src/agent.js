@@ -82,8 +82,11 @@ function hasAnchor(text, anchor) {
   });
 }
 
-/** Runs the plan step by step on "virtual" files to find problems. */
-async function validatePlan(plan, root, originUri) {
+/**
+ * Runs the plan step by step on "virtual" files to find problems. `addMissing`: a "type" step for a file that does not
+ * exist is fine (the session asks the user to create it first).
+ */
+async function validatePlan(plan, root, originUri, { addMissing = false } = {}) {
   const errors = [];
   const virtual = new Map(); // key -> text | null (missing)
   const get = async (uri) => {
@@ -111,6 +114,8 @@ async function validatePlan(plan, root, originUri) {
     } else if (s.kind === 'delete_file') {
       if (text === null) errors.push(`${label}: file does not exist.`);
       virtual.set(k, null);
+    } else if (text === null && s.kind === 'type' && addMissing) {
+      virtual.set(k, s.code);
     } else if (text === null) {
       errors.push(`${label}: file does not exist. Add a create_file step before it.`);
     } else if (s.kind === 'delete_code') {
@@ -162,6 +167,16 @@ async function onStart(args, call) {
     log(`Plan rejected:\n  - ${errors.join('\n  - ')}`);
     return {
       text: `The plan was NOT started. Fix these problems and call ghost_coder_start again:\n- ${errors.join('\n- ')}`,
+      isError: true,
+    };
+  }
+
+  // A plan the user is still typing is never replaced without asking.
+  if (!(await api.confirmReplace((call && call.client) || 'mcp'))) {
+    log('Plan not started: the user is still working on another plan.');
+    return {
+      text: 'The plan was NOT started: the user is still carrying out another Ghost Coder plan and did not replace it. '
+        + 'Do NOT edit any files. Tell the user to finish or stop the running plan, and send this plan again when they say so.',
       isError: true,
     };
   }

@@ -8,7 +8,7 @@ Windsurf) and Visual Studio behave and look the same. Change things here once in
 | `panel/` | The Ghost Coder side panel (HTML/CSS/JS): progress, current step, step list, task input, settings | VS Code webview (`src/extension.js`), Visual Studio WebView2 tool window (`visualstudio/GhostCoder/UI`) |
 | `panel/PROTOCOL.md` | Messages between the panel and the editor | both hosts |
 | `tools.json` | MCP tool definitions, including the plan step schema | `src/agent.js` (`require`), `McpServer` (embedded resource) |
-| `prompts/` | LLM prompt templates: `system.md` (editor API mode), `plan-rules.md` (also in the agent rule) and `variants.json` (the agent/editor wording). `{{name}}` placeholders, filled in one pass | `src/llm.js`, `PromptTemplates` (embedded resources) |
+| `prompts/` | LLM prompt templates: `system.md` (editor API mode), `plan-rules.md` (also in the agent rule), `explain.md` ("Explain this line") and `variants.json` (the agent/editor wording). `{{name}}` placeholders, filled in one pass | `src/llm.js`, `PromptTemplates` (embedded resources) |
 | `testcases/*.json` | Test cases for the matcher, plan normalizer and plan validator | `test/shared.test.js` (`npm test`), `SharedCaseTests.cs` (`dotnet test`) |
 
 ## Shared test cases
@@ -25,6 +25,10 @@ is the reference: when the two disagree, fix the Visual Studio side.
 - `prompts.json`: `render` cases for the `{{name}}` templates, and words the real prompts must (not) contain.
 - `stats.json`: a session's events → its summary (`session`), what a step earns (`stepCredit`) and the day
   functions (`addSession`, `prune`, `streak`, `totals`, `parse`).
+- `user-message.json`: what a plan request sends (`cases`), and the request again after a plan that didn't fit (`retry`).
+- `secret-files.json`: file names whose content is never sent without asking (`secret`), and look-alikes (`normal`).
+- `explain.json`: which line "Explain this line" explains (`currentLine`) and what it sends (`message`).
+- `history.json`, `models.json`, `usage.json`: recent plans, the model list and the agents' plan limits.
 
 ## Stats file
 
