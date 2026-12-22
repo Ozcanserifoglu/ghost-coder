@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Text;
-using GhostCoder.Core.Agents;
 
 namespace GhostCoder.Core.Planning
 {
@@ -54,24 +52,6 @@ namespace GhostCoder.Core.Planning
             sb.Append($"\n<code>\n{shown}\n</code>\n\nThe line to explain (line {line.Number}):\n<line>\n{line.Text}\n</line>");
             if (typed.Length > 0) sb.Append($"\n\nThe student typed this instead:\n<typed>\n{typed}\n</typed>");
             return sb.ToString();
-        }
-
-        /// <summary>The Claude Code command line: one answer, no tools, no MCP servers, nothing kept.</summary>
-        public static IReadOnlyList<string> ClaudeArgs(string system, string user) => new[]
-        {
-            "-p", user, "--system-prompt", system, "--tools", string.Empty, "--strict-mcp-config",
-            "--output-format", "text", "--no-session-persistence",
-        };
-
-        /// <summary>Asks Claude Code; blocks until it answers (call it off the UI thread).</summary>
-        public static string AskClaudeCode(IAgentCli cli, string system, string user)
-        {
-            string claude = cli.Find("claude") ?? throw new AgentConfigException("The claude command was not found.");
-            var r = cli.Run(claude, ClaudeArgs(system, user));
-            string answer = r.StdOut.Trim(); // stderr may hold a warning (e.g. about the sign-in)
-            if (r.ExitCode == 0 && answer.Length > 0) return answer;
-            string detail = r.Output.Length > 200 ? r.Output.Substring(0, 200) : r.Output;
-            throw new AgentConfigException("Claude Code gave no answer" + (detail.Length > 0 ? ": " + detail : "."));
         }
     }
 }

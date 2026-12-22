@@ -388,19 +388,81 @@ namespace GhostCoder.Tests
         }
 
         [TestMethod]
-        public void ExplainLine_ClaudeCodeWarningsAreNotTheAnswer()
+        public void ExplainLine_AsksAConnectedAgent()
         {
-            Assert.AreEqual("It sorts.", LineExplainer.AskClaudeCode(new ClaudeCli(new CliResult(0, "It sorts.\nWarning: sign in", "It sorts.\n")), "s", "u"));
-            var ex = Assert.ThrowsExactly<AgentConfigException>(() => LineExplainer.AskClaudeCode(new ClaudeCli(new CliResult(1, "not signed in", "")), "s", "u"));
-            StringAssert.Contains(ex.Message, "not signed in");
+            var root = JObject.Parse(File.ReadAllText(SharedPath("testcases", "explain.json")));
+            foreach (var c in root["pick"]!)
+            {
+                var installed = c["installed"]!.Select(x => (string)x!).ToList();
+                Assert.AreEqual((string?)c["expect"], AgentAsker.Pick(c["connected"]!.Select(x => (string)x!), (string?)c["first"],
+                    c["order"]!.Select(x => (string)x!).ToList(), installed.Contains), (string)c["name"]!);
+            }
+            foreach (var c in root["command"]!)
+            {
+                var (args, stdIn) = AgentAsker.Command((string)c["agent"]!, "SYSTEM", "USER", "POLICY");
+                CollectionAssert.AreEqual(c["args"]!.Select(x => (string)x!).ToArray(), args.ToArray(), (string)c["agent"]!);
+                Assert.AreEqual((string)c["stdin"]!, stdIn, (string)c["agent"]!);
+            }
+            foreach (var c in root["answer"]!)
+            {
+                var result = new CliResult((int)c["code"]!, (string)c["output"]!, (string)c["stdout"]!);
+                if (c["error"] == null)
+                {
+                    Assert.AreEqual((string)c["expect"]!, AgentAsker.ReadAnswer((string)c["agent"]!, result), (string)c["name"]!);
+                    continue;
+                }
+                var ex = Assert.ThrowsExactly<AgentConfigException>(() => AgentAsker.ReadAnswer((string)c["agent"]!, result), (string)c["name"]!);
+                Assert.AreEqual((string)c["error"]!, ex.Message, (string)c["name"]!);
+            }
         }
 
-        private sealed class ClaudeCli : IAgentCli
+        [TestMethod]
+        public void ExplainLine_AgyForgetsTheQuestionAndRunsInAnEmptyFolder()
         {
-            private readonly CliResult _result;
-            public ClaudeCli(CliResult result) { _result = result; }
-            public string? Find(string name) => name == "claude" ? "claude.exe" : null;
-            public CliResult Run(string path, IReadOnlyList<string> args) => _result;
+            const string id = "6f350aa8-6ad5-4b71-a9a4-6744551d9b0f";
+            string home = Path.Combine(Path.GetTempPath(), "gc-ask-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var cli = new AskCli("{\"conversation_id\":\"" + id + "\",\"status\":\"SUCCESS\",\"response\":\"It sorts.\\n\"}");
+                Assert.AreEqual("It sorts.", AgentAsker.Ask(cli, "agy", "s", "u", home));
+                Assert.AreEqual(Path.Combine(home, "ask"), cli.WorkingDirectory);
+                Assert.IsTrue(cli.Cleaned.Wait(5000), "the conversation is removed");
+                CollectionAssert.AreEqual(new[] { "conversations", "clean", "--yes", id }, cli.Cleaned.Result.ToArray());
+                Assert.AreEqual(0, Directory.GetFileSystemEntries(Path.Combine(home, "ask")).Length);
+            }
+            finally
+            {
+                if (Directory.Exists(home)) Directory.Delete(home, true);
+            }
+        }
+
+        [TestMethod]
+        public void Cli_StdInReachesTheToolAsUtf8()
+        {
+            var cli = new ProcessAgentCli(Path.GetTempPath());
+            string cmd = Path.Combine(Environment.SystemDirectory, "findstr.exe");
+            var r = cli.Run(cmd, new[] { "x" }, new CliOptions { StdIn = "x \"ğüş\" %PATH% & y\nother\n" });
+            Assert.AreEqual("x \"ğüş\" %PATH% & y", r.StdOut.Trim());
+        }
+
+        private sealed class AskCli : IAgentCli
+        {
+            private readonly string _answer;
+            private readonly System.Threading.Tasks.TaskCompletionSource<IReadOnlyList<string>> _cleaned = new();
+            public string? WorkingDirectory;
+            public AskCli(string answer) { _answer = answer; }
+            public System.Threading.Tasks.Task<IReadOnlyList<string>> Cleaned => _cleaned.Task;
+            public string? Find(string name) => name + ".exe";
+            public CliResult Run(string path, IReadOnlyList<string> args, CliOptions? options = null)
+            {
+                if (options == null)
+                {
+                    _cleaned.SetResult(args);
+                    return new CliResult(0, string.Empty);
+                }
+                WorkingDirectory = options.WorkingDirectory;
+                return new CliResult(0, _answer);
+            }
         }
 
         [TestMethod]
@@ -460,7 +522,7 @@ namespace GhostCoder.Tests
             public int Runs;
             public AgyCli(string output) { _output = output; }
             public string? Find(string name) => name == "agy" ? "agy.exe" : null;
-            public CliResult Run(string path, IReadOnlyList<string> args)
+            public CliResult Run(string path, IReadOnlyList<string> args, CliOptions? options = null)
             {
                 Runs++;
                 CollectionAssert.AreEqual(AgentUsage.AgyArgs.ToArray(), args.ToArray());

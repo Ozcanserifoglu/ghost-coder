@@ -91,7 +91,7 @@ In the panel (settings → Editor) pick the **model** from the ones your key can
 
 Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in the panel blurs the code (hover to reveal), handy for testing yourself.
 
-**Explain this line** (under the step in the panel, or **Ghost Coder: Explain this line** in the VS Code family) explains the line you are about to type and, if you made a mistake, what is wrong with it. It uses your API key, or the connected Claude Code if you have no key, and counts towards that key or plan. It sends the step, not your file. Other agents can't answer it yet.
+**Explain this line** (under the step in the panel, or **Ghost Coder: Explain this line** in the VS Code family) explains the line you are about to type and, if you made a mistake, what is wrong with it. It uses your API key. Without a key it asks a connected agent: the one that made the running plan, or else the first one you connected. Claude Code, Codex, Gemini CLI and Antigravity CLI can answer (the Antigravity editor through its CLI, if that is installed). The question counts towards that key or plan. It sends the step, not your file, and the agent can't run commands or edit files for it. An agent takes longer than the API, up to about 15 seconds with Antigravity CLI.
 
 **Resume** continues a stopped plan from the step you were on, right after stopping or later from the recent plans.
 

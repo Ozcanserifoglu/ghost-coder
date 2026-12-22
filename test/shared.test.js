@@ -144,6 +144,12 @@ for (const c of st.parse) {
   const E = require('../src/explain');
   for (const c of cases('explain').currentLine) assert.deepStrictEqual(E.currentLine(c.code, c.index), c.expect, c.name);
   for (const c of cases('explain').message) assert.strictEqual(E.buildExplainMessage(c.input), c.expect, c.name);
+  for (const c of cases('explain').pick) assert.strictEqual(E.pickAsker(c.connected, c.first, c.order, (id) => c.installed.includes(id)), c.expect, c.name);
+  for (const c of cases('explain').command) assert.deepStrictEqual(E.ASKERS[c.agent].ask('SYSTEM', 'USER', 'POLICY'), { args: c.args, stdin: c.stdin }, c.agent);
+  for (const c of cases('explain').answer) {
+    if (c.error) assert.throws(() => E.readAnswer(c.agent, c), { message: c.error }, c.name);
+    else assert.strictEqual(E.readAnswer(c.agent, c), c.expect, c.name);
+  }
   assert.ok(require('../src/llm').EXPLAIN_PROMPT('Turkish').includes('(in Turkish)'));
 
   // ---------- The model picker (GET /v1/models) ----------

@@ -15,5 +15,34 @@
     { "name": "no file, no explanation, no mistake",
       "input": { "file": null, "title": "Call", "explanation": "", "code": "a();\nb();", "line": { "number": 2, "text": "b();" }, "typed": "" },
       "expect": "File: (the open file)\nStep: Call\n\n<code>\na();\nb();\n</code>\n\nThe line to explain (line 2):\n<line>\nb();\n</line>" }
+  ],
+  "pick": [
+    {"name":"the first one the user connected","connected":["claude","codex"],"order":["codex","claude"],"first":null,"installed":["claude","codex","gemini","agy"],"expect":"codex"},
+    {"name":"the running plan's agent comes first","connected":["claude","codex","gemini"],"order":["claude","codex","gemini"],"first":"codex-mcp-client","installed":["claude","codex","gemini","agy"],"expect":"codex"},
+    {"name":"a plan agent that is not connected is not asked","connected":["claude"],"order":["claude"],"first":"codex-mcp-client","installed":["claude","codex","gemini","agy"],"expect":"claude"},
+    {"name":"an unknown plan agent","connected":["gemini","claude"],"order":["claude","gemini"],"first":"Cursor","installed":["claude","codex","gemini","agy"],"expect":"claude"},
+    {"name":"without a known order: as listed","connected":["claude","gemini"],"order":[],"first":"api","installed":["claude","codex","gemini","agy"],"expect":"claude"},
+    {"name":"the Antigravity editor answers through its CLI","connected":["antigravity"],"order":["antigravity"],"first":null,"installed":["claude","codex","gemini","agy"],"expect":"agy"},
+    {"name":"without its command the next one","connected":["antigravity","codex"],"order":["antigravity","codex"],"first":"Antigravity","installed":["codex"],"expect":"codex"},
+    {"name":"no command at all","connected":["claude"],"order":["claude"],"first":null,"installed":[],"expect":null},
+    {"name":"nothing connected","connected":[],"order":["claude"],"first":"Claude Code","installed":["claude","codex","gemini","agy"],"expect":null}
+  ],
+  "command": [
+    {"agent":"claude","args":["-p","USER","--system-prompt","SYSTEM","--tools","","--strict-mcp-config","--output-format","text","--no-session-persistence"],"stdin":""},
+    {"agent":"codex","args":["exec","--sandbox","read-only","--skip-git-repo-check","--ephemeral","--ignore-user-config","--ignore-rules","--color","never","-c","web_search=disabled","-c","model_reasoning_effort=low","-c","features.shell_tool=false","-c","features.apps=false","-c","features.plugins=false","-c","features.hooks=false","-c","features.memories=false","-c","features.multi_agent=false","-c","features.image_generation=false","-c","features.browser_use=false","-c","features.computer_use=false","-"],"stdin":"SYSTEM\n\nUSER"},
+    {"agent":"gemini","args":["--policy","POLICY","--skip-trust","--allowed-mcp-server-names","none","--extensions","none","-o","json"],"stdin":"SYSTEM\n\nUSER"},
+    {"agent":"agy","args":["--sandbox","--disable-slash-commands","--effort","low","--settings","{\"allowNonWorkspaceAccess\":false,\"permissions\":{\"allow\":[],\"ask\":[],\"deny\":[\"read_file(*)\",\"write_file(*)\",\"command(*)\",\"mcp(*)\",\"read_url(*)\",\"execute_url(*)\"]}}","--output-format","json","-p","SYSTEM\n\nUSER"],"stdin":""}
+  ],
+  "answer": [
+    {"name":"Claude Code: a warning on stderr is not the answer","agent":"claude","code":0,"stdout":"It sorts.\n","output":"It sorts.\nWarning: sign in","expect":"It sorts."},
+    {"name":"Claude Code: its own words when it fails","agent":"claude","code":1,"stdout":"","output":"not signed in","error":"Claude Code gave no answer: not signed in"},
+    {"name":"Codex: the answer","agent":"codex","code":0,"stdout":"It sorts.\n","output":"It sorts.\nERROR something","expect":"It sorts."},
+    {"name":"Codex: signed out","agent":"codex","code":1,"stdout":"","output":"ERROR codex_login::auth::manager: Failed to refresh token: Please log out and sign in again.","error":"Codex needs you to sign in again: run \"codex login\" in a terminal."},
+    {"name":"Codex: nothing at all","agent":"codex","code":0,"stdout":"","output":"","error":"Codex gave no answer."},
+    {"name":"Gemini CLI: a crash after the complete answer","agent":"gemini","code":-1073740791,"stdout":"{\"session_id\":\"x\",\"response\":\"It sorts.\",\"stats\":{}}","output":"Assertion failed","expect":"It sorts."},
+    {"name":"Gemini CLI: half an answer","agent":"gemini","code":1,"stdout":"{\"session_id\":\"x\",\"response\":\"It so","output":"broken pipe","error":"Gemini CLI gave no answer: broken pipe"},
+    {"name":"Gemini CLI: an account Google dropped","agent":"gemini","code":1,"stdout":"","output":"Error authenticating: reasonCode: 'UNSUPPORTED_CLIENT'","error":"Google no longer supports Gemini CLI for this account. Connect the Antigravity CLI instead."},
+    {"name":"Antigravity CLI: the answer","agent":"agy","code":0,"stdout":"{\"conversation_id\":\"x\",\"status\":\"SUCCESS\",\"response\":\"It sorts.\\n\"}","output":"","expect":"It sorts."},
+    {"name":"Antigravity CLI: a failed turn","agent":"agy","code":0,"stdout":"{\"conversation_id\":\"x\",\"status\":\"ERROR\",\"response\":\"half\"}","output":"quota reached","error":"Antigravity CLI gave no answer: quota reached"}
   ]
 }

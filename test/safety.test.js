@@ -87,13 +87,24 @@ async function start() {
   await commands['ghostCoder.explainLine']();
   assert.strictEqual(bodies.length, 1, 'the same line is not asked twice');
 
-  // Claude Code's warnings (stderr) are not part of its answer.
-  const { askClaudeCode } = require('../src/explain');
-  const cli = (r) => ({ find: () => 'claude.exe', run: async () => r });
-  assert.strictEqual(await askClaudeCode(cli({ code: 0, output: 'It sorts.\nWarning: sign in', stdout: 'It sorts.' }), 's', 'u'), 'It sorts.');
-  await assert.rejects(askClaudeCode(cli({ code: 1, output: 'not signed in', stdout: '' }), 's', 'u'), /not signed in/);
+  // A connected agent answers from an empty folder; agy's copy of the question is removed again.
+  const { askAgent } = require('../src/explain');
+  const id = '6f350aa8-6ad5-4b71-a9a4-6744551d9b0f';
+  const runs = [];
+  const cli = { find: (n) => `${n}.exe`, run: async (file, args, opts) => { runs.push([file, args, opts]);
+    return { code: 0, output: '', stdout: opts ? JSON.stringify({ conversation_id: id, status: 'SUCCESS', response: 'It sorts.\n' }) : '' }; } };
+  assert.strictEqual(await askAgent(cli, 'agy', 's', 'u'), 'It sorts.');
+  assert.deepStrictEqual(require('fs').readdirSync(runs[0][2].cwd), []);
+  assert.deepStrictEqual(runs[1].slice(0, 2), ['agy.exe', ['conversations', 'clean', '--yes', id]]);
 
-  // Without a key and without Claude Code it says what to do.
+  // The question reaches the tool on stdin as it is, and a tool that hangs is ended.
+  const { processCli } = require('../src/agents');
+  const real = processCli(home);
+  const text = 'x "ğüş" %PATH% & y\nz';
+  assert.strictEqual((await real.run(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], { stdin: text })).stdout, text);
+  await assert.rejects(real.run(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { timeoutMs: 700 }), /did not finish in 0.7 seconds/);
+
+  // Without a key and without a connected agent it says what to do.
   apiKey = '';
   const doc = M.getActive().document;
   const at = doc.offsetAt(M.getActive().selection.active);

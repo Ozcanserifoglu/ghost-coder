@@ -541,7 +541,7 @@ namespace GhostCoder.UI
                 string? error = null;
                 try
                 {
-                    text = await package.ExplainAsync(question, package.DisposalToken);
+                    text = await package.ExplainAsync(question, session.Agent, package.DisposalToken);
                     if (text.Length == 0) error = "The model gave no answer.";
                 }
                 catch (Exception ex) when (ex is InvalidOperationException || ex is AgentConfigException || ex is HttpRequestException
