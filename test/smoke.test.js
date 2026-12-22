@@ -219,14 +219,56 @@ async function type(str) {
   assert.strictEqual((decorations.get(`/proj/src/d.js#${DECO.ghost}`) || []).length, 0, 'ghost should be cleared');
   console.log('Scenario 4 (external change) passed ✓');
 
-  /* ---------- Daily stats from the four sessions above ---------- */
+  /* ---------- Scenario 5: Tab accepts ghost text (line, newline+indent, error recovery) ---------- */
+  M.config.bracketOrder = 'linear';
+  messages.length = 0;
+  fsFiles.set('/proj/src/tab.scss', '  opacity: 0;\n');
+  const tabDoc = openDoc('/proj/src/tab.scss');
+  M.setActive(editorFor(tabDoc));
+  plan = {
+    summary: '',
+    steps: [{
+      kind: 'type',
+      file: 'src/tab.scss',
+      anchor: '  opacity: 0;',
+      title: 'Tab test',
+      explanation: '',
+      code: '  &.is-lit {\n    transform: scale(1.1);\n  }',
+    }],
+  };
+  M.setInputs(['tab test']);
+  await commands['ghostCoder.start']();
+  // Default linear mode shows full line without collapsing brackets
+  assert.strictEqual(ghostText(tabDoc), '&.is-lit {');
+  // Setting tabAccept='word' in Full line mode inserts just one token per Tab
+  M.config.tabAccept = 'word';
+  await commands['ghostCoder.acceptGhost']();
+  assert.strictEqual(tabDoc.text, '  opacity: 0;\n  &\n');
+  // Switch back to tabAccept='line': Tab finishes the rest of the line cleanly
+  M.config.tabAccept = 'line';
+  await commands['ghostCoder.acceptGhost']();
+  assert.strictEqual(ghostText(tabDoc), '⏎ transform: scale(1.1);');
+  // Typo recovery via Tab: mistype a char, press Tab -> fixes typo and completes line
+  await type('\n    trX');
+  assert.strictEqual(deco(tabDoc, 'error').length, 1);
+  await commands['ghostCoder.acceptGhost']();
+  assert.strictEqual(deco(tabDoc, 'error').length, 0);
+  assert.strictEqual(ghostText(tabDoc), '⏎ }');
+  // Accept final line with Tab -> completes step
+  await commands['ghostCoder.acceptGhost']();
+  await sleep(600);
+  assert.ok(messages.some((m) => /all steps done/.test(m)), 'Tab should complete the step: ' + messages.join(' | '));
+  assert.strictEqual(tabDoc.text, '  opacity: 0;\n  &.is-lit {\n    transform: scale(1.1);\n  }\n');
+  console.log('Scenario 5 (Tab accept) passed ✓');
+
+  /* ---------- Daily stats from the five sessions above ---------- */
   await ext._whenStatsSaved();
   const stats = JSON.parse(require('fs').readFileSync(require('path').join(process.env.GHOST_CODER_HOME, 'stats.json'), 'utf8'));
   const today = require('../src/stats').localDay();
   if (process.env.MOCK_LOG) console.log(JSON.stringify(stats.days[today]));
   const rec = stats.days[today];
   assert.ok(rec, 'today should be recorded');
-  assert.deepStrictEqual([rec.sessions, rec.finished, rec.stopped, rec.agents], [4, 3, 1, { api: 4 }]);
+  assert.deepStrictEqual([rec.sessions, rec.finished, rec.stopped, rec.agents], [5, 4, 1, { api: 5 }]);
   assert.ok(rec.chars > 0 && rec.lines > 0 && rec.steps > 0, JSON.stringify(rec));
   assert.ok(rec.skippedSteps >= 2, 'scenario 2 skipped steps: ' + JSON.stringify(rec));
   console.log('Stats recorded ✓');

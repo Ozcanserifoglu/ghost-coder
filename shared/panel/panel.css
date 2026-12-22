@@ -417,6 +417,20 @@ button:disabled { cursor: default; }
 }
 .history .link.strong:hover:not(:disabled) { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .history .link.strong:disabled { opacity: .4; }
+.history .link.resume-pill {
+  flex: none; padding: 2px 7px; border-radius: 99px; font-size: 9.5px; font-weight: 500;
+  background: color-mix(in srgb, var(--good) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--good) 40%, transparent);
+  color: var(--good);
+}
+.history .link.resume-pill:hover:not(:disabled) { background: var(--good); border-color: transparent; color: #052e16; }
+.history .link.resume-pill:disabled { opacity: .4; }
+.btn-resume {
+  flex: none; padding: 3px 9px; border-radius: 5px; font-size: 10px; font-weight: 600; line-height: 1.2;
+  background: var(--accent); color: var(--on-accent); border: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .26); transition: background .12s ease;
+}
+.btn-resume:hover { background: var(--accent-hover); }
 
 /* Plan limits of the connected agents (usage): clean bordered card per agent with status dot & model badge */
 #usage { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
@@ -536,6 +550,8 @@ html.docked .usage-body { max-height: max(112px, 34vh); }
 
 /* Status line */
 .status { display: flex; gap: 6px; align-items: flex-start; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+.status.status-stopped { align-items: center; margin-bottom: 6px; }
+.status.status-stopped .dot { margin-top: 0; }
 .status .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-top: 4px; background: var(--label); }
 .dot.preparing { background: var(--yellow); animation: pulse 1.2s ease-in-out infinite; }

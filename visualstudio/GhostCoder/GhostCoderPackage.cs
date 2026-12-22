@@ -60,6 +60,7 @@ namespace GhostCoder
         private const string AlwaysOnTopProperty = "PanelAlwaysOnTop";
         private const string AutoUpdateProperty = "AutoUpdate";
         private const string GhostModeProperty = "GhostMode";
+        private const string TabAcceptModeProperty = "TabAcceptMode";
         private const string RecallModeProperty = "RecallMode";
         private const string SaveAfterEveryLineProperty = "SaveAfterEveryLine";
         private const string ModelProperty = "ApiModel";
@@ -108,6 +109,9 @@ namespace GhostCoder
 
         /// <summary>The hint mode the user chose (a recall run may show less while it lasts).</summary>
         private GhostMode _chosenGhostMode = GhostMode.Line;
+
+        /// <summary>What pressing Tab completes during a typing step (line / word / off).</summary>
+        public TabAcceptMode TabAcceptMode { get; private set; } = TabAcceptMode.Line;
 
         /// <summary>The panel window stays above every app; off: only above Visual Studio (its owner).</summary>
         public bool AlwaysOnTop { get; private set; }
@@ -159,6 +163,8 @@ namespace GhostCoder
                 ActiveSession = new GhostSession(_editorHost);
                 if (Enum.TryParse(_settings.GetString(SettingsCollection, GhostModeProperty, string.Empty), true, out GhostMode mode))
                     ActiveSession.GhostMode = _chosenGhostMode = mode;
+                if (Enum.TryParse(_settings.GetString(SettingsCollection, TabAcceptModeProperty, string.Empty), true, out TabAcceptMode tabMode))
+                    ActiveSession.TabAcceptMode = TabAcceptMode = tabMode;
                 ActiveSession.SessionChanged += OnSessionChanged;
                 ActiveSession.SessionEnded += OnSessionEnded;
             }
@@ -293,6 +299,15 @@ namespace GhostCoder
             _chosenGhostMode = mode;
             _settings?.SetString(SettingsCollection, GhostModeProperty, mode.ToString());
             ActiveSession?.SetGhostMode(mode);
+            SettingsChanged?.Invoke();
+        }
+
+        public void SetTabAcceptMode(TabAcceptMode mode)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            TabAcceptMode = mode;
+            _settings?.SetString(SettingsCollection, TabAcceptModeProperty, mode.ToString());
+            if (ActiveSession != null) ActiveSession.TabAcceptMode = mode;
             SettingsChanged?.Invoke();
         }
 
@@ -915,6 +930,63 @@ namespace GhostCoder
             }
             GhostOutputPane.WriteLine($"Replay git reset succeeded ({id}): {string.Join(", ", gs.AllResettableFiles)}");
             return await ReplayAsync(id);
+        }
+
+        /// <summary>Resumes a stopped plan from history starting at the first unfinished step (entry.done).</summary>
+        public async Task<JObject?> ResumePlanAsync(string id)
+        {
+            static JObject SimpleError(string msg) => new JObject { ["type"] = "error", ["message"] = msg };
+
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            var folders = OpenFolders();
+            await TaskScheduler.Default;
+
+            JObject? entry;
+            try
+            {
+                entry = (HistoryStore.Load()["plans"] as JArray)?.OfType<JObject>().FirstOrDefault(p => (string?)p["id"] == id);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return SimpleError($"Couldn't read the history ({ex.Message}).");
+            }
+            string? root = (string?)entry?["root"];
+            if (entry == null || string.IsNullOrEmpty(root)) return SimpleError("That plan is not in the history any more.");
+            var here = HistoryStore.Message(new JObject { ["plans"] = new JArray(entry) }, folders)["plans"]![0]!["here"]!;
+            if (!(bool)here) return SimpleError("Open the project of that plan in this window to resume it.");
+
+            Plan plan;
+            try
+            {
+                plan = PlanNormalizer.Normalize(new JObject { ["summary"] = entry["summary"], ["task"] = entry["task"], ["steps"] = entry["steps"] });
+            }
+            catch (Exception ex)
+            {
+                return SimpleError($"That plan can't be resumed: {ex.Message}");
+            }
+            int done = (int?)entry["done"] ?? 0;
+            int startAt = Math.Max(0, Math.Min(done, plan.Steps.Count - 1));
+            var remaining = new Plan { Summary = plan.Summary, Task = plan.Task, Steps = plan.Steps.Skip(startAt).ToList() };
+            var errors = await PlanValidator.ValidatePlanAsync(remaining, root!, null, new DiskFileProvider());
+            if (errors.Count > 0)
+            {
+                GhostOutputPane.WriteLine($"Resume blocked ({id}, step {startAt + 1}): {string.Join("; ", errors)}");
+                return new JObject
+                {
+                    ["type"] = "error",
+                    ["message"] = $"Couldn't resume from step {startAt + 1} ({errors[0]}).",
+                    ["details"] = new JArray(errors.Take(4)),
+                };
+            }
+
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (ActiveSession == null) return SimpleError("Ghost Coder is not ready yet.");
+            int runs = (int?)entry["runs"] ?? 0;
+            GhostOutputPane.WriteLine($"Resuming plan ({id}) from step {startAt + 1}/{plan.Steps.Count}");
+            await ActiveSession.StartAsync(plan, root, agent: (string?)entry["agent"] ?? "api",
+                historyId: (string?)entry["id"], priorRuns: runs, recall: false,
+                prevResult: HistoryStore.ParseRunMetrics(entry["lastResult"]), startStepIdx: startAt);
+            return null;
         }
 
         private void OnSessionChanged()

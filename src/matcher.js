@@ -12,6 +12,27 @@
 //    Plain left-to-right typing is accepted too.
 
 const WORD = /[A-Za-z0-9_$]/;
+const DIGIT = /[0-9]/;
+// Two-character operators/punctuators that break compilation if split by whitespace.
+const MULTI_CHAR_OPS = new Set([
+  '==', '!=', '<=', '>=', '=>', '->', '::', '&&', '||', '??', '?.',
+  '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
+  '<<', '>>', '**', '..', '//', '/*', '*/', '</', '/>', ':=', '<>',
+]);
+// Language string prefixes that cannot be separated from their opening quote (C#, Python, C++).
+const STRING_PREFIX = /^[$@frbuL]$/;
+// CSS/SCSS semantic whitespace boundaries:
+// - Missing space between these turns descendant selectors into compound ones (.a .b -> .a.b),
+//   merges values (0 .5rem -> 0.5rem, solid #000 -> solid#000), or breaks @media/calc() syntax.
+const CSS_REQ_PREV = /[A-Za-z0-9_$)%\]*&"'+\-]/;
+const CSS_REQ_NEXT = /[A-Za-z0-9_$#.:[*&("'+\-]/;
+// - Extra space where target has none breaks function calls (scale(1) -> scale (1)),
+//   units (50% -> 50 %), compound/pseudo selectors (&.is-lit -> & .is-lit, ::after -> :: after),
+//   numbers (0.5 -> 0 .5), at-rules (@media -> @ media), and hyphenated names (will-change -> will -change).
+const CSS_NO_WS_PREV_JOIN = /[A-Za-z0-9_$)%\]*&]/;
+const CSS_NO_WS_NEXT_JOIN = /[#.:[(%]/;
+const CSS_NO_WS_PREV_PREFIX = /[.#@:\-]/;
+const CSS_NO_WS_NEXT_PREFIX = /[A-Za-z0-9_$#.:[\-*&]/;
 const isWs = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
 const OPEN = '([{';
 const CLOSE = ')]}';
@@ -67,11 +88,11 @@ function enclosing(pairs, j) {
   return out.sort((a, b) => b[0] - a[0]);
 }
 
-/** Position of a hole within typed: for blocks opened with Enter ("{\n  \n}") it's the middle line. */
+/** Position of a hole within typed: for blocks opened with Enter ("{\n  \n}" or "{\n  }") it's the new line. */
 function holePosition(typed, from, to) {
   const seg = typed.slice(from, to);
   const m = seg.match(/^[^\n]*\n[ \t]*/);
-  if (m && seg.slice(m[0].length).includes('\n')) return from + m[0].length;
+  if (m) return from + m[0].length;
   return from;
 }
 
@@ -95,8 +116,115 @@ function indentSign(prev, curr) {
 }
 
 /**
+ * Marks positions (open < idx <= close) inside matched string literals in code.
+ * Comments and template-literal ${...} expressions are excluded so prose apostrophes
+ * and code expressions never trigger false positives.
+ */
+function stringMask(code, opts = {}) {
+  const n = code.length;
+  const mask = new Uint8Array(n + 1);
+  const hashComments = !!(opts.indentSensitive || opts.shellSensitive);
+  let i = 0;
+  const tplBraceStack = []; // brace depths of active ${...} inside backtick templates
+
+  while (i < n) {
+    const c = code[i];
+    if (c === '/' && code[i + 1] === '/') {
+      while (i < n && code[i] !== '\n') i++;
+      continue;
+    }
+    if (c === '/' && code[i + 1] === '*') {
+      const e = code.indexOf('*/', i + 2);
+      i = e === -1 ? n : e + 2;
+      continue;
+    }
+    if (hashComments && c === '#') {
+      while (i < n && code[i] !== '\n') i++;
+      continue;
+    }
+    if (tplBraceStack.length) {
+      if (c === '{') {
+        tplBraceStack[tplBraceStack.length - 1]++;
+        i++;
+        continue;
+      }
+      if (c === '}') {
+        tplBraceStack[tplBraceStack.length - 1]--;
+        if (tplBraceStack[tplBraceStack.length - 1] === 0) {
+          tplBraceStack.pop();
+          // Resume scanning the enclosing backtick string right after '}'
+          i = scanBacktick(i + 1);
+          continue;
+        }
+        i++;
+        continue;
+      }
+    }
+    if (c === '`') {
+      i = scanBacktick(i + 1);
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      // Ignore prose apostrophes inside words like don't / it's (unless a 1-char prefix like r'...' / f'...').
+      if (c === "'" && i > 0 && WORD.test(code[i - 1])) {
+        const isPrefix = STRING_PREFIX.test(code[i - 1]) && (i === 1 || !WORD.test(code[i - 2]));
+        if (!isPrefix) { i++; continue; }
+      }
+      const triple = code.startsWith(c + c + c, i);
+      const q = triple ? c + c + c : c;
+      const start = i + q.length;
+      let p = start;
+      let closed = -1;
+      while (p < n) {
+        if (code[p] === '\\') { p += 2; continue; }
+        if (code.startsWith(q, p)) { closed = p; break; }
+        if (!triple && code[p] === '\n') break;
+        p++;
+      }
+      if (closed !== -1) {
+        for (let k = start; k <= closed; k++) mask[k] = 1;
+        i = closed + q.length;
+        continue;
+      }
+    }
+    i++;
+  }
+
+  function scanBacktick(start) {
+    let p = start;
+    while (p < n) {
+      if (code[p] === '\\') {
+        mask[p] = 1;
+        if (p + 1 < n) mask[p + 1] = 1;
+        p += 2;
+        continue;
+      }
+      if (code[p] === '$' && code[p + 1] === '{') {
+        mask[p] = 1;
+        tplBraceStack.push(1);
+        return p + 2;
+      }
+      if (code[p] === '`') {
+        mask[p] = 1;
+        return p + 1;
+      }
+      mask[p] = 1;
+      p++;
+    }
+    return n;
+  }
+
+  return mask;
+}
+
+/**
  * @param pairs bracketPairs(target) — when given, outside-in typing is accepted.
- * @param opts.indentSensitive when true, newlines and relative indent levels must match (YAML).
+ * @param opts.indentSensitive when true, newlines and relative indent levels must match (YAML, Python).
+ * @param opts.baseIndent leading indent width before the step's start on line 0 (for indentSensitive).
+ * @param opts.cssSensitive when true, semantically meaningful CSS/SCSS spaces must match.
+ * @param opts.markupSensitive when true, HTML/XML/XAML/JSX tag & attribute spaces must match.
+ * @param opts.strictMarkup when true, also disallow spaces inside hyphenated/namespaced markup names (HTML/XML/XAML).
+ * @param opts.shellSensitive when true, Bash/shell assignment & test-bracket spaces must match.
  * @returns {{
  *   error: boolean,         // was something wrong typed
  *   errorAt: number,        // index in typed where the error starts (typed.length if none)
@@ -110,6 +238,12 @@ function indentSign(prev, curr) {
  */
 function match(typed, target, pairs = null, opts = {}) {
   const indentSensitive = !!opts.indentSensitive;
+  const baseIndent = typeof opts.baseIndent === 'number' && opts.baseIndent > 0 ? opts.baseIndent : 0;
+  const cssSensitive = !!opts.cssSensitive;
+  const markupSensitive = !!opts.markupSensitive;
+  const strictMarkup = !!opts.strictMarkup;
+  const shellSensitive = !!opts.shellSensitive;
+  const inString = stringMask(target, opts);
   let i = 0;
   let j = 0;
   const holes = [];
@@ -137,14 +271,16 @@ function match(typed, target, pairs = null, opts = {}) {
 
     if (indentSensitive && ti < typed.length && tj < target.length && (targetHadNl || typedHadNl || j === 0)) {
       if (j > 0 && targetHadNl && !typedHadNl) {
-        return fail(ti, tj, 'New line needed here (indentation matters in this file)');
+        return fail(ti, j, 'New line needed here (indentation matters in this file)');
       }
       if (j > 0 && typedHadNl && !targetHadNl) {
         return fail(i, tj, 'Unexpected new line');
       }
       if (targetHadNl || j === 0) {
         const tIndent = lineIndentAt(target, tj);
-        const yIndent = lineIndentAt(typed, ti);
+        let yIndent = lineIndentAt(typed, ti);
+        // Line 0 of an indented step has its leading spaces inserted before cur.start; include baseIndent so sibling lines match.
+        if (j === 0 && !typedHadNl && yIndent === 0 && baseIndent > 0) yIndent = baseIndent;
         if (prevTIndent != null && indentSign(prevTIndent, tIndent) !== indentSign(prevYIndent, yIndent)) {
           return fail(ti, tj, 'Wrong indentation level');
         }
@@ -182,8 +318,62 @@ function match(typed, target, pairs = null, opts = {}) {
         continue;
       }
     }
-    if (targetWs && !typedWs && WORD.test(prev) && WORD.test(next)) return fail(ti, tj, 'A space is needed here');
-    if (typedWs && !targetWs && WORD.test(prev) && WORD.test(next) && j > 0) return fail(i, tj, 'No space here');
+
+    // Exact whitespace inside quoted string literals (spaces inside strings are data, not formatting).
+    if (j > 0 && inString[j]) {
+      if (targetWs && !typedWs) return fail(ti, j, 'A space is needed here');
+      if (typedWs && !targetWs) return fail(i, tj, 'No space here');
+      if (targetWs && typedWs && !targetHadNl && !typedHadNl && typed.slice(i, ti) !== target.slice(j, tj)) {
+        return fail(i, j, 'Exact spacing is needed inside strings');
+      }
+    }
+
+    if (targetWs && !typedWs && j > 0) {
+      if (WORD.test(prev) && WORD.test(next)) return fail(ti, j, 'A space is needed here');
+      if (cssSensitive && CSS_REQ_PREV.test(prev) && CSS_REQ_NEXT.test(next)) {
+        return fail(ti, j, 'A space is needed here');
+      }
+      if (markupSensitive && (prev === '"' || prev === "'" || prev === '}') && WORD.test(next)) {
+        return fail(ti, j, 'A space is needed here');
+      }
+      if (shellSensitive && (prev === '[' || next === ']')) {
+        return fail(ti, j, 'A space is needed here');
+      }
+    }
+    if (typedWs && !targetWs && j > 0) {
+      if (WORD.test(prev) && WORD.test(next)) return fail(i, tj, 'No space here');
+      if (MULTI_CHAR_OPS.has(prev + next)) return fail(i, tj, 'No space here');
+      if ((DIGIT.test(prev) && next === '.') || (prev === '.' && DIGIT.test(next))) return fail(i, tj, 'No space here');
+      if (STRING_PREFIX.test(prev) && (next === '"' || next === "'") && (j === 1 || !WORD.test(target[j - 2]))) {
+        return fail(i, tj, 'No space here');
+      }
+      if (cssSensitive && (
+        (CSS_NO_WS_PREV_JOIN.test(prev) && CSS_NO_WS_NEXT_JOIN.test(next))
+        || (CSS_NO_WS_PREV_PREFIX.test(prev) && CSS_NO_WS_NEXT_PREFIX.test(next))
+        || (WORD.test(prev) && next === '-')
+      )) {
+        return fail(i, tj, 'No space here');
+      }
+      if (markupSensitive && (
+        (prev === '<' && (WORD.test(next) || next === '/' || next === '!' || next === '?'))
+        || (prev === '/' && j >= 2 && target[j - 2] === '<' && WORD.test(next))
+      )) {
+        return fail(i, tj, 'No space here');
+      }
+      if (strictMarkup && (
+        (WORD.test(prev) && (next === '-' || next === ':'))
+        || ((prev === '-' || prev === ':') && WORD.test(next))
+      )) {
+        return fail(i, tj, 'No space here');
+      }
+      if (shellSensitive && (
+        (WORD.test(prev) && next === '=')
+        || (prev === '=' && (WORD.test(next) || next === '"' || next === "'" || next === '$'))
+        || (prev === '-' && WORD.test(next))
+      )) {
+        return fail(i, tj, 'No space here');
+      }
+    }
     if (typed[ti] !== next) return fail(ti, tj, null);
     i = ti + 1;
     j = tj + 1;
@@ -299,4 +489,70 @@ function shiftOffset(o, a, b, len) {
   return a + len;
 }
 
-module.exports = { match, ghostPreview, adjustRegion, stripWs, findLoose, shiftOffset, bracketPairs };
+/**
+ * Computes the exact text to insert when accepting the current ghost suggestion (e.g. pressing Tab).
+ * - mode 'line' (or 'off'): inserts the rest of the current line; if at line end, inserts the newline(s),
+ *   the next line's real indentation, and the next line's code.
+ * - mode 'word': inserts the next word/token (including leading space or newline+indent when crossing lines).
+ * - opts.isStepStart: true when nothing has been typed in this step yet (first-line indent is already in the editor).
+ */
+function acceptChunk(target, k, typedEndsWithWsOrEmpty, mode = 'line', opts = {}) {
+  const limit = opts.limit != null ? opts.limit : target.length;
+  const indentSensitive = !!opts.indentSensitive;
+  const effectiveMode = mode === 'word' ? 'word' : 'line';
+  if (k >= limit) return '';
+  const rest = target.slice(k, limit);
+  if (!rest.trim()) return '';
+  const nl = rest.indexOf('\n');
+  const lineRest = nl === -1 ? rest : rest.slice(0, nl);
+  let start;
+  let prefix = '';
+  if (lineRest.trim()) {
+    const lead = lineRest.match(/^\s*/)[0].length;
+    if (indentSensitive && !opts.isStepStart) {
+      start = k;
+      if (lead && !typedEndsWithWsOrEmpty && !/^\s/.test(lineRest)) prefix = ' ';
+    } else {
+      start = k + lead;
+      if (lead && !typedEndsWithWsOrEmpty) prefix = ' ';
+    }
+  } else {
+    // At line end: preserve the real newline(s) and the next non-empty line's indentation.
+    let p = k + nl + 1;
+    let lineStart = p;
+    while (p < limit && isWs(target[p])) {
+      if (target[p] === '\n') lineStart = p + 1;
+      p++;
+    }
+    if (p >= limit) return '';
+    // Count blank lines between k and the next non-empty line so we emit clean \n + target indent.
+    const nlCount = (target.slice(k, lineStart).match(/\n/g) || []).length;
+    const indent = target.slice(lineStart, p).replace(/\r/g, '');
+    prefix = '\n'.repeat(Math.max(1, nlCount)) + indent;
+    start = p;
+  }
+
+  let text = '';
+  let i = start;
+  while (i < limit && target[i] !== '\n') {
+    if (opts.nested && opts.pairs && opts.pairs.has(i) && opts.pairs.get(i) < limit) {
+      const c = opts.pairs.get(i);
+      text += target[i] + target[c];
+      i = c + 1;
+      if (effectiveMode === 'word') break;
+      continue;
+    }
+    text += target[i];
+    i++;
+  }
+  text = text.replace(/[ \t\r]+$/, '');
+  if (effectiveMode === 'word') {
+    const m = indentSensitive
+      ? text.match(/^([ \t]+|[A-Za-z0-9_$]+|[([{][)\]}]|\S)/)
+      : text.match(/^([A-Za-z0-9_$]+|[([{][)\]}]|\S)/);
+    text = m ? m[0] : text;
+  }
+  return prefix + text;
+}
+
+module.exports = { match, ghostPreview, acceptChunk, adjustRegion, stripWs, findLoose, shiftOffset, bracketPairs };

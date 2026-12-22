@@ -424,4 +424,65 @@ function send(env, msg) {
   assert.ok(env.posted.some((m) => m.type === 'openUpdate' && /releases\/tag\/v0\.15\.0/.test(m.url)), 'openUpdate posts release url');
 }
 
+// 9. Previous step button visibility and Resume stopped session / history plan buttons
+{
+  const env = createDomHarness();
+  send(env, { type: 'host', name: 'vscode', mcp: '127.0.0.1:40000', hasApiKey: false, features: { compact: true } });
+  send(env, {
+    type: 'state',
+    phase: 'in_progress',
+    stepIdx: 0,
+    steps: [
+      { kind: 'type', file: 'a.js', title: 'S1', explanation: '', code: 'a();', done: false, skipped: false },
+      { kind: 'type', file: 'a.js', title: 'S2', explanation: '', code: 'b();', done: false, skipped: false },
+    ],
+  });
+  assert.strictEqual(env.document.getElementById('btnPrev').hidden, true, 'btnPrev hidden on step 0');
+
+  send(env, {
+    type: 'state',
+    phase: 'in_progress',
+    stepIdx: 1,
+    steps: [
+      { kind: 'type', file: 'a.js', title: 'S1', explanation: '', code: 'a();', done: true, skipped: false },
+      { kind: 'type', file: 'a.js', title: 'S2', explanation: '', code: 'b();', done: false, skipped: false },
+    ],
+  });
+  assert.strictEqual(env.document.getElementById('btnPrev').hidden, false, 'btnPrev visible on step 1');
+  const prevBtn = { dataset: { a: 'prev' }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } };
+  env.document.dispatchClick(prevBtn);
+  assert.ok(env.posted.some((m) => m.type === 'prev'), 'clicking btnPrev posts prev');
+
+  send(env, {
+    type: 'state',
+    phase: 'stopped',
+    canResume: true,
+    stepIdx: 1,
+    steps: [
+      { kind: 'type', file: 'a.js', title: 'S1', explanation: '', code: 'a();', done: true, skipped: false },
+      { kind: 'type', file: 'a.js', title: 'S2', explanation: '', code: 'b();', done: false, skipped: false },
+    ],
+  });
+  const sessHtml = env.document.getElementById('session').innerHTML;
+  assert.ok(sessHtml.includes('data-a="resume"') && sessHtml.includes('Resume · Step 2/2'), 'shows Resume button on stopped session');
+
+  send(env, {
+    type: 'history',
+    plans: [{ id: 'p9', at: Date.now(), task: 'Stopped plan', summary: 's', agent: 'claude-code', outcome: 'stopped', steps: 5, done: 3, runs: 0, project: 'app', here: true }],
+  });
+  const histHtml = env.document.getElementById('historyList').innerHTML;
+  assert.ok(histHtml.includes('data-a="resumePlan"') && histHtml.includes('data-id="p9"'), 'shows Resume pill for stopped plan in history');
+  const resumePlanBtn = { dataset: { a: 'resumePlan', id: 'p9' }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } };
+  env.document.dispatchClick(resumePlanBtn);
+  assert.ok(env.posted.some((m) => m.type === 'resumePlan' && m.id === 'p9'), 'clicking Resume pill posts resumePlan');
+
+  // 10. Tab autocomplete setting in Editor settings tab
+  send(env, { type: 'host', name: 'vscode', mcp: null, hasApiKey: false, ghostMode: 'line', tabAccept: 'word', features: { compact: true } });
+  const tabSeg = env.document.getElementById('tabAcceptSeg');
+  assert.ok(tabSeg, 'tabAcceptSeg exists in Editor settings');
+  const tabWordBtn = { dataset: { a: 'tabAccept', mode: 'word' }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } };
+  env.document.dispatchClick(tabWordBtn);
+  assert.ok(env.posted.some((m) => m.type === 'setTabAccept' && m.mode === 'word'), 'clicking tabAccept posts setTabAccept');
+}
+
 console.log('Panel UI & protocol tests passed ✓');

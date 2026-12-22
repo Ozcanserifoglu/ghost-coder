@@ -29,6 +29,10 @@ const LOCALES = {
     hintShort: { line: 'line', word: 'word', off: 'off' },
     hintPick: { line: 'Full line', word: 'Next word', off: 'Mistakes only' },
     skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' },
+    prevStep: 'Previous step (Ctrl+Alt+,)',
+    resume: 'Resume',
+    resumeStep: (i, n) => `Resume · Step ${i}/${n}`,
+    resumeHelp: 'Continue this stopped plan from where it left off',
     stop: 'Stop session',
     settings: 'Settings',
     kind: { type: 'Type', delete_code: 'Delete code', create_file: 'Create file', delete_file: 'Delete file' },
@@ -69,6 +73,9 @@ const LOCALES = {
     languageSection: 'LANGUAGE',
     languageNames: { en: 'English', tr: 'Türkçe' },
     editorSection: 'EDITOR',
+    tabAcceptSection: 'TAB AUTOCOMPLETE',
+    tabAcceptPick: { line: 'Full line', word: 'Next word', off: 'Off' },
+    tabAcceptHelp: 'What Tab completes while typing (works in both Full line and Next word hint modes).',
     conflicting: 'Turn off IntelliSense, inline suggestions and auto brackets while a session runs',
     openOnStartup: 'Open Ghost Coder when the editor starts',
     alwaysOnTop: 'Keep the widget above other apps',
@@ -169,6 +176,10 @@ const LOCALES = {
     hintShort: { line: 'satır', word: 'kelime', off: 'kapalı' },
     hintPick: { line: 'Tam satır', word: 'Sonraki kelime', off: 'Sadece hatalar' },
     skip: { type: 'Bu adımı benim yerime yaz', delete_code: 'Benim yerime sil', create_file: 'Benim yerime oluştur', delete_file: 'Silmeden atla' },
+    prevStep: 'Önceki adım (Ctrl+Alt+,)',
+    resume: 'Devam et',
+    resumeStep: (i, n) => `Devam et · Adım ${i}/${n}`,
+    resumeHelp: 'Durdurulan bu plana kaldığın adımdan devam et',
     stop: 'Oturumu durdur',
     settings: 'Ayarlar',
     kind: { type: 'Yaz', delete_code: 'Kod sil', create_file: 'Dosya oluştur', delete_file: 'Dosya sil' },
@@ -209,6 +220,9 @@ const LOCALES = {
     languageSection: 'DİL',
     languageNames: { en: 'English', tr: 'Türkçe' },
     editorSection: 'EDİTÖR',
+    tabAcceptSection: 'TAB İLE TAMAMLAMA',
+    tabAcceptPick: { line: 'Tam satır', word: 'Tek kelime', off: 'Kapalı' },
+    tabAcceptHelp: 'Yazarken Tab tuşunun ne tamamlayacağı (Tam satır ve Sonraki kelime modlarının ikisinde de geçerlidir).',
     conflicting: 'Oturum sırasında IntelliSense, satır içi öneriler ve otomatik parantezi kapat',
     openOnStartup: 'Editör açıldığında Ghost Coder\'ı aç',
     alwaysOnTop: 'Pencereyi diğer uygulamaların üstünde tut',
@@ -289,6 +303,7 @@ let lang = 'en';
 let STRINGS = LOCALES.en;
 
 const ICONS = {
+  prev: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13 2.5l-8 5.5 8 5.5z" stroke-linejoin="round"/><path d="M2.5 2.5v11"/></svg>',
   skip: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 2.5l8 5.5-8 5.5z" stroke-linejoin="round"/><path d="M13.5 2.5v11"/></svg>',
   stop: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>',
   chevron: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
@@ -444,6 +459,7 @@ root.innerHTML = `
   <div class="header">
     <span class="title" id="title">${esc(STRINGS.title)}</span>
     <div class="icons">
+      <button class="icon" data-a="prev" id="btnPrev" title="${esc(STRINGS.prevStep)}" hidden>${ICONS.prev}</button>
       <button class="icon" data-a="skip" id="btnSkip" hidden>${ICONS.skip}</button>
       <button class="icon" data-a="stop" id="btnStop" title="${esc(STRINGS.stop)}" hidden>${ICONS.stop}</button>
       <button class="icon chevron" data-a="details" id="btnDetails" title="${esc(STRINGS.details)}">${ICONS.chevron}</button>
@@ -530,6 +546,11 @@ root.innerHTML = `
           <div class="agents-help" id="lblModelHelp">${esc(STRINGS.modelHelp)}</div>
         </div>
         <span class="label" id="lblEditor">${esc(STRINGS.editorSection)}</span>
+        <span class="label" id="lblTabAccept" style="margin-top:6px">${esc(STRINGS.tabAcceptSection)}</span>
+        <div class="seg" id="tabAcceptSeg" role="radiogroup" aria-label="${esc(STRINGS.tabAcceptSection)}">
+          ${['line', 'word', 'off'].map((m) => `<button data-a="tabAccept" data-mode="${m}">${esc(STRINGS.tabAcceptPick[m])}</button>`).join('')}
+        </div>
+        <div class="agents-help" id="lblTabAcceptHelp" style="margin-top:4px;margin-bottom:8px">${esc(STRINGS.tabAcceptHelp)}</div>
         <label class="check"><input type="checkbox" id="chkConflicting"><span id="lblConflicting">${esc(STRINGS.conflicting)}</span></label>
         <label class="check"><input type="checkbox" id="chkSaveAfterLine"><span id="lblSaveAfterLine">${esc(STRINGS.saveAfterEveryLine)}</span></label>
         <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span id="lblStartup">${esc(STRINGS.openOnStartup)}</span></label>
@@ -682,6 +703,7 @@ function applyLang(id) {
   if (typeof document !== 'undefined' && document.documentElement) document.documentElement.lang = lang;
   const setText = (elId, text) => { const el = $(elId); if (el) el.textContent = text; };
   const setTitle = (elId, text) => { const el = $(elId); if (el) el.title = text; };
+  setTitle('btnPrev', STRINGS.prevStep);
   setTitle('btnStop', STRINGS.stop);
   setTitle('btnDetails', STRINGS.details);
   setTitle('btnSettings', STRINGS.settings);
@@ -715,6 +737,13 @@ function applyLang(id) {
   setText('lblModel', STRINGS.model);
   setText('lblModelHelp', STRINGS.modelHelp);
   setText('lblEditor', STRINGS.editorSection);
+  setText('lblTabAccept', STRINGS.tabAcceptSection);
+  setText('lblTabAcceptHelp', STRINGS.tabAcceptHelp);
+  const tabSeg = $('tabAcceptSeg');
+  if (tabSeg) {
+    tabSeg.setAttribute('aria-label', STRINGS.tabAcceptSection);
+    for (const b of tabSeg.children) b.textContent = STRINGS.tabAcceptPick[b.dataset.mode] || b.dataset.mode;
+  }
   setText('lblConflicting', STRINGS.conflicting);
   setText('lblSaveAfterLine', STRINGS.saveAfterEveryLine);
   setText('lblStartup', STRINGS.openOnStartup);
@@ -984,13 +1013,17 @@ function renderSession() {
   const statusText = s.phase === 'preparing' ? (s.prompt ? `“${s.prompt}”` : '')
     : s.phase === 'in_progress' || s.phase === 'finished' ? (s.summary || '') : '';
   const agent = s.phase === 'in_progress' || s.phase === 'finished' || s.phase === 'stopped' ? agentName(s.agent) : null;
-  if (statusText || agent || s.phase === 'preparing') {
-    h += `<div class="status"><span class="dot ${esc(s.phase)}"></span><span class="grow">`;
+  if (statusText || agent || s.phase === 'preparing' || (s.phase === 'stopped' && s.canResume)) {
+    const hasResume = s.phase === 'stopped' && s.canResume && s.steps.length > 0 && s.stepIdx < s.steps.length;
+    h += `<div class="status${hasResume ? ' status-stopped' : ''}"><span class="dot ${esc(s.phase)}"></span><span class="grow">`;
     if (statusText) h += `<span>${esc(statusText)}</span>`;
     if (s.phase === 'in_progress' && s.recall > 0) h += `<span class="via">${esc(STRINGS.recallRun(s.recall))}</span>`;
     if (agent) h += `<span class="via">${esc(s.phase === 'in_progress' ? STRINGS.connectedTo(agent) : STRINGS.planBy(agent))}</span>`;
     h += '</span>';
     if (s.phase === 'preparing') h += `<button class="link strong" data-a="cancel">${esc(STRINGS.cancel)}</button>`;
+    if (hasResume) {
+      h += `<button class="btn-resume" data-a="resume" title="${esc(STRINGS.resumeHelp)}">${esc(STRINGS.resumeStep(s.stepIdx + 1, s.steps.length))}</button>`;
+    }
     h += '</div>';
   }
 
@@ -1088,9 +1121,11 @@ function renderHistory() {
   $('historyList').innerHTML = !list.length ? '' : `<span class="label">${esc(STRINGS.historySection)}</span><ul class="history">${list.map((p) => {
     const title = p.task || p.summary || '';
     const when = typeof p.at === 'number' && p.at > 0 ? fmtReset(p.at) : '';
+    const canResume = p.here && p.outcome === 'stopped' && p.done > 0 && p.done < p.steps;
     return `<li><span class="mark ${p.outcome === 'finished' ? 'ok' : 'stop'}">${p.outcome === 'finished' ? '✓' : '■'}</span>
       <span class="grow"><span class="ellipsis h-title" title="${esc(title)}">${esc(title)}</span>
         <small>${esc(STRINGS.historyMeta(p, agentName(p.agent), when))}</small></span>
+      ${canResume ? `<button class="link resume-pill" data-a="resumePlan" data-id="${esc(p.id)}" title="${esc(STRINGS.resumeHelp)}"${busy ? ' disabled' : ''}>${esc(STRINGS.resume)}</button>` : ''}
       ${p.here ? `<button class="link strong" data-a="replay" data-id="${esc(p.id)}" title="${esc(STRINGS.againHelp)}"${busy ? ' disabled' : ''}>${esc(STRINGS.again)}</button>` : ''}</li>`;
   }).join('')}</ul>`;
   renderChrome();
@@ -1322,6 +1357,7 @@ function renderChrome() {
   // Hint mode: the running session's, otherwise the one the next session starts in.
   const mode = active ? s.ghostMode : hostInfo.ghostMode || 'line';
   for (const b of $('hintSeg').children) b.classList.toggle('on', b.dataset.mode === mode);
+  $('btnPrev').hidden = page || !active || s.stepIdx <= 0;
   $('btnSkip').hidden = page || !active;
   $('btnSkip').title = active ? STRINGS.skip[cur.kind] || '' : '';
   $('btnStop').hidden = page || (!active && !preparing);
@@ -1353,6 +1389,8 @@ function renderChrome() {
     : quietComposer ? STRINGS.composerAgentMeta : STRINGS.composerApiMeta;
   $('composerMeta').textContent = metaText;
 
+  const tabAccept = hostInfo.tabAccept || 'line';
+  for (const b of $('tabAcceptSeg').children) b.classList.toggle('on', b.dataset.mode === tabAccept);
   $('chkConflicting').checked = !!hostInfo.disableConflicting;
   $('chkSaveAfterLine').checked = hostInfo.saveAfterEveryLine !== false;
   // Host options: a switch only for the ones the host sends.
@@ -1498,6 +1536,11 @@ document.addEventListener('click', (e) => {
       if (state.phase === 'in_progress') state = Object.assign({}, state, { ghostMode: el.dataset.mode });
       renderChrome();
       return;
+    case 'tabAccept':
+      host.post({ type: 'setTabAccept', mode: el.dataset.mode });
+      hostInfo = Object.assign({}, hostInfo, { tabAccept: el.dataset.mode });
+      renderChrome();
+      return;
     case 'tab': ui.tab = el.dataset.tab; saveUi(); renderChrome(); $('settingsBody').scrollTop = 0; return;
     case 'theme':
       applyTheme(el.dataset.id);
@@ -1515,6 +1558,9 @@ document.addEventListener('click', (e) => {
       return;
     case 'replay':
       host.post({ type: 'replay', id: el.dataset.id });
+      return;
+    case 'resumePlan':
+      host.post({ type: 'resumePlan', id: el.dataset.id });
       return;
     case 'replayReset':
       host.post({ type: 'replayReset', id: el.dataset.id });

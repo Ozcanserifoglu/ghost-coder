@@ -56,13 +56,28 @@
         "category": "Ghost Coder"
       },
       {
+        "command": "ghostCoder.prevStep",
+        "title": "Previous step (go back one step)",
+        "category": "Ghost Coder"
+      },
+      {
         "command": "ghostCoder.skipStep",
         "title": "Skip this step / do it for me",
         "category": "Ghost Coder"
       },
       {
+        "command": "ghostCoder.resume",
+        "title": "Resume stopped session",
+        "category": "Ghost Coder"
+      },
+      {
         "command": "ghostCoder.checkStep",
         "title": "Check file step (created / deleted)",
+        "category": "Ghost Coder"
+      },
+      {
+        "command": "ghostCoder.acceptGhost",
+        "title": "Accept ghost text (Tab)",
         "category": "Ghost Coder"
       },
       {
@@ -118,10 +133,21 @@
         "mac": "cmd+alt+g"
       },
       {
+        "command": "ghostCoder.prevStep",
+        "key": "ctrl+alt+,",
+        "mac": "cmd+alt+,",
+        "when": "editorTextFocus"
+      },
+      {
         "command": "ghostCoder.skipStep",
         "key": "ctrl+alt+.",
         "mac": "cmd+alt+.",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "ghostCoder.acceptGhost",
+        "key": "tab",
+        "when": "editorTextFocus && ghostCoder.typing && !editorHasSelection && !suggestWidgetVisible"
       },
       {
         "command": "ghostCoder.cycleGhostMode",
@@ -194,17 +220,32 @@
           "default": "line",
           "description": "How much the ghost text reveals."
         },
+        "ghostCoder.tabAccept": {
+          "type": "string",
+          "enum": [
+            "line",
+            "word",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Tab completes the full line (in both Full line and Next word hint modes)",
+            "Tab completes only the next word (in both Full line and Next word hint modes)",
+            "Disable Tab autocomplete (keep normal Tab behavior)"
+          ],
+          "default": "line",
+          "description": "What pressing Tab completes during a Ghost Coder typing step."
+        },
         "ghostCoder.bracketOrder": {
           "type": "string",
           "enum": [
-            "outsideIn",
-            "linear"
+            "linear",
+            "outsideIn"
           ],
           "enumDescriptions": [
-            "Outside-in: type foo() first, then step inside and fill it",
-            "Plain left-to-right order"
+            "Plain left-to-right order (shows the full line without hiding bracket contents)",
+            "Outside-in: type foo() first, then step inside and fill it"
           ],
-          "default": "outsideIn",
+          "default": "linear",
           "description": "The order in which the ghost suggests typing brackets. Both orders are always accepted; this only changes what the ghost suggests."
         },
         "ghostCoder.recallMode": {

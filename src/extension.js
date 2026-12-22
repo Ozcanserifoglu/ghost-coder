@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const vscode = require('vscode');
-const { match, ghostPreview, adjustRegion, stripWs, findLoose, shiftOffset, bracketPairs } = require('./matcher');
+const { match, ghostPreview, acceptChunk, adjustRegion, stripWs, findLoose, shiftOffset, bracketPairs } = require('./matcher');
 const { SYSTEM_PROMPT, buildUserMessage, callClaude, parsePlan, normalizePlan, EFFORTS, listModels } = require('./llm');
 const agent = require('./agent');
 const { StatsTracker, stepCredit, recordSession, loadStats, statsMessage, localDay } = require('./stats');
@@ -18,24 +18,55 @@ const SECRET_KEY = 'ghostCoder.anthropicApiKey';
 const SAVED_SETTINGS_KEY = 'ghostCoder.savedSettings';
 const EXCLUDE = '{**/node_modules/**,**/.git/**,**/dist/**,**/build/**,**/out/**,**/.next/**,**/venv/**,**/.venv/**,**/__pycache__/**,**/target/**,**/*.vsix}';
 
-// Editor features turned off during a session (they clash with the ghost text).
+// Editor features turned off during a session (they clash with the ghost text or reformat the file on save).
 const OVERRIDES = [
   ['editor.autoClosingBrackets', 'never'],
   ['editor.autoClosingQuotes', 'never'],
   ['editor.autoClosingComments', 'never'],
   ['editor.autoSurround', 'never'],
   ['editor.inlineSuggest.enabled', false],
-  // The editor's own suggestion widget (IntelliSense) — don't show it alongside the ghost.
+  ['editor.inlineSuggest.suppressSuggestions', true],
+  // The editor's own suggestion widget (IntelliSense), snippets, tab completion, and Emmet — keep out of the ghost's way.
   ['editor.quickSuggestions', { other: 'off', comments: 'off', strings: 'off' }],
   ['editor.suggestOnTriggerCharacters', false],
   ['editor.wordBasedSuggestions', 'off'],
+  ['editor.suggest.showWords', false],
+  ['editor.snippetSuggestions', 'none'],
+  ['editor.tabCompletion', 'off'],
   ['editor.parameterHints.enabled', false],
   ['editor.acceptSuggestionOnEnter', 'off'],
+  ['emmet.showExpandedAbbreviation', 'never'],
+  ['emmet.showAbbreviationSuggestions', false],
+  // AI autocomplete extensions (Copilot, Windsurf, Codeium) — safely ignored if not installed.
+  ['github.copilot.editor.enableAutoCompletions', false],
+  ['github.copilot.enable', { '*': false }],
+  ['codeium.enableConfig', { '*': false }],
+  ['windsurf.enableTab', false],
+  // Prevent Prettier / SCSS / ESLint format-on-save from rewriting the file when Ghost saves after a line.
+  ['editor.formatOnSave', false],
+  ['editor.formatOnType', false],
+  ['editor.formatOnPaste', false],
+  ['editor.codeActionsOnSave', {}],
 ];
 
 // Setting that disables Cursor Tab per language (Cursor reads it on every suggestion, so changes apply instantly).
 const CURSOR_TAB_LANGS = 'cursor.cpp.disabledLanguages';
 const isCursorApp = () => !!vscode.cursor || /cursor/i.test(vscode.env.appName || '');
+const isAntigravityApp = () => /antigravity/i.test(vscode.env.appName || '');
+
+let lastDismissAt = 0;
+/** Dismisses Antigravity Supercomplete / inline ghost popups while a Ghost Coder session is running. */
+function dismissIdeCompletions() {
+  if (!session || !vscode.commands || typeof vscode.commands.executeCommand !== 'function') return;
+  if (!vscode.workspace.getConfiguration('ghostCoder').get('disableConflictingFeatures')) return;
+  const now = Date.now();
+  if (now - lastDismissAt < 80) return;
+  lastDismissAt = now;
+  if (isAntigravityApp()) {
+    Promise.resolve(vscode.commands.executeCommand('antigravity.prioritized.supercompleteEscape')).catch(() => {});
+  }
+  Promise.resolve(vscode.commands.executeCommand('editor.action.inlineSuggest.hide')).catch(() => {});
+}
 
 let ctx;
 let session = null;
@@ -49,6 +80,7 @@ let lensSig = '';
 let checking = false;
 let lastOutcome = null; // summary of the last finished/stopped session (for agent status)
 let lastPanelState = null; // what the panel shows after a session ended (finished / stopped)
+let lastStopped = null; // snapshot of the last stopped session so the user can resume right from where it stopped
 let preparing = null; // { prompt, abort } while a plan is being requested
 let lastEditor = null; // the last focused text editor (the panel takes the focus away from it)
 let idleTimer = null; // resets the status bar after a finished session
@@ -180,9 +212,12 @@ function activate(context) {
     vscode.commands.registerCommand('ghostCoder.explainStep', explainStep),
     vscode.commands.registerCommand('ghostCoder.openFloating', openFloating),
     vscode.commands.registerCommand('ghostCoder.start', startCommand),
+    vscode.commands.registerCommand('ghostCoder.prevStep', prevStep),
     vscode.commands.registerCommand('ghostCoder.skipStep', skipStep),
+    vscode.commands.registerCommand('ghostCoder.resume', resumeStopped),
     vscode.commands.registerCommand('ghostCoder.checkStep', () => checkFileStep(true)),
     vscode.commands.registerCommand('ghostCoder.stop', () => stopSession('Stopped.')),
+    vscode.commands.registerCommand('ghostCoder.acceptGhost', acceptGhost),
     vscode.commands.registerCommand('ghostCoder.cycleGhostMode', cycleGhostMode),
     vscode.commands.registerCommand('ghostCoder.showPanel', () => ensurePanel(true)),
     vscode.window.registerWebviewViewProvider(VIEW_ID, new PanelViewProvider(), { webviewOptions: { retainContextWhenHidden: true } }),
@@ -191,7 +226,7 @@ function activate(context) {
     vscode.workspace.onDidCreateFiles(() => checkFileStep(false)),
     vscode.workspace.onDidDeleteFiles(() => checkFileStep(false)),
     vscode.window.onDidChangeVisibleTextEditors(() => render()),
-    vscode.window.onDidChangeActiveTextEditor((e) => { if (e) lastEditor = e; }),
+    vscode.window.onDidChangeActiveTextEditor((e) => { if (e) lastEditor = e; updateTypingContext(); }),
     vscode.window.onDidChangeTextEditorSelection((e) => { if (session && session.cur && session.cur.kind === 'type') render(); }),
   );
 
@@ -210,6 +245,7 @@ function activate(context) {
 
 async function deactivate() {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  setTypingContext(false);
   await agent.teardown();
   await restoreOverrides();
 }
@@ -390,23 +426,26 @@ async function startCommand(taskFromPanel) {
  * Starts a session with a plan. Used by both the Ctrl+Alt+G (API) path and the Cursor Agent (MCP) path.
  * lastEnd: file key -> offset where the first "type" step starts (end of file if absent).
  */
-async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, agentName = 'api', replayOf = null }) {
+async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, openAbove = {}, agentName = 'api', replayOf = null, startStepIdx = 0, existingStepSnapshots = null }) {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   if (session) await stopSession(null);
   const config = vscode.workspace.getConfiguration('ghostCoder');
   const chosenMode = config.get('ghostMode') || 'line';
   const priorRuns = replayOf ? replayOf.runs : 0;
   const recallOn = config.get('recallMode') === true && priorRuns > 0;
+  const clampedStart = Math.max(0, Math.min(startStepIdx || 0, Math.max(0, plan.steps.length - 1)));
+  for (let i = 0; i < clampedStart; i++) plan.steps[i].done = true;
   session = {
     root,
     originUri,
     viewColumn: viewColumn || vscode.ViewColumn.One,
     prompt,
     plan,
-    stepIdx: 0,
+    stepIdx: clampedStart,
     cur: null, // state of the active step: { kind, uri, key, start, end, ... }
     lastEnd: { ...lastEnd }, // per-file "where you left off"
-    openAbove: {}, // after a deletion: open the new line above the line at this offset
+    openAbove: { ...openAbove }, // after a deletion: open the new line above the line at this offset
+    stepSnapshots: existingStepSnapshots ? { ...existingStepSnapshots } : {},
     result: null,
     doneTimer: null,
     poll: null,
@@ -422,9 +461,10 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
   };
   lastOutcome = null;
   lastPanelState = null;
+  lastStopped = null;
   await applyOverrides();
   await ensurePanel(false);
-  await beginStep(0);
+  await beginStep(clampedStart);
 }
 
 /** Status summary the agent can query. */
@@ -441,6 +481,69 @@ function getStatus() {
     };
   }
   return lastOutcome || { state: 'idle' };
+}
+
+async function prevStep() {
+  if (!session) return;
+  if (session.stepIdx <= 0) {
+    vscode.window.setStatusBarMessage('Ghost Coder: already at the first step.', 2500);
+    return;
+  }
+  clearStepTimers();
+  clearDecorations();
+
+  // If the current type step auto-inserted a blank newline/indent and nothing was typed yet, clean it up.
+  const cur = session.cur;
+  if (cur && cur.kind === 'type' && cur.start != null && cur.start === cur.end && cur.autoInsert) {
+    try {
+      const ed = await openEditor(cur.uri);
+      const doc = ed.document;
+      const { from, text } = cur.autoInsert;
+      if (from >= 0 && from + text.length <= doc.getText().length) {
+        const range = new vscode.Range(doc.positionAt(from), doc.positionAt(from + text.length));
+        if (doc.getText(range) === text) {
+          session.cur = null;
+          await ed.edit((eb) => eb.delete(range), { undoStopBefore: true, undoStopAfter: true });
+        }
+      }
+    } catch (_) { /* ignore cleanup errors */ }
+  }
+  if (!session) return;
+
+  const targetIdx = session.stepIdx - 1;
+  const prev = session.plan.steps[targetIdx];
+  prev.done = false;
+  prev.skipped = false;
+  delete prev._credit;
+
+  // If the previous type step's inserted text is still sitting at its exact range (e.g. accidental Skip),
+  // remove it so the user can re-type cleanly. If they already pressed Ctrl+Z, it won't match and stays untouched.
+  if (prev.kind === 'type' && prev._inserted && prev._inserted.text) {
+    try {
+      const uri = resolveUri(prev.file);
+      if (uri) {
+        const ed = await openEditor(uri);
+        const doc = ed.document;
+        const { start, end, text } = prev._inserted;
+        if (start >= 0 && end <= doc.getText().length && end > start) {
+          const range = new vscode.Range(doc.positionAt(start), doc.positionAt(end));
+          if (doc.getText(range) === text) {
+            session.cur = null;
+            await ed.edit((eb) => eb.delete(range), { undoStopBefore: true, undoStopAfter: true });
+          }
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+  delete prev._inserted;
+  if (!session) return;
+
+  const snap = session.stepSnapshots && session.stepSnapshots[targetIdx];
+  if (snap) {
+    session.lastEnd = { ...snap.lastEnd };
+    session.openAbove = { ...snap.openAbove };
+  }
+  await beginStep(targetIdx);
 }
 
 async function skipStep() {
@@ -489,6 +592,81 @@ function markSkipped(step) {
   const cur = session.cur;
   const res = cur && cur.kind === 'type' ? session.result : null;
   step._credit = stepCredit(step.kind, step.code, cur && cur.typed, res && res.error ? res.errorAt : null, true);
+}
+
+function getTabAcceptMode() {
+  const m = vscode.workspace.getConfiguration('ghostCoder').get('tabAccept');
+  return ['line', 'word', 'off'].includes(m) ? m : 'line';
+}
+
+let typingContextValue = false;
+function setTypingContext(active) {
+  const next = !!active;
+  if (next === typingContextValue) return;
+  typingContextValue = next;
+  if (vscode.commands && typeof vscode.commands.executeCommand === 'function') {
+    Promise.resolve(vscode.commands.executeCommand('setContext', 'ghostCoder.typing', next)).catch(() => {});
+  }
+}
+
+function updateTypingContext() {
+  const cur = session && session.cur;
+  const activeEd = vscode.window.activeTextEditor;
+  const active = !!(getTabAcceptMode() !== 'off' && cur && cur.kind === 'type' && cur.start != null && activeEd && keyOf(activeEd.document.uri) === cur.key);
+  setTypingContext(active);
+}
+
+async function acceptGhost() {
+  const tabMode = getTabAcceptMode();
+  const editor = vscode.window.activeTextEditor;
+  const cur = session && session.cur;
+  if (tabMode === 'off' || !session || !cur || cur.kind !== 'type' || cur.start == null || !editor || keyOf(editor.document.uri) !== cur.key) {
+    if (vscode.commands && typeof vscode.commands.executeCommand === 'function') {
+      await vscode.commands.executeCommand('tab');
+    }
+    return;
+  }
+  const doc = editor.document;
+  const step = currentStep();
+  if (!step) return;
+  if (!step._pairs) step._pairs = bracketPairs(step.code);
+  const typed = doc.getText(new vscode.Range(doc.positionAt(cur.start), doc.positionAt(cur.end)));
+  const res = session.result || match(typed, step.code, step._pairs, matchOpts(step, doc, cur.start));
+  if (res.done && !res.error) return;
+
+  // If the user typed outside an unfilled bracket hole, clear the stray outside text and jump into the hole.
+  if (res.error && res.holes && res.holes.length && res.errorAt > res.holes[0].typedAt) {
+    const errRange = new vscode.Range(doc.positionAt(cur.start + res.errorAt), doc.positionAt(cur.end));
+    await editor.edit((eb) => eb.delete(errRange), { undoStopBefore: true, undoStopAfter: true });
+    if (session && session.cur && session.cur.key === cur.key && session.result) {
+      const nextPos = doc.positionAt(session.cur.start + session.result.holeAt);
+      editor.selection = new vscode.Selection(nextPos, nextPos);
+    }
+    return;
+  }
+
+  const replaceStart = res.error ? cur.start + res.errorAt : cur.start + res.holeAt;
+  const replaceEnd = res.error ? cur.end : replaceStart;
+  const beforeText = typed.slice(0, res.error ? res.errorAt : res.holeAt);
+  const typedEndsWs = beforeText.length === 0 || /\s$/.test(beforeText);
+  const opts = Object.assign(previewOpts(step, res), { isStepStart: beforeText.length === 0 });
+  const rawChunk = acceptChunk(step.code, res.targetIndex, typedEndsWs, tabMode, opts);
+  if (!rawChunk) {
+    if (res.error && replaceEnd > replaceStart) {
+      const errRange = new vscode.Range(doc.positionAt(replaceStart), doc.positionAt(replaceEnd));
+      await editor.edit((eb) => eb.delete(errRange), { undoStopBefore: true, undoStopAfter: true });
+    }
+    return;
+  }
+  const eol = vscode.EndOfLine && doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+  const insertText = eol === '\r\n' ? rawChunk.replace(/\r?\n/g, '\r\n') : rawChunk;
+  const range = new vscode.Range(doc.positionAt(replaceStart), doc.positionAt(replaceEnd));
+  await editor.edit((eb) => eb.replace(range, insertText), { undoStopBefore: true, undoStopAfter: true });
+  if (session && session.cur && session.cur.key === cur.key && session.result) {
+    const nextPos = doc.positionAt(session.cur.start + session.result.holeAt);
+    editor.selection = new vscode.Selection(nextPos, nextPos);
+    editor.revealRange(new vscode.Range(nextPos, nextPos), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+  }
 }
 
 function cycleGhostMode() {
@@ -552,6 +730,10 @@ async function beginStep(idx) {
   if (!session) return;
   clearStepTimers();
   clearDecorations();
+  if (!session.stepSnapshots) session.stepSnapshots = {};
+  if (!session.stepSnapshots[idx]) {
+    session.stepSnapshots[idx] = { lastEnd: { ...session.lastEnd }, openAbove: { ...session.openAbove } };
+  }
   session.stepIdx = idx;
   session.cur = null;
   session.result = null;
@@ -566,6 +748,7 @@ async function beginStep(idx) {
     return;
   }
   session.cur = { kind: step.kind, uri, key: keyOf(uri), start: null, end: null };
+  updateTypingContext();
   try {
     if (step.kind === 'type') await beginType(step, uri);
     else if (step.kind === 'delete_code') await beginDeleteCode(step, uri);
@@ -573,6 +756,7 @@ async function beginStep(idx) {
   } catch (err) {
     vscode.window.showErrorMessage(`Ghost Coder: ${err.message || err}`);
   }
+  updateTypingContext();
   render();
   updatePanel();
 }
@@ -619,23 +803,32 @@ async function beginType(step, uri) {
   const openAbove = !fromAnchor && session.openAbove[k];
   delete session.openAbove[k];
   let startPos;
+  let autoInsert = null;
   if (line.isEmptyOrWhitespace) {
     startPos = line.range.end;
   } else if (openAbove) {
-    await editor.edit((eb) => eb.insert(line.range.start, indent + '\n'), { undoStopBefore: true, undoStopAfter: true });
+    const insFrom = doc.offsetAt(line.range.start);
+    const insText = indent + '\n';
+    await editor.edit((eb) => eb.insert(line.range.start, insText), { undoStopBefore: true, undoStopAfter: true });
+    autoInsert = { from: insFrom, text: insText };
     startPos = new vscode.Position(line.lineNumber, indent.length);
   } else if (pos.character < line.range.end.character && !fromAnchor) {
     startPos = pos; // mid-line: continue right here
   } else {
-    await editor.edit((eb) => eb.insert(line.range.end, '\n' + indent), { undoStopBefore: true, undoStopAfter: true });
+    const insFrom = doc.offsetAt(line.range.end);
+    const insText = '\n' + indent;
+    await editor.edit((eb) => eb.insert(line.range.end, insText), { undoStopBefore: true, undoStopAfter: true });
+    autoInsert = { from: insFrom, text: insText };
     startPos = new vscode.Position(line.lineNumber + 1, indent.length);
   }
   if (!session || !session.cur) return;
   const off = doc.offsetAt(startPos);
   session.cur.start = off;
   session.cur.end = off;
+  session.cur.autoInsert = autoInsert;
   editor.selection = new vscode.Selection(startPos, startPos);
   editor.revealRange(new vscode.Range(startPos, startPos), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+  dismissIdeCompletions();
   evaluateType(doc);
 }
 
@@ -752,6 +945,7 @@ async function completeStep() {
   if (cur && cur.start != null) {
     const doc = vscode.workspace.textDocuments.find((d) => keyOf(d.uri) === cur.key);
     if (cur.kind === 'type') {
+      step._inserted = { key: cur.key, start: cur.start, end: cur.end, text: cur.typed || '' };
       session.lastEnd[cur.key] = cur.end;
       delete session.openAbove[cur.key];
     } else if (cur.kind === 'delete_code' && doc) {
@@ -771,6 +965,7 @@ async function completeStep() {
     }
   }
   session.cur = null;
+  updateTypingContext();
   if (session.stepIdx + 1 < session.plan.steps.length) {
     await beginStep(session.stepIdx + 1);
     return;
@@ -928,6 +1123,73 @@ async function resetAndReplayPlan(id) {
   await replayPlan(id);
 }
 
+/** Resumes the immediately stopped session right from the step where it stopped. */
+async function resumeStopped() {
+  if (!lastStopped) {
+    postPanel({ type: 'error', message: 'No stopped session to resume.' });
+    return;
+  }
+  const s = lastStopped;
+  lastStopped = null;
+  await startSession({
+    plan: s.plan,
+    prompt: s.prompt,
+    root: s.root,
+    originUri: s.originUri,
+    viewColumn: s.viewColumn,
+    lastEnd: s.lastEnd,
+    openAbove: s.openAbove,
+    agentName: s.agentName,
+    replayOf: s.historyId ? { id: s.historyId, runs: s.priorRuns, lastResult: s.prevResult } : null,
+    startStepIdx: s.stepIdx,
+    existingStepSnapshots: s.stepSnapshots,
+  });
+}
+
+/** Resumes a stopped plan from RECENT PLANS (history.json) starting at the next unfinished step (entry.done). */
+async function resumePlan(id) {
+  if (lastStopped && lastStopped.historyId === id) {
+    await resumeStopped();
+    return;
+  }
+  const fail = (message) => postPanel({ type: 'error', message });
+  let entry;
+  try {
+    entry = (await history.loadHistory()).plans.find((p) => p.id === id);
+  } catch (err) {
+    fail(`Couldn't read the history (${err.message}).`);
+    return;
+  }
+  if (!entry || !entry.root) { fail('That plan is not in the history any more.'); return; }
+  const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
+  if (!history.historyMessage({ plans: [entry] }, folders).plans[0].here) { fail('Open the project of that plan in this window to resume it.'); return; }
+  let plan;
+  try {
+    plan = normalizePlan({ summary: entry.summary, steps: entry.steps });
+  } catch (err) {
+    fail(`That plan can't be resumed: ${err.message}`);
+    return;
+  }
+  const startIdx = Math.max(0, Math.min(entry.done || 0, plan.steps.length - 1));
+  const root = vscode.Uri.file(entry.root);
+  const remaining = { summary: plan.summary, steps: plan.steps.slice(startIdx) };
+  const errors = await agent.validatePlan(remaining, root, null);
+  if (errors.length) {
+    fail(`Remaining steps don't fit the files (${errors[0]}).`);
+    return;
+  }
+  await startSession({
+    plan,
+    prompt: entry.task || entry.summary,
+    root,
+    originUri: resolveIn(root, plan.steps[startIdx].file),
+    lastEnd: {},
+    agentName: entry.agent,
+    replayOf: { id: entry.id, runs: entry.runs, lastResult: entry.lastResult || null },
+    startStepIdx: startIdx,
+  });
+}
+
 /** The panel's TODAY / 7 DAYS numbers (see shared/panel/PROTOCOL.md, "stats"). Other editors write the file too. */
 async function postStats() {
   if (!panel) return;
@@ -941,11 +1203,28 @@ async function postStats() {
 async function stopSession(message) {
   if (!session) return;
   clearStepTimers();
+  const canResume = session.stepIdx < session.plan.steps.length;
+  lastStopped = canResume ? {
+    plan: session.plan,
+    stepIdx: session.stepIdx,
+    prompt: session.prompt,
+    root: session.root,
+    originUri: session.originUri,
+    viewColumn: session.viewColumn,
+    lastEnd: { ...session.lastEnd },
+    openAbove: { ...session.openAbove },
+    agentName: session.tracker ? session.tracker.agent : 'api',
+    historyId: session.historyId,
+    priorRuns: session.priorRuns,
+    prevResult: session.prevResult,
+    stepSnapshots: { ...(session.stepSnapshots || {}) },
+  } : null;
   saveStats(session, 'stopped');
   saveHistory(session, 'stopped');
   lastOutcome = { state: 'stopped_by_user', stoppedAtStep: session.stepIdx + 1, totalSteps: session.plan.steps.length };
-  lastPanelState = Object.assign(panelState(), { phase: 'stopped' });
+  lastPanelState = Object.assign(panelState(), { phase: 'stopped', canResume });
   session = null;
+  updateTypingContext();
   clearDecorations();
   idleStatus();
   updatePanel();
@@ -1008,6 +1287,7 @@ function onDocChange(e) {
   cur.start = region.start;
   cur.end = region.end;
   session.tracker.input(Date.now());
+  dismissIdeCompletions();
 
   if (cur.kind === 'delete_code') {
     const text = e.document.getText();
@@ -1031,9 +1311,18 @@ function scheduleDone(isDone) {
   }, 450);
 }
 
-function saveSessionDoc(doc) {
+async function saveSessionDoc(doc) {
   if (!doc || doc.isUntitled || !doc.isDirty) return;
   if (vscode.workspace.getConfiguration('ghostCoder').get('saveAfterEveryLine') === false) return;
+  // Prefer saveWithoutFormatting on the active editor so workspace-level formatOnSave / Prettier / ESLint
+  // save participants never rewrite the file and abort the running session.
+  const active = vscode.window.activeTextEditor;
+  if (active && active.document === doc && vscode.commands && typeof vscode.commands.executeCommand === 'function') {
+    try {
+      await vscode.commands.executeCommand('workbench.action.files.saveWithoutFormatting');
+      if (!doc.isDirty) return;
+    } catch (_) { /* fall back to doc.save() */ }
+  }
   Promise.resolve(doc.save()).catch(() => {});
 }
 
@@ -1054,7 +1343,7 @@ function evaluateType(doc) {
   const step = currentStep();
   const typed = doc.getText(new vscode.Range(doc.positionAt(cur.start), doc.positionAt(cur.end)));
   if (!step._pairs) step._pairs = bracketPairs(step.code);
-  const res = match(typed, step.code, step._pairs, matchOpts(step));
+  const res = match(typed, step.code, step._pairs, matchOpts(step, doc, cur.start));
   cur.typed = typed;
   if (res.error && session.lastErrorAt !== cur.start + res.errorAt) {
     session.stats.errors++;
@@ -1087,15 +1376,49 @@ function evaluateDelete(doc) {
 /* ------------------------------------------------------------------ */
 
 function indentSensitiveFile(file) {
-  return /\.ya?ml$/i.test(file || '');
+  return /\.(ya?ml|py|pyw|pyi|sass|pug)$/i.test(file || '');
 }
 
-function matchOpts(step) {
-  return { indentSensitive: indentSensitiveFile(step.file) };
+function cssSensitiveFile(file) {
+  return /\.(css|scss|sass|less|pcss|styl)$/i.test(file || '');
+}
+
+function markupSensitiveFile(file) {
+  return /\.(html?|xml|xaml|axaml|csproj|vbproj|fsproj|props|targets|svg|jsx|tsx|vue|svelte|cshtml|razor)$/i.test(file || '');
+}
+
+function strictMarkupFile(file) {
+  return /\.(html?|xml|xaml|axaml|csproj|vbproj|fsproj|props|targets|svg)$/i.test(file || '');
+}
+
+function shellSensitiveFile(file) {
+  return /\.(sh|bash|zsh)$/i.test(file || '');
+}
+
+function baseIndentAt(doc, offset) {
+  if (!doc || offset == null) return 0;
+  try {
+    const pos = doc.positionAt(offset);
+    const before = doc.lineAt(pos.line).text.slice(0, pos.character);
+    return /^[ \t]*$/.test(before) ? before.length : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function matchOpts(step, doc = null, startOffset = null) {
+  return {
+    indentSensitive: indentSensitiveFile(step.file),
+    baseIndent: baseIndentAt(doc, startOffset),
+    cssSensitive: cssSensitiveFile(step.file),
+    markupSensitive: markupSensitiveFile(step.file),
+    strictMarkup: strictMarkupFile(step.file),
+    shellSensitive: shellSensitiveFile(step.file),
+  };
 }
 
 function previewOpts(step, res) {
-  const nested = vscode.workspace.getConfiguration('ghostCoder').get('bracketOrder') !== 'linear';
+  const nested = vscode.workspace.getConfiguration('ghostCoder').get('bracketOrder') === 'outsideIn';
   return {
     nested,
     pairs: step._pairs,
@@ -1171,14 +1494,22 @@ function provideStepLenses(doc) {
   if (!cur || cur.start == null || !isEditStep(cur.kind) || !editorGuide() || keyOf(doc.uri) !== cur.key) return [];
   const step = currentStep();
   const at = doc.positionAt(cur.start);
-  const range = new vscode.Range(at, at);
+  // Lift the CodeLens 1 line above the active line so it never touches or clips the top of the line you are typing.
+  const lensLine = Math.max(0, at.line - 1);
+  const range = new vscode.Range(lensLine, 0, lensLine, 0);
   const title = step.title.length > 60 ? `${step.title.slice(0, 57)}...` : step.title;
-  return [
+  const out = [
     new vscode.CodeLens(range, { title: `👻 Step ${session.stepIdx + 1}/${session.plan.steps.length}: ${title}`, command: 'ghostCoder.showPanel', tooltip: 'Open the Ghost Coder panel' }),
     new vscode.CodeLens(range, { title: 'Why?', command: 'ghostCoder.explainStep', tooltip: 'What this step does' }),
+  ];
+  if (session.stepIdx > 0) {
+    out.push(new vscode.CodeLens(range, { title: 'Back', command: 'ghostCoder.prevStep', tooltip: 'Go back to the previous step (Ctrl+Alt+,)' }));
+  }
+  out.push(
     new vscode.CodeLens(range, { title: 'Skip', command: 'ghostCoder.skipStep', tooltip: 'Skip this step / do it for me' }),
     new vscode.CodeLens(range, { title: `Hint: ${session.ghostMode}`, command: 'ghostCoder.cycleGhostMode', tooltip: 'Cycle the hint mode' }),
-  ];
+  );
+  return out;
 }
 
 /** The lens only changes with the step, the hint mode or where the step starts: ask for it again just then. */
@@ -1202,6 +1533,10 @@ function explainStep() {
 
 function onConfigChange(e) {
   if (e.affectsConfiguration('ghostCoder.statusBar') && !session) idleStatus();
+  if (e.affectsConfiguration('ghostCoder.tabAccept')) {
+    updateTypingContext();
+    postHostInfo();
+  }
   if (e.affectsConfiguration('ghostCoder.editorGuide')) {
     lensSig = '';
     lens.fire();
@@ -1389,6 +1724,9 @@ const postPanel = (m) => { for (const view of [sideView, floating]) if (view) vi
 async function onPanelMessage(m) {
   if (!m || typeof m.type !== 'string') return;
   if (m.type === 'skip') skipStep();
+  else if (m.type === 'prev') prevStep();
+  else if (m.type === 'resume') resumeStopped();
+  else if (m.type === 'resumePlan' && typeof m.id === 'string') await resumePlan(m.id);
   else if (m.type === 'stop') {
     if (preparing) preparing.abort();
     else stopSession('Stopped.');
@@ -1433,6 +1771,10 @@ async function onPanelMessage(m) {
     // The running session and the next ones.
     if (session) { session.ghostMode = m.mode; render(); updatePanel(); }
     await vscode.workspace.getConfiguration('ghostCoder').update('ghostMode', m.mode, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
+  } else if (m.type === 'setTabAccept' && ['line', 'word', 'off'].includes(m.mode)) {
+    await vscode.workspace.getConfiguration('ghostCoder').update('tabAccept', m.mode, vscode.ConfigurationTarget.Global);
+    updateTypingContext();
     await postHostInfo();
   } else if (m.type === 'setRecallMode' && typeof m.value === 'boolean') {
     await vscode.workspace.getConfiguration('ghostCoder').update('recallMode', m.value, vscode.ConfigurationTarget.Global);
@@ -1671,6 +2013,7 @@ async function postHostInfo() {
     openOnStartup: vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false,
     recallMode: vscode.workspace.getConfiguration('ghostCoder').get('recallMode') === true,
     ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode') || 'line',
+    tabAccept: getTabAcceptMode(),
     model: vscode.workspace.getConfiguration('ghostCoder').get('model') || '',
     effort: vscode.workspace.getConfiguration('ghostCoder').get('effort') || '',
     features: { reveal: true, compact: true },

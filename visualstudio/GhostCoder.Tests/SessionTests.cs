@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using GhostCoder.Core.Matcher;
 using GhostCoder.Core.Models;
 using GhostCoder.Core.Session;
 
@@ -496,6 +497,205 @@ namespace GhostCoder.Tests
             {
                 try { Directory.Delete(baseDir, true); } catch { }
             }
+        }
+
+        [TestMethod]
+        public async Task PreviousStep_And_ResumeStopped_WorkCleanly()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\steps.cs";
+            host.Files[file] = "";
+            var session = new GhostSession(host);
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = "steps.cs", Title = "step1", Code = "int a = 1;" },
+                    new PlanStep { Kind = StepKind.Type, File = "steps.cs", Title = "step2", Code = "int b = 2;" },
+                    new PlanStep { Kind = StepKind.Type, File = "steps.cs", Title = "step3", Code = "int c = 3;" },
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj", file);
+            await session.SkipCurrentStepAsync();
+            Assert.AreEqual(1, session.CurrentStepIndex);
+
+            // Step back to step 0
+            await session.PreviousStepAsync();
+            Assert.AreEqual(0, session.CurrentStepIndex);
+            Assert.AreEqual(SessionState.InProgress, session.State);
+
+            // Advance to step 1, stop, then resume right from step 1
+            await session.SkipCurrentStepAsync();
+            Assert.AreEqual(1, session.CurrentStepIndex);
+            await session.StopAsync("Paused");
+            Assert.AreEqual(SessionState.StoppedByUser, session.State);
+            Assert.IsTrue(session.CanResume);
+
+            await session.ResumeStoppedAsync();
+            Assert.AreEqual(SessionState.InProgress, session.State);
+            Assert.AreEqual(1, session.CurrentStepIndex);
+        }
+
+        [TestMethod]
+        public async Task AcceptGhost_CompletesLinesAndRecoversErrors_LinearDefault()
+        {
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\tab.scss";
+            host.Files[file] = "  opacity: 0;\n";
+            var session = new GhostSession(host);
+            Assert.AreEqual(BracketOrder.Linear, session.BracketOrder);
+
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep
+                    {
+                        Kind = StepKind.Type,
+                        File = "tab.scss",
+                        Anchor = "  opacity: 0;",
+                        Title = "Tab accept",
+                        Code = "  &.is-lit {\n    transform: scale(1.1);\n  }"
+                    }
+                }
+            };
+
+            await session.StartAsync(plan, @"C:\Proj", file);
+
+            // TabAcceptMode.Off disables Tab accept even when GhostMode is Line
+            session.TabAcceptMode = TabAcceptMode.Off;
+            Assert.IsFalse(await session.AcceptGhostAsync());
+
+            // TabAcceptMode.Word accepts a single token even when GhostMode is Line
+            session.TabAcceptMode = TabAcceptMode.Word;
+            Assert.IsTrue(await session.AcceptGhostAsync());
+            Assert.AreEqual("  opacity: 0;\n  &\n", host.Files[file]);
+
+            // TabAcceptMode.Line completes the rest of the line even when GhostMode is Word
+            session.GhostMode = GhostMode.Word;
+            session.TabAcceptMode = TabAcceptMode.Line;
+            Assert.IsTrue(await session.AcceptGhostAsync());
+            Assert.AreEqual("  opacity: 0;\n  &.is-lit {\n", host.Files[file]);
+            session.GhostMode = GhostMode.Line;
+
+            // Mistype on line 2, then Tab fixes typo and completes full line (without collapsing scale(1.1))
+            int insAt = session.CurrentStepState!.End;
+            await host.InsertTextAsync(file, insAt, "\n    trX");
+            await session.OnDocumentChangedAsync(file, insAt, 0, "\n    trX");
+            Assert.IsTrue(session.CurrentStepState!.MatchResult!.Error);
+
+            Assert.IsTrue(await session.AcceptGhostAsync());
+            Assert.IsFalse(session.CurrentStepState!.MatchResult!.Error);
+            Assert.AreEqual("  opacity: 0;\n  &.is-lit {\n    transform: scale(1.1);\n", host.Files[file]);
+
+            // Final line via Tab finishes step
+            Assert.IsTrue(await session.AcceptGhostAsync());
+            Assert.AreEqual(SessionState.Finished, session.State);
+            Assert.AreEqual("  opacity: 0;\n  &.is-lit {\n    transform: scale(1.1);\n  }\n", host.Files[file]);
+        }
+
+        [TestMethod]
+        public async Task CssSensitiveWhitespace_CatchesFunctionAndSelectorErrors()
+        {
+            var rFunc = CodeMatcher.Match("transform: scale (1);", "transform: scale(1);", null, false, cssSensitive: true);
+            Assert.IsTrue(rFunc.Error);
+            Assert.AreEqual("No space here", rFunc.Reason);
+
+            var rSel = CodeMatcher.Match(".section-1.circle-1.icon {", ".section-1 .circle-1 .icon {", null, false, cssSensitive: true);
+            Assert.IsTrue(rSel.Error);
+            Assert.AreEqual("A space is needed here", rSel.Reason);
+
+            Assert.IsTrue(CodeMatcher.Match("& .is-lit {", "&.is-lit {", null, false, cssSensitive: true).Error);
+            Assert.IsTrue(CodeMatcher.Match("opacity: 50 %;", "opacity: 50%;", null, false, cssSensitive: true).Error);
+            Assert.IsTrue(CodeMatcher.Match("width: calc(100%-10px);", "width: calc(100% - 10px);", null, false, cssSensitive: true).Error);
+
+            // Harmless formatting differences remain accepted
+            Assert.IsTrue(CodeMatcher.Match("opacity:1;", "opacity: 1;", null, false, cssSensitive: true).Done);
+            Assert.IsTrue(CodeMatcher.Match("rgba(255,255,255,0.4)", "rgba(255, 255, 255, 0.4)", null, false, cssSensitive: true).Done);
+
+            // Session automatically enables cssSensitive for .scss files and Tab recovers the space error
+            var host = new MockEditorHost();
+            string file = @"C:\Proj\_layout.scss";
+            host.Files[file] = "";
+            var session = new GhostSession(host);
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep { Kind = StepKind.Type, File = "_layout.scss", Title = "Selector", Code = ".section-1 .circle-1 .icon {" }
+                }
+            };
+            await session.StartAsync(plan, @"C:\Proj", file);
+            await host.InsertTextAsync(file, 0, ".section-1.");
+            await session.OnDocumentChangedAsync(file, 0, 0, ".section-1.");
+            Assert.IsTrue(session.CurrentStepState!.MatchResult!.Error);
+            Assert.AreEqual("A space is needed here", session.CurrentStepState.MatchResult.Reason);
+
+            Assert.IsTrue(await session.AcceptGhostAsync());
+            Assert.AreEqual(SessionState.Finished, session.State);
+            Assert.AreEqual(".section-1 .circle-1 .icon {", host.Files[file]);
+        }
+
+        [TestMethod]
+        public async Task CrossLanguageWhitespace_CatchesStringsOperatorsXamlAndIndentedPython()
+        {
+            // Strings
+            Assert.IsTrue(CodeMatcher.Match("var s = \"Hello,world!\";", "var s = \"Hello, world!\";").Error);
+            Assert.IsTrue(CodeMatcher.Match("var s = \" \";", "var s = \"\";").Error);
+            Assert.IsTrue(CodeMatcher.Match("var m = `Hi ${ name }`;", "var m = `Hi ${name}`;").Done);
+            Assert.IsTrue(CodeMatcher.Match("// don't fail\nint x=1;", "// don't fail\nint x = 1;").Done);
+
+            // C# / C++ multi-char operators, decimals, string prefixes
+            Assert.IsTrue(CodeMatcher.Match("var f = x = > x + 1;", "var f = x => x + 1;").Error);
+            Assert.IsTrue(CodeMatcher.Match("ptr - > show();", "ptr->show();").Error);
+            Assert.IsTrue(CodeMatcher.Match("std : : vector<int> v;", "std::vector<int> v;").Error);
+            Assert.IsTrue(CodeMatcher.Match("var x = obj ? . Name;", "var x = obj?.Name;").Error);
+            Assert.IsTrue(CodeMatcher.Match("double pi = 3 .14;", "double pi = 3.14;").Error);
+            Assert.IsTrue(CodeMatcher.Match("var s = $ \"hi\";", "var s = $\"hi\";").Error);
+
+            // XAML / WPF markup
+            Assert.IsTrue(CodeMatcher.Match("<Button Content=\"OK\"Click=\"Go\" />", "<Button Content=\"OK\" Click=\"Go\" />", null, false, false, markupSensitive: true, strictMarkup: true).Error);
+            Assert.IsTrue(CodeMatcher.Match("<Button x : Name=\"Ok\" />", "<Button x:Name=\"Ok\" />", null, false, false, markupSensitive: true, strictMarkup: true).Error);
+
+            // Indented Python step inside GhostSession (baseIndent prevents false positives on sibling lines, catches flat if-body)
+            var host = new MockEditorHost();
+            string pyFile = @"C:\Proj\app.py";
+            host.Files[pyFile] = "def run():\n";
+            var session = new GhostSession(host);
+            var plan = new Plan
+            {
+                ProjectRoot = @"C:\Proj",
+                Steps = new List<PlanStep>
+                {
+                    new PlanStep
+                    {
+                        Kind = StepKind.Type,
+                        File = "app.py",
+                        Anchor = "def run():",
+                        Title = "Python body",
+                        Code = "    x = 1\n    if x:\n        return x"
+                    }
+                }
+            };
+            await session.StartAsync(plan, @"C:\Proj", pyFile);
+            int start = session.CurrentStepState!.Start;
+
+            // Missing indent under `if x:` must error
+            string badPy = "x = 1\n    if x:\n    return x";
+            await host.InsertTextAsync(pyFile, start, badPy);
+            await session.OnDocumentChangedAsync(pyFile, start, 0, badPy);
+            Assert.IsTrue(session.CurrentStepState!.MatchResult!.Error);
+            Assert.AreEqual("Wrong indentation level", session.CurrentStepState.MatchResult.Reason);
+
+            // Correct sibling + nested indent must succeed
+            string goodPy = "x = 1\n    if x:\n        return x";
+            await host.ReplaceTextAsync(pyFile, start, badPy.Length, goodPy);
+            await session.OnDocumentChangedAsync(pyFile, start, badPy.Length, goodPy);
+            Assert.AreEqual(SessionState.Finished, session.State);
         }
     }
 }

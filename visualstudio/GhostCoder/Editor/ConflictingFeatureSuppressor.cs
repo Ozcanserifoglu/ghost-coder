@@ -26,11 +26,28 @@ namespace GhostCoder.Editor
         private static IAsyncCompletionBroker? _completionBroker;
         private static SuggestionServiceBase? _suggestionService;
 
+        // Additional view/global editor options for Visual Studio 2022/2026 auto-completion, inline suggestions,
+        // and format-on-type. SavedOption<bool>.Override safely skips any option name not defined in this VS build.
+        private static readonly string[] ExtraBoolOptionsToDisable =
+        {
+            "AutoListMembers",
+            "AutoListParams",
+            "AutomaticInsertionOfBrace",
+            "TextView/ShowInlineCompletions",
+            "InlineCompletionsEnabled",
+            "Completions/ShowInlineCompletions",
+            "Copilot/EnableCompletions",
+            "Formatting/AutoFormatOnReturn",
+            "Formatting/AutoFormatOnSemicolon",
+            "Formatting/AutoFormatOnCloseBrace",
+        };
+
         private readonly IWpfTextView _view;
         private readonly IIntellisenseSessionStack _sessionStack;
         private bool _applied;
         private SavedOption<bool>? _braceCompletion;
         private SavedOption<bool>? _autoSurround;
+        private readonly List<SavedOption<bool>> _extraOptions = new List<SavedOption<bool>>();
 
         public ConflictingFeatureSuppressor(IWpfTextView view, IIntellisenseSessionStackMapService stackMap)
         {
@@ -41,6 +58,7 @@ namespace GhostCoder.Editor
             {
                 sessions.CollectionChanged += OnIntellisenseSessionsChanged;
             }
+            _view.TextBuffer.PostChanged += OnBufferPostChanged;
             _view.Closed += OnClosed;
 
             LiveViews.Add(this);
@@ -83,12 +101,19 @@ namespace GhostCoder.Editor
             {
                 _braceCompletion = SavedOption<bool>.Override(_view.Options, DefaultTextViewOptions.BraceCompletionEnabledOptionName, false);
                 _autoSurround = SavedOption<bool>.Override(_view.Options, DefaultTextViewOptions.EnableAutoBraceSurroundOptionId.Name, false);
+                foreach (string name in ExtraBoolOptionsToDisable)
+                {
+                    var saved = SavedOption<bool>.Override(_view.Options, name, false);
+                    if (saved != null) _extraOptions.Add(saved);
+                }
                 DismissOpenPopups();
             }
             else
             {
                 _braceCompletion?.Restore();
                 _autoSurround?.Restore();
+                foreach (var saved in _extraOptions) saved.Restore();
+                _extraOptions.Clear();
                 _braceCompletion = null;
                 _autoSurround = null;
             }
@@ -158,12 +183,21 @@ namespace GhostCoder.Editor
             }).FileAndForget("GhostCoder/DismissInlineSuggestion");
         }
 
+        private void OnBufferPostChanged(object sender, EventArgs e)
+        {
+            if (SessionGate.SuppressConflictingFeatures)
+            {
+                DismissOpenPopups();
+            }
+        }
+
         private void OnClosed(object sender, EventArgs e)
         {
             if (_sessionStack.Sessions is INotifyCollectionChanged sessions)
             {
                 sessions.CollectionChanged -= OnIntellisenseSessionsChanged;
             }
+            _view.TextBuffer.PostChanged -= OnBufferPostChanged;
             _view.Closed -= OnClosed;
             LiveViews.Remove(this);
         }

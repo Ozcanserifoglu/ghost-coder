@@ -16,10 +16,15 @@ namespace GhostCoder.Editor
     [Export(typeof(ProposalManagerProviderBase))]
     [Name("GhostCoderProposalManager")]
     [ContentType("any")]
+    [Order(Before = "default")]
     [Order(Before = ProposalManagerProviders.IntelliCodeCPlusPlusProposalManager)]
     [Order(Before = "IntelliCodeCSharpProposalManager")]
+    [Order(Before = "IntelliCodeProposalManager")]
     [Order(Before = "InlineCSharpProposalManager")]
+    [Order(Before = "InlineCompletionsProposalManager")]
     [Order(Before = "CompletionsProposalManager")]
+    [Order(Before = "CopilotProposalManager")]
+    [Order(Before = "GitHubCopilotProposalManager")]
     [Order(Before = "VCProposalManager")]
     internal sealed class GhostProposalManagerProvider : ProposalManagerProviderBase
     {

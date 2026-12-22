@@ -46,6 +46,10 @@ namespace GhostCoder.Core.Session
         private readonly IGhostEditorHost _host;
         private readonly Dictionary<string, int> _lastEnd = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, bool> _openAbove = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<int, (Dictionary<string, int> LastEnd, Dictionary<string, bool> OpenAbove)> _stepSnapshots
+            = new Dictionary<int, (Dictionary<string, int>, Dictionary<string, bool>)>();
+        private readonly Dictionary<int, (string FilePath, int Start, int End, string Text)> _insertedByStep
+            = new Dictionary<int, (string, int, int, string)>();
 
         // > 0 while the session itself is editing a document. Real editors raise their change
         // events synchronously from inside the edit call, so those events must not be treated as typing.
@@ -75,10 +79,13 @@ namespace GhostCoder.Core.Session
         public RunMetrics? PrevResult { get; private set; }
         /// <summary>Metrics of the run that just finished, or null if not finished.</summary>
         public RunMetrics? LastRunResult { get; private set; }
+        /// <summary>True when a stopped session has unfinished steps and can be resumed right from CurrentStepIndex.</summary>
+        public bool CanResume => State == SessionState.StoppedByUser && Plan != null && CurrentStepIndex >= 0 && CurrentStepIndex < Plan.Steps.Count;
         public SessionState State { get; private set; } = SessionState.Idle;
         public SessionStats Stats { get; } = new SessionStats();
         public GhostMode GhostMode { get; set; } = GhostMode.Line;
-        public BracketOrder BracketOrder { get; set; } = BracketOrder.OutsideIn;
+        public TabAcceptMode TabAcceptMode { get; set; } = TabAcceptMode.Line;
+        public BracketOrder BracketOrder { get; set; } = BracketOrder.Linear;
         public ActiveStepState? CurrentStepState { get; private set; }
         public bool IsApplyingEdit => _selfEditDepth > 0;
 
@@ -106,16 +113,19 @@ namespace GhostCoder.Core.Session
         /// <param name="agent">Who made the plan (stats and panel): "api" (Ctrl+Alt+G), the agent's name from the bridge,
         /// or "mcp" (an agent that did not name itself).</param>
         public async Task StartAsync(Plan plan, string? projectRoot, string? originFilePath = null, int? originCursorOffset = null, string agent = "api",
-            string? historyId = null, int priorRuns = 0, bool recall = false, RunMetrics? prevResult = null)
+            string? historyId = null, int priorRuns = 0, bool recall = false, RunMetrics? prevResult = null, int startStepIdx = 0)
         {
             if (State == SessionState.InProgress) EndStats("stopped"); // replaced by a new plan
             Plan = plan ?? throw new ArgumentNullException(nameof(plan));
             ProjectRoot = projectRoot;
             OriginFilePath = originFilePath;
-            CurrentStepIndex = 0;
+            int startAt = Plan.Steps.Count > 0 ? Math.Max(0, Math.Min(startStepIdx, Plan.Steps.Count - 1)) : 0;
+            CurrentStepIndex = startAt;
             CurrentStepState = null;
             _lastEnd.Clear();
             _openAbove.Clear();
+            _stepSnapshots.Clear();
+            _insertedByStep.Clear();
             if (!string.IsNullOrEmpty(originFilePath) && originCursorOffset.HasValue)
             {
                 _lastEnd[originFilePath!] = Math.Max(0, originCursorOffset.Value);
@@ -132,7 +142,54 @@ namespace GhostCoder.Core.Session
             LastRunResult = null;
             _tracker = new StatsTracker(agent, Clock());
 
-            await BeginStepAsync(0);
+            await BeginStepAsync(startAt);
+        }
+
+        /// <summary>Resumes a stopped session right from CurrentStepIndex.</summary>
+        public async Task ResumeStoppedAsync()
+        {
+            if (!CanResume) return;
+            State = SessionState.InProgress;
+            Stats.StartedAt = DateTime.UtcNow;
+            _tracker = new StatsTracker(Agent, Clock());
+            await BeginStepAsync(CurrentStepIndex);
+        }
+
+        /// <summary>Steps back to the previous step (e.g. after Ctrl+Z or an accidental Skip).</summary>
+        public async Task PreviousStepAsync()
+        {
+            if (State != SessionState.InProgress || CurrentStepIndex <= 0)
+            {
+                await _host.SetStatusBarMessageAsync("Ghost Coder: already at the first step.", 2000);
+                return;
+            }
+
+            int targetIdx = CurrentStepIndex - 1;
+            var prev = Plan.Steps[targetIdx];
+            prev.Skipped = false;
+
+            // If the previous type step's exact text is still at its recorded span (e.g. accidental Skip), clear it so
+            // the user can re-type cleanly. If they already pressed Ctrl+Z, it won't match and stays untouched.
+            if (prev.Kind == StepKind.Type && _insertedByStep.TryGetValue(targetIdx, out var ins) && ins.Text.Length > 0)
+            {
+                string doc = await _host.GetDocumentTextAsync(ins.FilePath) ?? string.Empty;
+                if (ins.Start >= 0 && ins.End <= doc.Length && ins.End > ins.Start
+                    && string.Equals(doc.Substring(ins.Start, ins.End - ins.Start), ins.Text, StringComparison.Ordinal))
+                {
+                    await SelfEditAsync(() => _host.DeleteTextAsync(ins.FilePath, ins.Start, ins.End - ins.Start));
+                }
+            }
+            _insertedByStep.Remove(targetIdx);
+
+            if (_stepSnapshots.TryGetValue(targetIdx, out var snap))
+            {
+                _lastEnd.Clear();
+                foreach (var kv in snap.LastEnd) _lastEnd[kv.Key] = kv.Value;
+                _openAbove.Clear();
+                foreach (var kv in snap.OpenAbove) _openAbove[kv.Key] = kv.Value;
+            }
+
+            await BeginStepAsync(targetIdx);
         }
 
         public async Task StopAsync(string reason = "Stopped by user.")
@@ -173,8 +230,9 @@ namespace GhostCoder.Core.Session
 
             if (cur.Kind == StepKind.Type)
             {
-                var res = cur.MatchResult ?? CodeMatcher.Match("", step.Code, step.BracketPairs);
-                string nl = DetectNewline(await _host.GetDocumentTextAsync(cur.FilePath) ?? string.Empty);
+                string docForSkip = await _host.GetDocumentTextAsync(cur.FilePath) ?? string.Empty;
+                var res = cur.MatchResult ?? MatchForFile(cur.FilePath, "", step.Code, step.BracketPairs, docForSkip, cur.Start);
+                string nl = DetectNewline(docForSkip);
                 int from;
                 string text;
                 if (res.Holes != null && res.Holes.Count > 0)
@@ -232,6 +290,117 @@ namespace GhostCoder.Core.Session
             }
         }
 
+        /// <summary>
+        /// Computes the replacement span and text to accept the current ghost suggestion (e.g. when pressing Tab).
+        /// Returns false if no active type step or nothing to accept.
+        /// </summary>
+        public bool TryComputeAcceptGhost(
+            string fullText,
+            out int replaceStart,
+            out int replaceLength,
+            out string insertText,
+            out int caretOffsetAfter)
+        {
+            replaceStart = 0;
+            replaceLength = 0;
+            insertText = string.Empty;
+            caretOffsetAfter = 0;
+
+            if (TabAcceptMode == TabAcceptMode.Off || State != SessionState.InProgress || CurrentStep == null || CurrentStepState == null)
+            {
+                return false;
+            }
+
+            var cur = CurrentStepState;
+            var step = CurrentStep;
+            if (cur.Kind != StepKind.Type) return false;
+
+            if (step.BracketPairs == null)
+            {
+                step.BracketPairs = CodeMatcher.BracketPairs(step.Code);
+            }
+
+            int start = Math.Min(Math.Max(0, cur.Start), fullText.Length);
+            int end = Math.Min(Math.Max(start, cur.End), fullText.Length);
+            string typed = fullText.Substring(start, end - start);
+            bool isIndent = CodeMatcher.IsIndentSensitiveFile(cur.FilePath);
+
+            var res = cur.MatchResult ?? MatchForFile(cur.FilePath, typed, step.Code, step.BracketPairs, fullText, start);
+            if (res.Done && !res.Error) return false;
+
+            // Typed outside an unfilled bracket hole: clear stray outside text and move caret to the hole.
+            if (res.Error && res.Holes != null && res.Holes.Count > 0 && res.ErrorAt > res.Holes[0].TypedAt)
+            {
+                replaceStart = start + res.ErrorAt;
+                replaceLength = Math.Max(0, end - replaceStart);
+                insertText = string.Empty;
+                caretOffsetAfter = start + res.Holes[0].TypedAt;
+                return replaceLength > 0;
+            }
+
+            int cut = res.Error ? Math.Min(res.ErrorAt, typed.Length) : Math.Min(res.HoleAt, typed.Length);
+            replaceStart = start + cut;
+            replaceLength = res.Error ? Math.Max(0, end - replaceStart) : 0;
+            string before = typed.Substring(0, cut);
+            bool endsWs = before.Length == 0 || char.IsWhiteSpace(before[before.Length - 1]);
+            bool nested = BracketOrder == BracketOrder.OutsideIn;
+
+            GhostMode acceptMode = TabAcceptMode == TabAcceptMode.Word ? GhostMode.Word : GhostMode.Line;
+            string rawChunk = CodeMatcher.AcceptChunk(
+                step.Code,
+                res.TargetIndex,
+                endsWs,
+                acceptMode,
+                isIndent,
+                nested,
+                step.BracketPairs,
+                res.HoleClose,
+                isStepStart: before.Length == 0);
+
+            if (string.IsNullOrEmpty(rawChunk))
+            {
+                if (res.Error && replaceLength > 0)
+                {
+                    insertText = string.Empty;
+                    caretOffsetAfter = replaceStart;
+                    return true;
+                }
+                return false;
+            }
+
+            string nl = DetectNewline(fullText);
+            insertText = ToNewline(rawChunk, nl);
+
+            // Compute next caret offset via Match on the post-edit typed text so outside-in holes jump inside brackets.
+            int localCut = cut;
+            int localRemoveLen = res.Error ? Math.Max(0, typed.Length - localCut) : 0;
+            string nextTyped = typed.Substring(0, localCut) + insertText + typed.Substring(localCut + localRemoveLen);
+            var nextRes = MatchForFile(cur.FilePath, nextTyped, step.Code, step.BracketPairs, fullText, start);
+            caretOffsetAfter = start + nextRes.HoleAt;
+            return true;
+        }
+
+        /// <summary>Accepts the current ghost suggestion into the active type step (used by Tab command and tests).</summary>
+        public async Task<bool> AcceptGhostAsync()
+        {
+            var cur = CurrentStepState;
+            if (State != SessionState.InProgress || cur == null || cur.Kind != StepKind.Type) return false;
+
+            string fullText = await _host.GetDocumentTextAsync(cur.FilePath) ?? string.Empty;
+            if (!TryComputeAcceptGhost(fullText, out int replaceStart, out int replaceLength, out string insertText, out int caretAfter))
+            {
+                return false;
+            }
+
+            await SelfEditAsync(() => _host.ReplaceTextAsync(cur.FilePath, replaceStart, replaceLength, insertText));
+            await OnDocumentChangedAsync(cur.FilePath, replaceStart, replaceLength, insertText);
+            if (State == SessionState.InProgress && CurrentStepState != null && CurrentStepState.FilePath == cur.FilePath)
+            {
+                await _host.SetSelectionAsync(cur.FilePath, caretAfter, 0);
+            }
+            return true;
+        }
+
         public void CycleGhostMode()
         {
             GhostMode = GhostMode switch
@@ -278,6 +447,9 @@ namespace GhostCoder.Core.Session
             }
 
             CurrentStepIndex = index;
+            _stepSnapshots[index] = (
+                new Dictionary<string, int>(_lastEnd, StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, bool>(_openAbove, StringComparer.OrdinalIgnoreCase));
             var step = Plan.Steps[index];
             _lastErrorAt = null;
             _skipCredit = null;
@@ -294,7 +466,7 @@ namespace GhostCoder.Core.Session
                 return;
             }
 
-            if (BracketOrder == BracketOrder.OutsideIn && step.Kind == StepKind.Type && step.BracketPairs == null)
+            if (step.Kind == StepKind.Type && step.BracketPairs == null)
             {
                 step.BracketPairs = CodeMatcher.BracketPairs(step.Code);
             }
@@ -572,6 +744,20 @@ namespace GhostCoder.Core.Session
             await _host.SaveDocumentAsync(filePath);
         }
 
+        private static MatchResult MatchForFile(string filePath, string typed, string target, Dictionary<int, int>? pairs, string fullText, int startOffset)
+        {
+            return CodeMatcher.Match(
+                typed,
+                target,
+                pairs,
+                indentSensitive: CodeMatcher.IsIndentSensitiveFile(filePath),
+                cssSensitive: CodeMatcher.IsCssSensitiveFile(filePath),
+                markupSensitive: CodeMatcher.IsMarkupSensitiveFile(filePath),
+                strictMarkup: CodeMatcher.IsStrictMarkupFile(filePath),
+                shellSensitive: CodeMatcher.IsShellSensitiveFile(filePath),
+                baseIndent: CodeMatcher.BaseIndentAt(fullText, startOffset));
+        }
+
         private void EvaluateTypeStep(string fullText)
         {
             var cur = CurrentStepState;
@@ -582,11 +768,7 @@ namespace GhostCoder.Core.Session
             int end = Math.Min(cur.End, fullText.Length);
             string typed = (end >= start) ? fullText.Substring(start, end - start) : string.Empty;
 
-            var pairs = (BracketOrder == BracketOrder.OutsideIn) ? step.BracketPairs : null;
-            bool isYaml = Path.GetExtension(cur.FilePath).Equals(".yml", StringComparison.OrdinalIgnoreCase) ||
-                         Path.GetExtension(cur.FilePath).Equals(".yaml", StringComparison.OrdinalIgnoreCase);
-
-            cur.MatchResult = CodeMatcher.Match(typed, step.Code, pairs, isYaml);
+            cur.MatchResult = MatchForFile(cur.FilePath, typed, step.Code, step.BracketPairs, fullText, start);
 
             if (cur.MatchResult.Error)
             {
@@ -616,6 +798,14 @@ namespace GhostCoder.Core.Session
                     ? _skipCredit ?? new StepCredit(0, 0)
                     : StatsTracker.Credit(done.Kind, done.Code, null, null, false);
                 _tracker?.Step(done.Skipped, credit);
+            }
+            if (done != null && cur != null && cur.Kind == StepKind.Type && cur.End > cur.Start)
+            {
+                string docText = await _host.GetDocumentTextAsync(cur.FilePath) ?? string.Empty;
+                if (cur.Start >= 0 && cur.End <= docText.Length)
+                {
+                    _insertedByStep[CurrentStepIndex] = (cur.FilePath, cur.Start, cur.End, docText.Substring(cur.Start, cur.End - cur.Start));
+                }
             }
             await BeginStepAsync(CurrentStepIndex + 1);
         }

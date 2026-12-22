@@ -181,3 +181,107 @@ assert.strictEqual(r.done, true, 'non-YAML mode still ignores indent');
 
 console.log('Indent-sensitive tests passed ✓');
 
+// ---------- acceptChunk (Tab autocomplete) ----------
+const { acceptChunk } = require('../src/matcher');
+const scss = '    will-change: transform, opacity;\n    &.is-lit {\n        opacity: 1;\n        transform: scale(1.1);\n    }';
+// Step start: first-line indent is already in editor, so acceptChunk inserts line without re-indenting
+assert.strictEqual(acceptChunk(scss, 0, true, 'line', { isStepStart: true }), 'will-change: transform, opacity;');
+// End of line 1: inserts newline + real indent + full line 2
+let rTab = match('will-change: transform, opacity;', scss, bracketPairs(scss));
+assert.strictEqual(acceptChunk(scss, rTab.targetIndex, false, 'line', {}), '\n    &.is-lit {');
+// After Enter + auto-indent on line 2: inserts full line 2 without extra newline
+rTab = match('will-change: transform, opacity;\n    ', scss, bracketPairs(scss));
+assert.strictEqual(acceptChunk(scss, rTab.targetIndex, true, 'line', {}), '&.is-lit {');
+// Word mode: inserts one token at a time, preserving required leading space
+rTab = match('will-change: transform, opacity;\n    &.is-lit {\n        opacity:', scss, bracketPairs(scss));
+assert.strictEqual(acceptChunk(scss, rTab.targetIndex, false, 'word', {}), ' 1');
+// Linear mode never collapses parenthesized expressions on a new line
+rTab = match('will-change: transform, opacity;\n    &.is-lit {\n        opacity: 1;\n        ', scss, bracketPairs(scss));
+assert.strictEqual(ghostPreview(scss, rTab.targetIndex, true, 'line', 120, { nested: false, pairs: bracketPairs(scss) }), 'transform: scale(1.1);');
+assert.strictEqual(acceptChunk(scss, rTab.targetIndex, true, 'line', { nested: false, pairs: bracketPairs(scss) }), 'transform: scale(1.1);');
+// Single-newline block hole ("{\n  }") places hole on the new line
+const singleNlHole = match('await foo(bar(x), y) {\n  }', T, P);
+assert.strictEqual(singleNlHole.error, false);
+assert.strictEqual(singleNlHole.holeAt, 'await foo(bar(x), y) {\n  '.length);
+
+console.log('AcceptChunk & full-line tests passed ✓');
+
+// ---------- CSS/SCSS semantic whitespace ----------
+const cssOpts = { cssSensitive: true };
+// Space before '(' breaks CSS function calls
+r = match('transform: scale (1);', 'transform: scale(1);', null, cssOpts);
+assert.strictEqual(r.error, true);
+assert.strictEqual(r.reason, 'No space here');
+assert.strictEqual(r.errorAt, 'transform: scale'.length);
+// Missing space between descendant selectors changes CSS meaning
+r = match('.section-1.circle-1.icon {', '.section-1 .circle-1 .icon {', null, cssOpts);
+assert.strictEqual(r.error, true);
+assert.strictEqual(r.reason, 'A space is needed here');
+assert.strictEqual(r.errorAt, '.section-1'.length);
+assert.strictEqual(acceptChunk('.section-1 .circle-1 .icon {', r.targetIndex, false, 'line', {}), ' .circle-1 .icon {');
+// Extra space in compound/pseudo selector (&.is-lit vs & .is-lit, ::after vs :: after)
+assert.strictEqual(match('& .is-lit {', '&.is-lit {', null, cssOpts).error, true);
+assert.strictEqual(match('.gradient-animate ::after {', '.gradient-animate::after {', null, cssOpts).error, true);
+assert.strictEqual(match('opacity: 50 %;', 'opacity: 50%;', null, cssOpts).error, true);
+assert.strictEqual(match('will -change: opacity;', 'will-change: opacity;', null, cssOpts).error, true);
+assert.strictEqual(match('width: calc(100%-10px);', 'width: calc(100% - 10px);', null, cssOpts).error, true);
+assert.strictEqual(match('@media screen and(min-width: 768px) {}', '@media screen and (min-width: 768px) {}', null, cssOpts).error, true);
+// Harmless formatting differences still pass
+assert.strictEqual(match('opacity:1;', 'opacity: 1;', null, cssOpts).done, true);
+assert.strictEqual(match('rgba(255,255,255,0.4)', 'rgba(255, 255, 255, 0.4)', null, cssOpts).done, true);
+assert.strictEqual(match('&.is-lit{', '&.is-lit {', null, cssOpts).done, true);
+assert.strictEqual(match('.section-1  .circle-1   .icon {', '.section-1 .circle-1 .icon {', null, cssOpts).done, true);
+
+console.log('CSS/SCSS semantic whitespace tests passed ✓');
+
+// ---------- Cross-language semantic whitespace (strings, operators, markup, Python, shell) ----------
+// 1. String literals: spaces inside quotes are data
+assert.strictEqual(match('const s = "Hello,world!";', 'const s = "Hello, world!";').error, true);
+assert.strictEqual(match('const s = " ";', 'const s = "";').error, true);
+assert.strictEqual(match('const s = "http: //a.com";', 'const s = "http://a.com";').error, true);
+assert.strictEqual(match('const s = "a  b";', 'const s = "a b";').error, true);
+assert.strictEqual(match('el.querySelector(".a.b");', 'el.querySelector(".a .b");').error, true);
+// Template literals: exact spacing in literal parts, flexible spacing inside ${ ... }
+assert.strictEqual(match('const m = `Hi ${ name }`;', 'const m = `Hi ${name}`;').done, true);
+assert.strictEqual(match('const m = `Hi${name}`;', 'const m = `Hi ${name}`;').error, true);
+// Prose apostrophes inside comments don't poison string detection
+assert.strictEqual(match("// don't break\nconst x=1;", "// don't break\nconst x = 1;").done, true);
+
+// 2. Multi-character operators, decimals, and string prefixes
+for (const [bad, good] of [
+  ['if (a = = b) {}', 'if (a == b) {}'],
+  ['const f = x = > x + 1;', 'const f = x => x + 1;'],
+  ['ptr - > show();', 'ptr->show();'],
+  ['std : : vector<int> v;', 'std::vector<int> v;'],
+  ['const x = a ? ? b;', 'const x = a ?? b;'],
+  ['const x = obj ? . name;', 'const x = obj?.name;'],
+  ['const pi = 3 .14;', 'const pi = 3.14;'],
+  ['const pi = 3. 14;', 'const pi = 3.14;'],
+  ['var s = $ "hello";', 'var s = $"hello";'],
+  ['var p = @ "C:\\x";', 'var p = @"C:\\x";'],
+  ['s = f "hello"', 's = f"hello"'],
+]) {
+  assert.strictEqual(match(bad, good).error, true, 'Should fail: ' + bad);
+}
+
+// 3. HTML / XAML / JSX markup
+const xamlOpts = { markupSensitive: true, strictMarkup: true };
+assert.strictEqual(match('<Button Content="OK"Click="OnClick" />', '<Button Content="OK" Click="OnClick" />', null, xamlOpts).error, true);
+assert.strictEqual(match('< Button Content="OK" />', '<Button Content="OK" />', null, xamlOpts).error, true);
+assert.strictEqual(match('<Button x : Name="OkBtn" />', '<Button x:Name="OkBtn" />', null, xamlOpts).error, true);
+assert.strictEqual(match('<div class="flex items-center" id="hero"></div>', '<div class="flex items-center" id="hero"></div>', null, xamlOpts).done, true);
+assert.strictEqual(match('<div class="text-[#fff]bg-black"></div>', '<div class="text-[#fff] bg-black"></div>', null, xamlOpts).error, true);
+
+// 4. Indented Python/YAML step with baseIndent (line 0 indent already in editor before cur.start)
+const pyTarget = '    x = 1\n    y = 2\n    if x:\n        z = 3';
+assert.strictEqual(match('x = 1\n    y = 2\n    if x:\n        z = 3', pyTarget, null, { indentSensitive: true, baseIndent: 4 }).done, true);
+assert.strictEqual(match('x = 1\n    y = 2\n    if x:\n    z = 3', pyTarget, null, { indentSensitive: true, baseIndent: 4 }).error, true);
+
+// 5. Shell assignments and test brackets
+const shOpts = { shellSensitive: true };
+assert.strictEqual(match('FOO = bar', 'FOO=bar', null, shOpts).error, true);
+assert.strictEqual(match('if ["$a" = "$b"]; then', 'if [ "$a" = "$b" ]; then', null, shOpts).error, true);
+assert.strictEqual(match('FOO=bar', 'FOO=bar', null, shOpts).done, true);
+
+console.log('Cross-language semantic whitespace tests passed ✓');
+

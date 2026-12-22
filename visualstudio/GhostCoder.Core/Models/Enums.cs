@@ -15,6 +15,13 @@ namespace GhostCoder.Core.Models
         Off
     }
 
+    public enum TabAcceptMode
+    {
+        Line,
+        Word,
+        Off
+    }
+
     public enum BracketOrder
     {
         OutsideIn,

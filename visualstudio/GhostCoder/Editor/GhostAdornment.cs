@@ -194,11 +194,13 @@ namespace GhostCoder.Editor
             double minLeft = firstLine.TextRight + 28;
             double rightAligned = _view.ViewportRight - desiredW - 18;
             double left = Math.Max(minLeft, rightAligned);
-            // Only show if it fits inside the viewport without colliding with typed/ghost code on this line
+            // Only show if it fits inside the viewport without colliding with typed/ghost code on this line.
+            // Lift slightly above the line's baseline when room exists so it breathes cleanly above the code.
             if (left + desiredW <= _view.ViewportRight - 4)
             {
+                double top = Math.Max(0, firstLine.Top - 2);
                 Canvas.SetLeft(badge, left);
-                Canvas.SetTop(badge, firstLine.Top + Math.Max(0, (firstLine.Height - desiredH) / 2));
+                Canvas.SetTop(badge, top);
                 _layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, new SnapshotSpan(snapshot, cur.Start, 0), "GhostCoderStepBadge", badge, null);
             }
         }
@@ -252,7 +254,7 @@ namespace GhostCoder.Editor
                             true,
                             GhostMode.Word,
                             40,
-                            false,
+                            CodeMatcher.IsIndentSensitiveFile(cur.FilePath),
                             session.BracketOrder == BracketOrder.OutsideIn,
                             step.BracketPairs,
                             matchRes.HoleClose);
@@ -283,10 +285,10 @@ namespace GhostCoder.Editor
                 string preview = CodeMatcher.GhostPreview(
                     step.Code,
                     targetPos,
-                    holePos == 0 || char.IsWhiteSpace(snapshot.GetText(Math.Max(0, holePos - 1), 1)[0]),
+                    holePos <= cur.Start || holePos == 0 || char.IsWhiteSpace(snapshot.GetText(Math.Max(0, holePos - 1), 1)[0]),
                     session.GhostMode,
                     120,
-                    false,
+                    CodeMatcher.IsIndentSensitiveFile(cur.FilePath),
                     session.BracketOrder == BracketOrder.OutsideIn,
                     step.BracketPairs,
                     matchRes.HoleClose);

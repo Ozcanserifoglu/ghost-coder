@@ -268,6 +268,7 @@ namespace GhostCoder.UI
                 ["model"] = _package?.Model ?? LlmClient.DefaultModel,
                 ["effort"] = _package?.Effort ?? string.Empty,
                 ["ghostMode"] = (_package?.ActiveSession?.GhostMode ?? GhostMode.Line).ToString().ToLowerInvariant(),
+                ["tabAccept"] = (_package?.TabAcceptMode ?? TabAcceptMode.Line).ToString().ToLowerInvariant(),
                 ["features"] = new JObject { ["reveal"] = false, ["window"] = _windowMode },
                 ["hostTheme"] = VsThemePalette.Current().PanelTheme,
                 ["version"] = ExtensionVersion.Value
@@ -568,6 +569,19 @@ namespace GhostCoder.UI
             }).FileAndForget("GhostCoder/PanelReplayReset");
         }
 
+        private void ResumePlan(string id)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var package = _package;
+            if (package == null) return;
+            package.JoinableTaskFactory.RunAsync(async () =>
+            {
+                JObject? problem = await package.ResumePlanAsync(id);
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (problem != null) Post(problem);
+            }).FileAndForget("GhostCoder/PanelResumePlan");
+        }
+
         /// <summary>The models the API key can use, for the model picker (PROTOCOL.md, "models").</summary>
         private void PostModels()
         {
@@ -714,7 +728,8 @@ namespace GhostCoder.UI
                 ["steps"] = steps,
                 ["progress"] = match?.TargetIndex ?? 0,
                 ["error"] = match?.Error ?? false,
-                ["wrongPlace"] = cur?.WrongPlaceWarning ?? false
+                ["wrongPlace"] = cur?.WrongPlaceWarning ?? false,
+                ["canResume"] = session.CanResume
             };
 
             if (finished)
@@ -776,6 +791,15 @@ namespace GhostCoder.UI
                     break;
                 case "replayReset":
                     if (message["id"]?.Type == JTokenType.String) ReplayReset((string)message["id"]!);
+                    break;
+                case "resume":
+                    RunInBackground(() => session?.ResumeStoppedAsync());
+                    break;
+                case "resumePlan":
+                    if (message["id"]?.Type == JTokenType.String) ResumePlan((string)message["id"]!);
+                    break;
+                case "prev":
+                    RunInBackground(() => session?.PreviousStepAsync());
                     break;
                 case "setSkin":
                     SaveSetting("skin", message["id"]?.ToString() ?? string.Empty);
@@ -853,6 +877,11 @@ namespace GhostCoder.UI
                     if (message["mode"]?.Type == JTokenType.String
                         && Enum.TryParse((string)message["mode"]!, true, out GhostMode ghostMode) && Enum.IsDefined(typeof(GhostMode), ghostMode))
                         _package?.SetGhostMode(ghostMode);
+                    break;
+                case "setTabAccept":
+                    if (message["mode"]?.Type == JTokenType.String
+                        && Enum.TryParse((string)message["mode"]!, true, out TabAcceptMode tabMode) && Enum.IsDefined(typeof(TabAcceptMode), tabMode))
+                        _package?.SetTabAcceptMode(tabMode);
                     break;
                 case "listModels":
                     PostModels();
