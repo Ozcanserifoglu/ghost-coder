@@ -27,9 +27,22 @@ jobs:
           node-version: "22"
       - run: npm test
 
+  # Before anything is published: a release without a working Visual Studio package can't be taken back.
+  visualstudio-check:
+    if: ${{ github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: microsoft/setup-msbuild@v2
+      - run: dotnet test visualstudio/GhostCoder.Tests/GhostCoder.Tests.csproj
+      - run: msbuild visualstudio/GhostCoder/GhostCoder.csproj -restore -p:Configuration=Release -v:m
+
   release:
     if: ${{ github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]') }}
-    needs: test
+    needs: [test, visualstudio-check]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
