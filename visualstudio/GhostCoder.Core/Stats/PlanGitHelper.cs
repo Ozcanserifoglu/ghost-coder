@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using GhostCoder.Core.Models;
 using GhostCoder.Core.Security;
@@ -187,6 +188,9 @@ namespace GhostCoder.Core.Stats
             return sb.ToString();
         }
 
+        private static Task<string> ReadOnOwnThread(StreamReader reader) =>
+            Task.Factory.StartNew(reader.ReadToEnd, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
         private static Task<(bool Ok, string Stdout, string Stderr)> RunGitAsync(string cwd, IEnumerable<string> args)
         {
             return Task.Run(() =>
@@ -208,15 +212,17 @@ namespace GhostCoder.Core.Stats
                     using (var proc = Process.Start(psi))
                     {
                         if (proc == null) return (false, string.Empty, "Could not start git.");
-                        var outTask = proc.StandardOutput.ReadToEndAsync();
-                        var errTask = proc.StandardError.ReadToEndAsync();
+                        // Threads of their own: ReadToEndAsync needs the thread pool, and while that is busy git's
+                        // finished answer would look empty ("not a git repository").
+                        var outTask = ReadOnOwnThread(proc.StandardOutput);
+                        var errTask = ReadOnOwnThread(proc.StandardError);
                         if (!proc.WaitForExit(GitTimeoutMs))
                         {
                             try { proc.Kill(); } catch { }
                             return (false, string.Empty, "git timed out.");
                         }
-                        Task.WaitAll(new Task[] { outTask, errTask }, 1000);
-                        return (proc.ExitCode == 0, outTask.IsCompleted ? outTask.Result : string.Empty, errTask.IsCompleted ? errTask.Result : string.Empty);
+                        if (!Task.WaitAll(new Task[] { outTask, errTask }, GitTimeoutMs)) return (false, string.Empty, "git's output did not end.");
+                        return (proc.ExitCode == 0, outTask.Result, errTask.Result);
                     }
                 }
                 catch (Exception ex) when (ex is IOException || ex is System.ComponentModel.Win32Exception || ex is InvalidOperationException)

@@ -596,6 +596,35 @@ namespace GhostCoder.Tests
         }
 
         [TestMethod]
+        [DoNotParallelize] // it keeps the thread pool busy
+        public async Task PlanGitHelper_ReadsGitWhileTheThreadPoolIsBusy()
+        {
+            string baseDir = Path.Combine(Path.GetTempPath(), "gc_git_busy_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(baseDir);
+            using var release = new System.Threading.ManualResetEventSlim();
+            try
+            {
+                using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", "init -q") { WorkingDirectory = baseDir, CreateNoWindow = true })!)
+                {
+                    p.WaitForExit();
+                    Assert.AreEqual(0, p.ExitCode);
+                }
+                var plan = new Plan { Steps = new List<PlanStep> { new PlanStep { Kind = StepKind.Type, File = "app.cs", Code = "x" } } };
+
+                var inspect = GhostCoder.Core.Stats.PlanGitHelper.InspectStatusAsync(baseDir, plan);
+                for (int i = 0; i < 200; i++) System.Threading.ThreadPool.QueueUserWorkItem(_ => release.Wait(6000));
+                await Task.WhenAny(inspect, Task.Delay(5000));
+                release.Set();
+                Assert.IsTrue((await inspect).IsGitRepo);
+            }
+            finally
+            {
+                release.Set();
+                try { Directory.Delete(baseDir, true); } catch { }
+            }
+        }
+
+        [TestMethod]
         public async Task PreviousStep_And_ResumeStopped_WorkCleanly()
         {
             var host = new MockEditorHost();
