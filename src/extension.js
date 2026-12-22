@@ -1605,7 +1605,7 @@ function explainStep() {
 }
 
 /**
- * "Explain this line": the line to type next, explained by the model (the API key, else the connected Claude Code).
+ * "Explain this line": the line to type next, explained by the model (the API key, else a connected agent).
  * The answer goes to the panel (shared/panel/PROTOCOL.md, "lineExplanation"); the same line is asked only once.
  */
 async function explainLine() {
@@ -1650,10 +1650,13 @@ async function askModel(system, user, cfg) {
   if (apiKey) {
     return callClaude({ apiKey, model: cfg.get('model'), effort: cfg.get('effort'), maxTokens: explain.MAX_TOKENS, system, user, cutOff: 'The answer was cut off (max_tokens reached).' });
   }
-  if (!agentConnections().list().some((a) => a.id === 'claude' && a.state === 'connected')) {
-    throw new Error('Add your Anthropic API key (settings → Editor) or connect Claude Code (settings → Agents) to get explanations.');
+  const cli = agents.processCli(require('os').homedir());
+  const connected = agentConnections().list().filter((a) => a.state === 'connected').map((a) => a.id);
+  const asker = explain.pickAsker(connected, session && session.tracker ? session.tracker.agent : null, agentOrder(), (name) => !!cli.find(name));
+  if (!asker) {
+    throw new Error('Add your Anthropic API key (settings → Editor), or connect Claude Code, Codex, Gemini CLI or the Antigravity CLI (settings → Agents) to get explanations.');
   }
-  return explain.askClaudeCode(agents.processCli(require('os').homedir()), system, user);
+  return explain.askAgent(cli, asker, system, user);
 }
 
 function onConfigChange(e) {

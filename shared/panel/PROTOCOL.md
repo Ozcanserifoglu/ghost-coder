@@ -104,8 +104,12 @@ GitHub lists for the release asset. For `available` with `canInstall` the panel 
   "message": "…" }                  // "error": why there is no answer
 ```
 The line is the one to type next in the current `type` step. The host asks the model with the saved API key, or, without
-one, the connected Claude Code (`claude -p`, no tools); it sends the step, not the file (`shared/prompts/explain.md`,
-`shared/testcases/explain.json`). The same line is asked only once. The panel drops an answer for another step.
+one, a connected agent's own command: the running plan's agent, else the first one the user connected (`pick`, `command`
+and `answer` in `shared/testcases/explain.json`). It sends the step, not the file (`shared/prompts/explain.md`), from the
+empty folder `~/.ghost-coder/ask`, with the agent's tools turned off: Claude Code `--tools ""`, Gemini CLI a deny-all
+policy, Antigravity CLI deny rules for this run; Codex keeps a few harmless ones, without a shell and in its read-only
+sandbox. The question is taken out of Antigravity CLI's list of conversations again; that CLI's own log of it
+(`~/.gemini/antigravity-cli/brain`) and Gemini CLI's session file stay. No answer in 90 seconds is an error. The same line is asked only once. The panel drops an answer for another step.
 
 ### `stats` — after `ready`, after every session is saved, and when the panel becomes visible again
 The user's own typing from `~/.ghost-coder/stats.json` (shared by all editors; see `shared/README.md`).

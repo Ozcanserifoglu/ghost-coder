@@ -27,7 +27,8 @@ is the reference: when the two disagree, fix the Visual Studio side.
   functions (`addSession`, `prune`, `streak`, `totals`, `parse`).
 - `user-message.json`: what a plan request sends (`cases`), and the request again after a plan that didn't fit (`retry`).
 - `secret-files.json`: file names whose content is never sent without asking (`secret`), and look-alikes (`normal`).
-- `explain.json`: which line "Explain this line" explains (`currentLine`) and what it sends (`message`).
+- `explain.json`: which line "Explain this line" explains (`currentLine`), what it sends (`message`), which
+  connected agent is asked without an API key (`pick`), with which command line (`command`), and how its output is read (`answer`).
 - `history.json`, `models.json`, `usage.json`: recent plans, the model list and the agents' plan limits.
 
 ## Stats file

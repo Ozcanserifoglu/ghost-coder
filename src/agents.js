@@ -55,7 +55,7 @@ const isConfigProblem = (err) => err instanceof AgentConfigError || (err && type
  * @param opts.home     the user's home folder (agent configs live there)
  * @param opts.command  () => the bridge command this editor writes (to tell "connected" from "different")
  * @param opts.entry    async () => { command, args, env }: installs the bridge files and says how to run them
- * @param opts.cli      { find(name), run(file, args) }; tests replace it
+ * @param opts.cli      { find(name), run(file, args, { stdin, cwd, timeoutMs, maxOutput }?) }; tests replace it
  */
 function createConnections(opts) {
   const home = opts.home || os.homedir();
@@ -377,11 +377,11 @@ function processCli(home) {
       }
       return name === 'claude' ? bundledClaude(home) : null;
     },
-    run: (file, args) => runCli(file, args, home),
+    run: (file, args, opts) => runCli(file, args, { cwd: home, ...opts }),
   };
 }
 
-function runCli(file, args, cwd) {
+function runCli(file, args, { cwd, stdin = '', timeoutMs = CLI_TIMEOUT_MS, maxOutput = MAX_OUTPUT }) {
   let command = file;
   let argv = args;
   let verbatim = false;
@@ -395,22 +395,36 @@ function runCli(file, args, cwd) {
     verbatim = true;
   }
   return new Promise((resolve, reject) => {
-    // stdin is closed: the tool must never wait for an answer.
-    const child = spawn(command, argv, { cwd, windowsHide: true, windowsVerbatimArguments: verbatim, stdio: ['ignore', 'pipe', 'pipe'] });
+    // stdin is closed (after the question, if there is one): the tool must never wait for an answer.
+    const child = spawn(command, argv, { cwd, windowsHide: true, windowsVerbatimArguments: verbatim, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    if (stdin) {
+      child.stdin.on('error', () => {}); // it ended without reading: its exit code and output say why
+      child.stdin.end(stdin);
+    }
     let output = '';
     let stdout = ''; // the answer alone: tools print warnings on stderr
-    const add = (chunk) => { if (output.length < MAX_OUTPUT) output += chunk; };
+    const add = (chunk) => { if (output.length < maxOutput) output += chunk; };
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => { add(chunk); if (stdout.length < MAX_OUTPUT) stdout += chunk; });
+    child.stdout.on('data', (chunk) => { add(chunk); if (stdout.length < maxOutput) stdout += chunk; });
     child.stderr.on('data', add);
     const timer = setTimeout(() => {
-      child.kill();
-      reject(new AgentConfigError(`${path.basename(file)} did not finish in ${CLI_TIMEOUT_MS / 1000} seconds.`));
-    }, CLI_TIMEOUT_MS);
+      killTree(child);
+      reject(new AgentConfigError(`${path.basename(file)} did not finish in ${timeoutMs / 1000} seconds.`));
+    }, timeoutMs);
     child.on('error', (err) => { clearTimeout(timer); reject(new AgentConfigError(`Could not start ${path.basename(file)} (${err.message}).`)); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, output: output.trim().slice(0, MAX_OUTPUT), stdout: stdout.trim().slice(0, MAX_OUTPUT) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, output: output.trim().slice(0, maxOutput), stdout: stdout.trim().slice(0, maxOutput) }); });
   });
+}
+
+/** Ends the tool and, on Windows, what it started: behind an npm shim the tool itself is a child of cmd.exe. */
+function killTree(child) {
+  if (process.platform !== 'win32') {
+    child.kill();
+    return;
+  }
+  const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+  spawn(taskkill, ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
 }
 
 /** One argument as CommandLineToArgvW (and the C runtime) splits it back. */

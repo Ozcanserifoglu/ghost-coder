@@ -528,10 +528,11 @@ namespace GhostCoder
         }
 
         /// <summary>
-        /// The model's explanation of a line (LineExplainer): with the API key, else through the connected Claude Code.
+        /// The model's explanation of a line (LineExplainer): with the API key, else through a connected agent
+        /// (AgentAsker; <paramref name="planAgent"/>, who made the running plan, comes first).
         /// Problems are InvalidOperationException, AgentConfigException, HttpRequestException, JsonException or a timeout.
         /// </summary>
-        public async Task<string> ExplainAsync(string userMessage, CancellationToken cancellationToken)
+        public async Task<string> ExplainAsync(string userMessage, string? planAgent, CancellationToken cancellationToken)
         {
             await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
             string? apiKey = LoadApiKey();
@@ -544,12 +545,14 @@ namespace GhostCoder
                 return (await new LlmClient().AskAsync(apiKey!, system, userMessage, model, LineExplainer.MaxTokens, effort,
                     "The answer was cut off (max_tokens reached).", cancellationToken).ConfigureAwait(false)).Trim();
             }
-            if (!CreateAgentConnections().List().Any(a => a.Id == "claude" && a.State == AgentState.Connected))
+            var cli = new ProcessAgentCli(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            var connected = CreateAgentConnections().List().Where(a => a.State == AgentState.Connected).Select(a => a.Id);
+            string? asker = AgentAsker.Pick(connected, planAgent, AgentOrder, name => cli.Find(name) != null);
+            if (asker == null)
             {
-                throw new InvalidOperationException("Add your Anthropic API key (settings → Editor) or connect Claude Code (settings → Agents) to get explanations.");
+                throw new InvalidOperationException("Add your Anthropic API key (settings → Editor), or connect Claude Code, Codex, Gemini CLI or the Antigravity CLI (settings → Agents) to get explanations.");
             }
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return LineExplainer.AskClaudeCode(new ProcessAgentCli(home), system, userMessage);
+            return AgentAsker.Ask(cli, asker, system, userMessage, SkinLibrary.Home());
         }
 
         private IWpfTextView? GetActiveTextView()

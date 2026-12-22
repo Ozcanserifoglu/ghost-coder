@@ -215,7 +215,7 @@ namespace GhostCoder.Tests
 
             public string? Find(string name) => Installed.Contains(name) ? Path.Combine(_home, "bin", name + ".exe") : null;
 
-            public CliResult Run(string path, IReadOnlyList<string> args)
+            public CliResult Run(string path, IReadOnlyList<string> args, CliOptions? options = null)
             {
                 Calls.Add(args.ToArray());
                 if (FailWith != null) return new CliResult(1, FailWith);
