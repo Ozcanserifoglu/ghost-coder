@@ -38,6 +38,13 @@ const now = new Date(2026, 9, 21, 12, 0, 0);
   await assert.rejects(recordSession(summary(1), { file, now }), /locked/);
   fs.unlinkSync(`${file}.lock`);
 
+  // Somebody reads the file at that moment (Windows doesn't replace an open file): it is written a little later.
+  const reader = fs.openSync(file, 'r');
+  setTimeout(() => fs.closeSync(reader), 90);
+  await recordSession(summary(1), { file, now });
+  assert.strictEqual((await loadStats(file)).days['2026-10-21'].sessions, 13);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith('.tmp')), []);
+
   // Corrupt file: kept aside, a new file is started.
   fs.writeFileSync(file, '{"version":1,"days":');
   r = await recordSession(summary(5), { file, now });
