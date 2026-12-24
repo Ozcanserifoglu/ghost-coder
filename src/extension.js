@@ -11,6 +11,8 @@ const skins = require('./skins');
 const agents = require('./agents');
 const usage = require('./usage');
 const history = require('./history');
+const mistakes = require('./mistakes');
+const planfile = require('./planfile');
 const git = require('./git');
 const updates = require('./updates');
 const overrides = require('./overrides');
@@ -81,6 +83,7 @@ let lens = null; // fires when the CodeLens above the step has to be asked for a
 let lensSig = '';
 let checking = false;
 let lastOutcome = null; // summary of the last finished/stopped session (for agent status)
+let lastStruggles = []; // the lines the user mistyped in it, when an agent made the plan
 let lastPanelState = null; // what the panel shows after a session ended (finished / stopped)
 let lastStopped = null; // snapshot of the last stopped session so the user can resume right from where it stopped
 let preparing = null; // { prompt, abort } while a plan is being requested
@@ -90,6 +93,7 @@ let idleTimer = null; // resets the status bar after a finished session
 const keyOf = (uri) => (process.platform === 'win32' && uri.scheme === 'file' ? uri.fsPath.toLowerCase() : uri.toString());
 const relOf = (uri) => vscode.workspace.asRelativePath(uri, false);
 const isEditStep = (kind) => kind === 'type' || kind === 'delete_code';
+const OWN_PLANS = ['api', 'file', 'practice']; // plan sources that are not a connected agent
 
 async function exists(uri) {
   try {
@@ -240,6 +244,8 @@ function activate(context) {
     vscode.commands.registerCommand('ghostCoder.prevStep', prevStep),
     vscode.commands.registerCommand('ghostCoder.skipStep', skipStep),
     vscode.commands.registerCommand('ghostCoder.resume', resumeStopped),
+    vscode.commands.registerCommand('ghostCoder.practiceMistakes', practiceMistakes),
+    vscode.commands.registerCommand('ghostCoder.openPlanFile', openPlanFile),
     vscode.commands.registerCommand('ghostCoder.checkStep', () => checkFileStep(true)),
     vscode.commands.registerCommand('ghostCoder.stop', () => stopSession('Stopped.')),
     vscode.commands.registerCommand('ghostCoder.acceptGhost', acceptGhost),
@@ -250,6 +256,8 @@ function activate(context) {
     vscode.workspace.onDidChangeTextDocument(onDocChange),
     vscode.workspace.onDidCreateFiles(() => checkFileStep(false)),
     vscode.workspace.onDidDeleteFiles(() => checkFileStep(false)),
+    // VS Code 1.93+ with shell integration: a "run" step ends by itself when its command succeeds.
+    ...(vscode.window.onDidEndTerminalShellExecution ? [vscode.window.onDidEndTerminalShellExecution(onCommandEnd)] : []),
     vscode.window.onDidChangeVisibleTextEditors(() => render()),
     vscode.window.onDidChangeActiveTextEditor((e) => { if (e) lastEditor = e; updateTypingContext(); }),
     vscode.window.onDidChangeTextEditorSelection((e) => { if (session && session.cur && session.cur.kind === 'type') render(); }),
@@ -356,6 +364,17 @@ async function collectContext(doc) {
   return { projectFiles, otherFiles, root };
 }
 
+/** Asks before a new session takes the place of the running one. */
+async function stopRunning() {
+  const asked = session;
+  if (!asked) return true;
+  const ans = await vscode.window.showWarningMessage('A session is already running. Stop it and start a new one?', 'Yes', 'No');
+  if (ans !== 'Yes') return false;
+  // The question can stay open for long: only the session it was about is stopped, never one started since.
+  if (session === asked) await stopSession(null);
+  return !session;
+}
+
 /**
  * Ctrl+Alt+G asks for the task in an input box; the panel passes it in (taskFromPanel).
  * Problems are reported where the request came from: a notification, or the panel.
@@ -372,11 +391,7 @@ async function startCommand(taskFromPanel) {
     fail('open a file first.');
     return;
   }
-  if (session) {
-    const ans = await vscode.window.showWarningMessage('A session is already running. Stop it and start a new one?', 'Yes', 'No');
-    if (ans !== 'Yes') return;
-    await stopSession(null);
-  }
+  if (!(await stopRunning())) return;
   const prompt = fromPanel ? taskFromPanel.trim() : await vscode.window.showInputBox({
     prompt: 'What do you want to do? (AI finds the solution, you type the code)',
     placeHolder: 'e.g. add a function that sorts this list by date',
@@ -467,8 +482,9 @@ async function startCommand(taskFromPanel) {
 /**
  * Starts a session with a plan. Used by both the Ctrl+Alt+G (API) path and the Cursor Agent (MCP) path.
  * lastEnd: file key -> offset where the first "type" step starts (end of file if absent).
+ * practice: the user's own mistyped lines (mistakes.js); not a plan to resume, list or tell an agent about.
  */
-async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, openAbove = {}, agentName = 'api', replayOf = null, startStepIdx = 0, existingStepSnapshots = null }) {
+async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd = {}, openAbove = {}, agentName = 'api', replayOf = null, startStepIdx = 0, existingStepSnapshots = null, practice = false }) {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   if (session) await stopSession(null);
   const config = vscode.workspace.getConfiguration('ghostCoder');
@@ -500,8 +516,13 @@ async function startSession({ plan, prompt, root, originUri, viewColumn, lastEnd
     stats: { errors: 0, skipped: 0, startedAt: Date.now() },
     tracker: new StatsTracker(agentName, Date.now()), // daily stats (stats.js)
     lastErrorAt: null,
+    practice,
+    struggles: new Map(), // the mistyped lines: "step:line number" -> { file, line, count }
   };
-  lastOutcome = null;
+  if (!practice) {
+    lastOutcome = null;
+    lastStruggles = [];
+  }
   lastPanelState = null;
   lastStopped = null;
   await applyOverrides();
@@ -520,7 +541,7 @@ async function confirmReplace(agentName) {
   let late = false;
   try {
     const asked = vscode.window.showWarningMessage(
-      `Ghost Coder: ${agentName === 'mcp' ? 'your agent' : agentName} sent a new plan. Replace the running one (step ${session.stepIdx + 1}/${session.plan.steps.length})? You can resume it later from the recent plans.`,
+      `Ghost Coder: ${agentName === 'mcp' ? 'your agent' : agentName} sent a new plan. Replace the running one (step ${session.stepIdx + 1}/${session.plan.steps.length})?${session.practice ? '' : ' You can resume it later from the recent plans.'}`,
       'Replace',
       'Keep the running plan',
     );
@@ -537,7 +558,7 @@ async function confirmReplace(agentName) {
 
 /** Status summary the agent can query. */
 function getStatus() {
-  if (session) {
+  if (session && !session.practice) {
     const step = currentStep();
     return {
       state: 'in_progress',
@@ -548,8 +569,13 @@ function getStatus() {
       skippedSoFar: session.stats.skipped,
     };
   }
-  return lastOutcome || { state: 'idle' };
+  if (!lastOutcome) return { state: 'idle' };
+  const share = vscode.workspace.getConfiguration('ghostCoder').get('shareMistakes') !== false;
+  return share && lastStruggles.length ? { ...lastOutcome, struggledLines: lastStruggles } : lastOutcome;
 }
+
+/** The mistyped lines of a session whose plan an agent made: they are lines of its own plan. */
+const strugglesForAgent = (s) => (OWN_PLANS.includes(s.tracker.agent) ? [] : mistakes.struggledLines([...s.struggles.values()]));
 
 async function prevStep() {
   if (!session) return;
@@ -649,6 +675,11 @@ async function skipStep() {
     // Deleting a file may be irreversible: never delete on the user's behalf.
     markSkipped(step);
     vscode.window.showInformationMessage(`Ghost Coder: skipped without deleting ${relOf(cur.uri)}. You can delete it by hand later.`);
+    await completeStep();
+  } else if (cur.kind === 'run') {
+    // A command is never run on the user's behalf.
+    markSkipped(step);
+    vscode.window.showInformationMessage(`Ghost Coder: skipped without running "${step.code}".`);
     await completeStep();
   }
 }
@@ -812,6 +843,14 @@ async function beginStep(idx) {
   session.lastErrorAt = null;
   session.savedNewlines = 0;
   const step = currentStep();
+  if (step.kind === 'run') {
+    session.cur = { kind: 'run', uri: null, key: '', start: null, end: null };
+    updateTypingContext();
+    render();
+    updatePanel();
+    promptRunStep(step, idx);
+    return;
+  }
   const uri = resolveUri(step.file);
   if (!uri) {
     vscode.window.showWarningMessage(`Ghost Coder: couldn't resolve "${step.file}" (no project folder open). Skipping the step.`);
@@ -976,8 +1015,51 @@ async function promptFileStep(step, uri, idx) {
   }
 }
 
+/** A command step: Ghost Coder only shows the command, the user runs it. */
+async function promptRunStep(step, idx) {
+  const pick = await vscode.window.showInformationMessage(`▶ Run this in the terminal: ${step.code}`, 'Copy command', 'Open terminal', 'Done, I ran it');
+  if (!pick || !session || session.stepIdx !== idx || currentStep() !== step) return;
+  if (pick === 'Done, I ran it') {
+    await completeStep();
+    return;
+  }
+  if (pick === 'Copy command') await copyStepText();
+  else await openTerminal();
+  promptRunStep(step, idx);
+}
+
+/** The path of a file step or the command of a run step, to the clipboard. */
+async function copyStepText() {
+  const run = session.cur.kind === 'run';
+  let ok = true;
+  try {
+    await vscode.env.clipboard.writeText(run ? currentStep().code : relOf(session.cur.uri));
+  } catch (err) {
+    ok = false;
+    console.error(`Ghost Coder: couldn't copy: ${err.message}`);
+  }
+  postPanel({ type: 'copied', ok });
+  vscode.window.setStatusBarMessage(ok ? `Ghost Coder: ${run ? 'command' : 'path'} copied` : "Ghost Coder: couldn't copy to the clipboard", 2000);
+}
+
+const openTerminal = () => vscode.commands.executeCommand('workbench.action.terminal.focus');
+
+/** The user ran something in the integrated terminal: the current run step's command, and it succeeded? */
+function onCommandEnd(e) {
+  const step = session && session.cur && session.cur.kind === 'run' ? currentStep() : null;
+  if (!step || !e.execution || !e.execution.commandLine) return;
+  const tidy = (s) => String(s || '').trim().replace(/\s+/g, ' ');
+  if (tidy(e.execution.commandLine.value) !== tidy(step.code) || typeof e.exitCode !== 'number') return;
+  if (e.exitCode === 0) completeStep();
+  else vscode.window.setStatusBarMessage(`Ghost Coder: "${step.code}" ended with exit code ${e.exitCode}. Fix it and run it again, or skip the step.`, 8000);
+}
+
 async function checkFileStep(manual) {
   if (!session || !session.cur || isEditStep(session.cur.kind) || checking) return false;
+  if (session.cur.kind === 'run') {
+    if (manual) await completeStep(); // the user says so
+    return manual;
+  }
   checking = true;
   try {
     const { uri, kind } = session.cur;
@@ -1010,6 +1092,7 @@ async function completeStep() {
   const credit = step.skipped ? step._credit : stepCredit(step.kind, step.code, null, null, false, (session.cur && session.cur.accepted) || 0);
   session.tracker.step({ skipped: !!step.skipped, ...credit });
   const cur = session.cur;
+  if (cur && cur.kind === 'type') step._byHand = !step.skipped && !cur.accepted;
   if (cur && (cur.kind === 'type' || cur.kind === 'delete_code')) {
     const doc = vscode.workspace.textDocuments.find((d) => keyOf(d.uri) === cur.key);
     saveSessionDoc(doc);
@@ -1056,21 +1139,25 @@ async function completeStep() {
   });
   lastPanelState.steps.forEach((s) => { s.done = true; });
   statusItem.text = '$(check) Ghost Coder: done';
-  lastOutcome = {
-    state: 'finished',
-    totalSteps: session.plan.steps.length,
-    seconds: secs,
-    typingErrors: errors,
-    skippedSteps: session.plan.steps.filter((s) => s.skipped).map((s) => ({ kind: s.kind, title: s.title, file: s.file })),
-  };
+  if (!session.practice) {
+    lastOutcome = {
+      state: 'finished',
+      totalSteps: session.plan.steps.length,
+      seconds: secs,
+      typingErrors: errors,
+      skippedSteps: session.plan.steps.filter((s) => s.skipped).map((s) => ({ kind: s.kind, title: s.title, file: s.file })),
+    };
+    lastStruggles = strugglesForAgent(session);
+  }
   vscode.window.showInformationMessage(
     `Ghost Coder: all steps done 🎉 (${secs}s, ${errors} mistakes${skipped ? `, ${skipped} steps skipped` : ''})`,
   );
   saveStats(session, 'finished');
+  saveMistakes(session);
   saveHistory(session, 'finished', runResult);
   session = null;
+  updatePanel(); // before the settings go back: that can take a second, and the panel's buttons wait for this
   await restoreOverrides();
-  updatePanel();
   statusItem.backgroundColor = undefined;
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = setTimeout(() => { idleTimer = null; if (!session) idleStatus(); }, 8000);
@@ -1088,6 +1175,7 @@ function saveStats(s, outcome) {
 let historyWrite = Promise.resolve();
 /** Adds the ended session's plan to the recent plans (history.js, shared with Visual Studio) in the background. */
 function saveHistory(s, outcome, lastResult = null) {
+  if (s.practice) return;
   const entry = {
     id: s.historyId || history.newPlanId(),
     at: Date.now(),
@@ -1106,6 +1194,156 @@ function saveHistory(s, outcome, lastResult = null) {
     .then(() => postHistory(), (err) => console.error(`Ghost Coder: couldn't save the plan to the history: ${err.message}`));
 }
 
+let mistakesWrite = Promise.resolve();
+/** Adds the ended session's mistyped lines to the list (mistakes.js, shared with Visual Studio) in the background. */
+function saveMistakes(s) {
+  const found = [...s.struggles.values()];
+  const at = Date.now();
+  let change = found.length ? (data) => mistakes.addMistakes(data, found, at) : null;
+  if (s.practice) {
+    const results = s.plan.steps.map((step) => ({
+      file: step.file,
+      line: step.code,
+      mistakes: found.filter((f) => f.line === step.code).reduce((n, f) => n + f.count, 0),
+      byHand: !!(step.done && step._byHand),
+    }));
+    change = (data) => mistakes.settlePractice(data, results, at);
+  }
+  if (!change) return;
+  mistakesWrite = mistakesWrite.then(() => mistakes.updateMistakes(change))
+    .then(() => postMistakes(), (err) => console.error(`Ghost Coder: couldn't save the mistyped lines: ${err.message}`));
+}
+
+/** The panel's mistyped lines (see shared/panel/PROTOCOL.md, "mistakes"). Other editors write the file too. */
+async function postMistakes() {
+  if (!panel) return;
+  try {
+    postPanel(mistakes.mistakesMessage(await mistakes.loadMistakes()));
+  } catch (err) {
+    console.error(`Ghost Coder: couldn't read the mistyped lines: ${err.message}`);
+  }
+}
+
+/** Problems of a command that also has a button in the panel. */
+function tell(message) {
+  if (panel) postPanel({ type: 'error', message });
+  else vscode.window.showWarningMessage(`Ghost Coder: ${message}`);
+}
+
+/** "Practice" in the panel: the user's worst lines again, in a file of our own (~/.ghost-coder/practice). */
+async function practiceMistakes() {
+  let plan;
+  try {
+    plan = mistakes.practicePlan(await mistakes.loadMistakes());
+  } catch (err) {
+    tell(`Couldn't read the mistyped lines (${err.message}).`);
+    return;
+  }
+  if (!plan) { tell('There is no mistyped line to practise.'); return; }
+  if (!(await stopRunning())) return;
+  const root = vscode.Uri.file(path.join(path.dirname(mistakes.mistakesFile()), 'practice'));
+  const uri = vscode.Uri.joinPath(root, plan.steps[0].file);
+  try {
+    await emptyFile(uri);
+  } catch (err) {
+    tell(`Couldn't prepare the practice file (${err.message}).`);
+    return;
+  }
+  await startSession({ plan, prompt: 'Practise the lines I mistyped', root, originUri: uri, agentName: 'practice', practice: true });
+}
+
+/** Our practice file, empty; also when the last practice is still open in an editor. */
+async function emptyFile(uri) {
+  const open = vscode.workspace.textDocuments.find((d) => keyOf(d.uri) === keyOf(uri) && !d.isClosed);
+  if (open && open.getText()) {
+    const editor = await openEditor(uri);
+    const doc = editor.document;
+    await editor.edit((eb) => eb.delete(new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length))));
+    await doc.save();
+  }
+  await vscode.workspace.fs.writeFile(uri, new Uint8Array());
+}
+
+async function clearMistakes() {
+  const pick = await vscode.window.showWarningMessage('Forget all the lines you mistyped? They leave the practice list for good.', { modal: true }, 'Forget them');
+  if (pick !== 'Forget them') return;
+  try {
+    await mistakes.updateMistakes((data) => ({ ...data, lines: [] }));
+  } catch (err) {
+    tell(`Couldn't clear the list (${err.message}).`);
+  }
+  await postMistakes();
+}
+
+/** "Share" in the panel: a recent plan as a file (planfile.js), where the user wants it. */
+async function sharePlan(id) {
+  let entry;
+  let text;
+  try {
+    entry = (await history.loadHistory()).plans.find((p) => p.id === id);
+    if (!entry) { tell('That plan is not in the history any more.'); return; }
+    text = `${JSON.stringify(planfile.exportPlan(entry), null, 2)}\n`;
+  } catch (err) {
+    tell(err.message);
+    return;
+  }
+  const secret = planfile.secretFilesOf(entry.steps);
+  if (secret.length) {
+    const pick = await vscode.window.showWarningMessage(
+      `This plan has code for ${secret.join(', ')}, which looks like a file with passwords or keys. It would be in the plan file as it is.`,
+      { modal: true },
+      'Share it anyway',
+    );
+    if (pick !== 'Share it anyway') return;
+  }
+  const folder = (vscode.workspace.workspaceFolders || [])[0];
+  const target = await vscode.window.showSaveDialog({
+    title: 'Save the plan',
+    defaultUri: folder ? vscode.Uri.joinPath(folder.uri, planfile.planFileName(entry)) : undefined,
+    filters: { 'Ghost Coder plan': ['ghostplan.json', 'json'] },
+  });
+  if (!target) return;
+  try {
+    await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(text));
+    vscode.window.showInformationMessage(`Ghost Coder: the plan is in ${target.fsPath}`);
+  } catch (err) {
+    tell(`Couldn't save the plan (${err.message}).`);
+  }
+}
+
+/** A plan file someone shared: checked against this project, shown to the user, then started. */
+async function openPlanFile() {
+  const folders = vscode.workspace.workspaceFolders || [];
+  if (!folders.length) { tell('Open the project the plan is for first.'); return; }
+  const picked = await vscode.window.showOpenDialog({
+    title: 'Open a Ghost Coder plan', canSelectMany: false, defaultUri: folders[0].uri, filters: { 'Ghost Coder plan': ['json'] },
+  });
+  if (!picked || !picked.length) return;
+  const folder = folders.length === 1 ? folders[0] : await vscode.window.showWorkspaceFolderPick({ placeHolder: 'Which project is the plan for?' });
+  if (!folder) return;
+  let plan;
+  try {
+    if ((await vscode.workspace.fs.stat(picked[0])).size > planfile.MAX_BYTES) throw new Error('That file is too big for a plan.');
+    plan = planfile.parsePlanFile(new TextDecoder('utf-8').decode(await vscode.workspace.fs.readFile(picked[0])));
+  } catch (err) {
+    tell(err.message);
+    return;
+  }
+  const errors = await agent.validatePlan(plan, folder.uri, null);
+  if (errors.length) {
+    postPanel({ type: 'error', message: `This plan doesn't fit the project (${errors[0]}).`, details: errors.slice(0, 4) });
+    if (!panel) tell(`This plan doesn't fit the project (${errors[0]}).`);
+    return;
+  }
+  const name = plan.task || plan.summary || path.basename(picked[0].fsPath);
+  const go = await vscode.window.showInformationMessage(`Start this plan?\n\n${name.slice(0, 300)}`, { modal: true, detail: planfile.describePlan(plan) }, 'Start');
+  if (go !== 'Start' || !(await stopRunning())) return;
+  const first = plan.steps.find((s) => s.file);
+  await startSession({
+    plan, prompt: plan.task || plan.summary, root: folder.uri, originUri: first ? resolveIn(folder.uri, first.file) : null, agentName: 'file',
+  });
+}
+
 /** The panel's recent plans (see shared/panel/PROTOCOL.md, "history"). Other editors write the file too. */
 async function postHistory() {
   if (!panel) return;
@@ -1116,6 +1354,9 @@ async function postHistory() {
     console.error(`Ghost Coder: couldn't read the history: ${err.message}`);
   }
 }
+
+/** The first file the steps touch (a run step has none). */
+const firstFile = (root, steps) => resolveIn(root, (steps.find((s) => s.file) || {}).file);
 
 /** "Again" in the panel: a recent plan from the start, if it still fits the files (the user undid its changes). */
 async function replayPlan(id) {
@@ -1150,7 +1391,7 @@ async function replayPlan(id) {
     });
     return;
   }
-  await startSession({ plan, prompt: entry.task || entry.summary, root, originUri: resolveIn(root, plan.steps[0].file), lastEnd: {}, agentName: entry.agent, replayOf: { id: entry.id, runs: entry.runs, lastResult: entry.lastResult || null } });
+  await startSession({ plan, prompt: entry.task || entry.summary, root, originUri: firstFile(root, plan.steps), lastEnd: {}, agentName: entry.agent, replayOf: { id: entry.id, runs: entry.runs, lastResult: entry.lastResult || null } });
 }
 
 /** Confirmed git reset for only the files touched by a recent plan, then immediately starts replayPlan(id). */
@@ -1255,7 +1496,7 @@ async function resumePlan(id) {
     plan,
     prompt: entry.task || entry.summary,
     root,
-    originUri: resolveIn(root, plan.steps[startIdx].file),
+    originUri: firstFile(root, plan.steps.slice(startIdx)),
     lastEnd: {},
     agentName: entry.agent,
     replayOf: { id: entry.id, runs: entry.runs, lastResult: entry.lastResult || null },
@@ -1276,7 +1517,7 @@ async function postStats() {
 async function stopSession(message) {
   if (!session) return;
   clearStepTimers();
-  const canResume = session.stepIdx < session.plan.steps.length;
+  const canResume = !session.practice && session.stepIdx < session.plan.steps.length;
   lastStopped = canResume ? {
     plan: session.plan,
     stepIdx: session.stepIdx,
@@ -1293,8 +1534,12 @@ async function stopSession(message) {
     stepSnapshots: { ...(session.stepSnapshots || {}) },
   } : null;
   saveStats(session, 'stopped');
+  saveMistakes(session);
   saveHistory(session, 'stopped');
-  lastOutcome = { state: 'stopped_by_user', stoppedAtStep: session.stepIdx + 1, totalSteps: session.plan.steps.length };
+  if (!session.practice) {
+    lastOutcome = { state: 'stopped_by_user', stoppedAtStep: session.stepIdx + 1, totalSteps: session.plan.steps.length };
+    lastStruggles = strugglesForAgent(session);
+  }
   lastPanelState = Object.assign(panelState(), { phase: 'stopped', canResume });
   session = null;
   updateTypingContext();
@@ -1411,6 +1656,14 @@ function maybeSaveAfterLine(doc) {
   saveSessionDoc(doc);
 }
 
+/** Remembers which line of the plan was mistyped (saveMistakes, the agent's status). */
+function noteMistake(step, line) {
+  const key = `${session.stepIdx}:${line.number}`;
+  const known = session.struggles.get(key);
+  if (known) known.count++;
+  else session.struggles.set(key, { file: step.file || relOf(session.cur.uri), line: line.text, count: 1 });
+}
+
 function evaluateType(doc) {
   const cur = session.cur;
   const step = currentStep();
@@ -1421,6 +1674,7 @@ function evaluateType(doc) {
   if (res.error && session.lastErrorAt !== cur.start + res.errorAt) {
     session.stats.errors++;
     session.tracker.mistake();
+    noteMistake(step, explain.currentLine(step.code, res.targetIndex));
     session.lastErrorAt = cur.start + res.errorAt;
   } else if (!res.error) {
     session.lastErrorAt = null;
@@ -1552,6 +1806,8 @@ function setStatus() {
     statusItem.text = `$(new-file) Ghost ${n} · create: ${relOf(cur.uri)}`;
   } else if (cur.kind === 'delete_file') {
     statusItem.text = `$(trash) Ghost ${n} · delete: ${relOf(cur.uri)}`;
+  } else if (cur.kind === 'run') {
+    statusItem.text = `$(terminal) Ghost ${n} · run: ${step.code.length > 40 ? `${step.code.slice(0, 37)}...` : step.code}`;
   }
   const tip = new vscode.MarkdownString(`${stepText(step)}\n\n[Skip](command:ghostCoder.skipStep) · [Hint: ${session.ghostMode}](command:ghostCoder.cycleGhostMode) · [Stop](command:ghostCoder.stop) · [Open the panel](command:ghostCoder.showPanel)`);
   tip.isTrusted = { enabledCommands: ['ghostCoder.skipStep', 'ghostCoder.cycleGhostMode', 'ghostCoder.stop', 'ghostCoder.showPanel'] }; // the links run our own commands
@@ -1774,7 +2030,7 @@ function attachPanel(view) {
     unwatch();
     clearInterval(usageTimer);
   });
-  const shown = () => { if (view.visible) { postStats(); postSkins(); postAgents(); postUsage(false); postHistory(); } };
+  const shown = () => { if (view.visible) { postStats(); postSkins(); postAgents(); postUsage(false); postHistory(); postMistakes(); } };
   if (view.onDidChangeVisibility) view.onDidChangeVisibility(shown);
   else view.onDidChangeViewState(shown);
   view.webview.onDidReceiveMessage(onPanelMessage);
@@ -1860,7 +2116,12 @@ async function onPanelMessage(m) {
     else stopSession('Stopped.');
   } else if (m.type === 'cancel') { if (preparing) preparing.abort(); }
   else if (m.type === 'mode') cycleGhostMode();
-  else if (m.type === 'ready') { await postHostInfo(); updatePanel(); await postStats(); await postSkins(); postAgents(); postUsage(false); postHistory(); }
+  else if (m.type === 'ready') { await postHostInfo(); updatePanel(); await postStats(); await postSkins(); postAgents(); postUsage(false); postHistory(); postMistakes(); }
+  else if (m.type === 'practice') await practiceMistakes();
+  else if (m.type === 'clearMistakes') await clearMistakes();
+  else if (m.type === 'sharePlan' && typeof m.id === 'string') await sharePlan(m.id);
+  else if (m.type === 'openPlanFile') await openPlanFile();
+  else if (m.type === 'openTerminal') await openTerminal();
   else if (m.type === 'replay' && typeof m.id === 'string') await replayPlan(m.id);
   else if (m.type === 'replayReset' && typeof m.id === 'string') await resetAndReplayPlan(m.id);
   else if ((m.type === 'connectAgent' || m.type === 'disconnectAgent') && typeof m.id === 'string') {
@@ -1917,6 +2178,12 @@ async function onPanelMessage(m) {
   } else if (m.type === 'setSaveAfterEveryLine' && typeof m.value === 'boolean') {
     await vscode.workspace.getConfiguration('ghostCoder').update('saveAfterEveryLine', m.value, vscode.ConfigurationTarget.Global);
     await postHostInfo();
+  } else if (m.type === 'setEditorGuide' && typeof m.value === 'boolean') {
+    await vscode.workspace.getConfiguration('ghostCoder').update('editorGuide', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
+  } else if (m.type === 'setShareMistakes' && typeof m.value === 'boolean') {
+    await vscode.workspace.getConfiguration('ghostCoder').update('shareMistakes', m.value, vscode.ConfigurationTarget.Global);
+    await postHostInfo();
   } else if (m.type === 'listModels') await postModels();
   else if (m.type === 'setModel' && typeof m.id === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(m.id)) {
     await vscode.workspace.getConfiguration('ghostCoder').update('model', m.id, vscode.ConfigurationTarget.Global);
@@ -1928,9 +2195,8 @@ async function onPanelMessage(m) {
     await vscode.workspace.getConfiguration('ghostCoder').update('openOnStartup', m.value, vscode.ConfigurationTarget.Global);
     await postHostInfo();
   } else if (m.type === 'copyPath' && session && session.cur) {
-    await vscode.env.clipboard.writeText(relOf(session.cur.uri));
-    vscode.window.setStatusBarMessage('Ghost Coder: path copied', 2000);
-  } else if (m.type === 'reveal' && session && session.cur) {
+    await copyStepText();
+  } else if (m.type === 'reveal' && session && session.cur && session.cur.uri) {
     vscode.commands.executeCommand('revealInExplorer', session.cur.uri);
   } else if (m.type === 'usageWarning' && typeof m.message === 'string') {
     // A plan limit nearly reached (the panel shows it too): also a notification, seen while the panel is hidden.
@@ -2149,11 +2415,13 @@ async function postHostInfo() {
     openOnStartup: vscode.workspace.getConfiguration('ghostCoder').get('openOnStartup') !== false,
     autoUpdate: autoUpdateEnabled(),
     recallMode: vscode.workspace.getConfiguration('ghostCoder').get('recallMode') === true,
+    editorGuide: editorGuide(),
+    shareMistakes: vscode.workspace.getConfiguration('ghostCoder').get('shareMistakes') !== false,
     ghostMode: vscode.workspace.getConfiguration('ghostCoder').get('ghostMode') || 'line',
     tabAccept: getTabAcceptMode(),
     model: vscode.workspace.getConfiguration('ghostCoder').get('model') || '',
     effort: vscode.workspace.getConfiguration('ghostCoder').get('effort') || '',
-    features: { reveal: true, compact: true },
+    features: { reveal: true, compact: true, terminal: true, planFiles: true },
     version: ctx.extension ? ctx.extension.packageJSON.version : null,
   });
 }
@@ -2174,7 +2442,7 @@ function panelState() {
     ghostMode: session.ghostMode,
     recall: session.recall,
     steps: session.plan.steps.map((s) => {
-      const uri = resolveUri(s.file);
+      const uri = s.kind === 'run' || session.practice ? null : resolveUri(s.file);
       return {
         kind: s.kind,
         file: uri ? relOf(uri) : s.file,
@@ -2210,4 +2478,4 @@ function panelHtml(webview) {
     .replace('{{SCRIPT}}', () => read('panel.js'));
 }
 
-module.exports = { activate, deactivate, _whenStatsSaved: () => statsWrite };
+module.exports = { activate, deactivate, _whenStatsSaved: () => statsWrite, _whenMistakesSaved: () => mistakesWrite };

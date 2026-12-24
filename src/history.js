@@ -10,12 +10,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { withLock } = require('./stats');
+const { withLock, replaceFile } = require('./stats');
 
 const VERSION = 1;
 const KEEP = 30;
 const MAX_PLAN_CHARS = 200 * 1000; // a plan bigger than this is not kept (it would bloat the file)
-const KINDS = ['type', 'delete_code', 'create_file', 'delete_file'];
+const KINDS = ['type', 'delete_code', 'create_file', 'delete_file', 'run'];
 
 const historyFile = () => path.join(process.env.GHOST_CODER_HOME || path.join(os.homedir(), '.ghost-coder'), 'history.json');
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -37,8 +37,8 @@ function cleanResult(raw) {
 /** A stored plan, or null when it is not one (the file is shared and may be edited by hand). */
 function cleanPlan(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id || !Array.isArray(raw.steps)) return null;
-  const steps = raw.steps.filter((s) => s && typeof s === 'object' && KINDS.includes(s.kind) && typeof s.file === 'string')
-    .map((s) => ({ kind: s.kind, file: s.file, title: str(s.title), explanation: str(s.explanation), anchor: str(s.anchor), code: str(s.code) }));
+  const steps = raw.steps.filter((s) => s && typeof s === 'object' && KINDS.includes(s.kind) && (typeof s.file === 'string' || s.kind === 'run'))
+    .map((s) => ({ kind: s.kind, file: s.kind === 'run' ? '' : s.file, title: str(s.title), explanation: str(s.explanation), anchor: str(s.anchor), code: str(s.code) }));
   if (!steps.length) return null;
   const entry = {
     id: raw.id,
@@ -113,7 +113,7 @@ async function recordPlan(plan, file = historyFile()) {
     const data = addPlan(await loadHistory(file), plan);
     const tmp = `${file}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     await fs.promises.writeFile(tmp, JSON.stringify(data, null, 1));
-    await fs.promises.rename(tmp, file);
+    await replaceFile(tmp, file);
     return data;
   });
 }

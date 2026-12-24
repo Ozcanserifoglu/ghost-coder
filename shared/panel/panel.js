@@ -33,14 +33,14 @@ const LOCALES = {
     hint: { line: 'Hint: rest of the line', word: 'Hint: next word', off: 'Hint: off (mistakes only)' },
     hintShort: { line: 'line', word: 'word', off: 'off' },
     hintPick: { line: 'Full line', word: 'Next word', off: 'Mistakes only' },
-    skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting' },
+    skip: { type: 'Type this step for me', delete_code: 'Delete it for me', create_file: 'Create it for me', delete_file: 'Skip without deleting', run: 'Skip without running' },
     prevStep: 'Previous step (Ctrl+Alt+,)',
     resume: 'Resume',
     resumeStep: (i, n) => `Resume · Step ${i}/${n}`,
     resumeHelp: 'Continue this stopped plan from where it left off',
     stop: 'Stop session',
     settings: 'Settings',
-    kind: { type: 'Type', delete_code: 'Delete code', create_file: 'Create file', delete_file: 'Delete file' },
+    kind: { type: 'Type', delete_code: 'Delete code', create_file: 'Create file', delete_file: 'Delete file', run: 'Run command' },
     phase: {
       idle: 'Ready, waiting for a plan',
       preparing: 'Preparing the solution…',
@@ -57,6 +57,12 @@ const LOCALES = {
     deleteHelp: 'Delete the code marked in red in the editor.',
     createHelp: 'Create this empty file (missing folders are created when you type the full path):',
     deleteFileHelp: 'Delete this file:',
+    runHelp: 'Run this command in a terminal in the project folder:',
+    copyCommand: 'Copy command',
+    openTerminal: 'Open terminal',
+    doneRan: 'Done, I ran it',
+    copied: 'Copied',
+    copyFailed: "Couldn't copy",
     wrongPlace: 'Something outside the marked code changed. Undo it with Ctrl+Z.',
     backToEditor: 'Back to editor',
     hideCode: 'Hide code',
@@ -85,6 +91,8 @@ const LOCALES = {
     openOnStartup: 'Open Ghost Coder when the editor starts',
     alwaysOnTop: 'Keep the widget above other apps',
     recallMode: 'Recall mode: hints fade each time you start a recent plan again',
+    editorGuide: 'Guide in the editor: step title, Why?, Skip and Hint above the line you type',
+    shareMistakes: 'Let the agent see which lines of its plan you mistyped (it may send them to its own service)',
     saveAfterEveryLine: 'Save the file after every correctly typed line',
     why: 'Why this step?',
     explainLine: 'Explain this line',
@@ -133,7 +141,18 @@ const LOCALES = {
     weekFoot: (w) => `${fmtNum(w.lines)} line${w.lines === 1 ? '' : 's'} · ${fmtNum(w.sessions)} session${w.sessions === 1 ? '' : 's'}`,
     agentsSection: 'AGENTS',
     agentsHelp: 'Lets the agent hand its plans to Ghost Coder. Restart the agent after a change.',
+    mistakesSection: (n) => `LINES YOU MISTYPED · ${n}`,
+    mistakesTimes: (n) => `${n}×`,
+    mistakesCount: (n) => `${n} mistake${n === 1 ? '' : 's'}`,
+    practice: 'Practice',
+    practiceHelp: 'Type your worst lines again. One typed without a mistake leaves the list.',
+    forget: 'Clear',
+    forgetHelp: 'Forget all these lines',
     historySection: 'RECENT PLANS',
+    openPlanFile: 'Open a plan file…',
+    openPlanFileHelp: 'Start a plan someone shared with you',
+    share: 'Share',
+    shareHelp: 'Save this plan as a file to give to someone',
     again: 'Again',
     againHelp: 'Start this plan again from the first step (undo its changes first, e.g. with git)',
     historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} steps`, p.runs > 1 ? `${p.runs} runs` : '', when].filter(Boolean).join(' · ')}`,
@@ -188,14 +207,14 @@ const LOCALES = {
     hint: { line: 'İpucu: satırın devamı', word: 'İpucu: sonraki kelime', off: 'İpucu: kapalı (sadece hatalar)' },
     hintShort: { line: 'satır', word: 'kelime', off: 'kapalı' },
     hintPick: { line: 'Tam satır', word: 'Sonraki kelime', off: 'Sadece hatalar' },
-    skip: { type: 'Bu adımı benim yerime yaz', delete_code: 'Benim yerime sil', create_file: 'Benim yerime oluştur', delete_file: 'Silmeden atla' },
+    skip: { type: 'Bu adımı benim yerime yaz', delete_code: 'Benim yerime sil', create_file: 'Benim yerime oluştur', delete_file: 'Silmeden atla', run: 'Çalıştırmadan atla' },
     prevStep: 'Önceki adım (Ctrl+Alt+,)',
     resume: 'Devam et',
     resumeStep: (i, n) => `Devam et · Adım ${i}/${n}`,
     resumeHelp: 'Durdurulan bu plana kaldığın adımdan devam et',
     stop: 'Oturumu durdur',
     settings: 'Ayarlar',
-    kind: { type: 'Yaz', delete_code: 'Kod sil', create_file: 'Dosya oluştur', delete_file: 'Dosya sil' },
+    kind: { type: 'Yaz', delete_code: 'Kod sil', create_file: 'Dosya oluştur', delete_file: 'Dosya sil', run: 'Komut çalıştır' },
     phase: {
       idle: 'Hazır, plan bekleniyor',
       preparing: 'Çözüm hazırlanıyor…',
@@ -212,6 +231,12 @@ const LOCALES = {
     deleteHelp: 'Editörde kırmızıyla işaretlenen kodu sil.',
     createHelp: 'Bu boş dosyayı oluştur (tam yolu yazdığında eksik klasörler de oluşur):',
     deleteFileHelp: 'Bu dosyayı sil:',
+    runHelp: 'Bu komutu proje klasöründe bir terminalde çalıştır:',
+    copyCommand: 'Komutu kopyala',
+    openTerminal: 'Terminali aç',
+    doneRan: 'Çalıştırdım',
+    copied: 'Kopyalandı',
+    copyFailed: 'Kopyalanamadı',
     wrongPlace: 'İşaretli alanın dışında bir değişiklik oldu. Ctrl+Z ile geri al.',
     backToEditor: 'Editöre dön',
     hideCode: 'Kodu gizle',
@@ -240,6 +265,8 @@ const LOCALES = {
     openOnStartup: 'Editör açıldığında Ghost Coder\'ı aç',
     alwaysOnTop: 'Pencereyi diğer uygulamaların üstünde tut',
     recallMode: 'Hatırlama modu: eski bir planı tekrar açtıkça ipuçları azalır',
+    editorGuide: 'Editörde rehber: yazdığın satırın üstünde adım başlığı, Neden?, Atla ve İpucu',
+    shareMistakes: 'Ajan, planının hangi satırlarında hata yaptığını görebilsin (kendi servisine gönderebilir)',
     saveAfterEveryLine: 'Doğru yazılan her satırdan sonra dosyayı kaydet',
     why: 'Neden bu adım?',
     explainLine: 'Bu satırı açıkla',
@@ -288,7 +315,18 @@ const LOCALES = {
     weekFoot: (w) => `${fmtNum(w.lines)} satır · ${fmtNum(w.sessions)} oturum`,
     agentsSection: 'AJANLAR',
     agentsHelp: 'Ajanın planlarını Ghost Coder\'a aktarmasını sağlar. Değişiklikten sonra ajanı yeniden başlat.',
+    mistakesSection: (n) => `HATA YAPTIĞIN SATIRLAR · ${n}`,
+    mistakesTimes: (n) => `${n}×`,
+    mistakesCount: (n) => `${n} hata`,
+    practice: 'Çalış',
+    practiceHelp: 'En çok hata yaptığın satırları yeniden yaz. Hatasız yazdığın satır listeden çıkar.',
+    forget: 'Temizle',
+    forgetHelp: 'Bu satırların hepsini unut',
     historySection: 'SON PLANLAR',
+    openPlanFile: 'Plan dosyası aç…',
+    openPlanFileHelp: 'Seninle paylaşılan bir planı başlat',
+    share: 'Paylaş',
+    shareHelp: 'Bu planı birine vermek için dosyaya kaydet',
     again: 'Tekrar',
     againHelp: 'Bu planı ilk adımdan tekrar başlat (önce değişiklikleri git ile geri al)',
     historyMeta: (p, agent, when) => `${[agent, p.project, `${p.done}/${p.steps} adım`, p.runs > 1 ? `${p.runs} deneme` : '', when].filter(Boolean).join(' · ')}`,
@@ -374,6 +412,8 @@ let stats = null; // last "stats" message; the section stays hidden until one ar
 let agents = null; // last "agents" message; hosts that can't connect agents never send one, so it stays hidden
 let usage = null; // last "usage" message (the connected agents' plan limits)
 let historyMsg = null; // last "history" message (recent plans)
+let mistakesMsg = null; // last "mistakes" message (the lines the user mistyped)
+let copyTimer = null;
 
 function saveUi() { host.setState(ui); }
 
@@ -505,6 +545,7 @@ root.innerHTML = `
       ${['line', 'word', 'off'].map((m) => `<button data-a="ghostMode" data-mode="${m}" title="${esc(STRINGS.hint[m])}">${esc(STRINGS.hintPick[m])}</button>`).join('')}
     </div>
     <section id="session"></section>
+    <div id="copyTip" class="copy-tip" role="status"></div>
     <div id="lineExplain" role="status"></div>
     <section id="taskBox">
       <div class="composer" id="composer">
@@ -519,6 +560,7 @@ root.innerHTML = `
       <div class="details-inner">
         <div id="stats"></div>
         <div id="stepList"></div>
+        <div id="mistakeList"></div>
         <div id="historyList"></div>
       </div>
     </section>
@@ -576,6 +618,8 @@ root.innerHTML = `
         <label class="check" id="rowStartup" hidden><input type="checkbox" id="chkStartup"><span id="lblStartup">${esc(STRINGS.openOnStartup)}</span></label>
         <label class="check" id="rowAutoUpdate" hidden><input type="checkbox" id="chkAutoUpdate"><span id="lblAutoUpdate">${esc(STRINGS.autoUpdate)}</span></label>
         <label class="check" id="rowRecall" hidden><input type="checkbox" id="chkRecall"><span id="lblRecall">${esc(STRINGS.recallMode)}</span></label>
+        <label class="check" id="rowEditorGuide" hidden><input type="checkbox" id="chkEditorGuide"><span id="lblEditorGuide">${esc(STRINGS.editorGuide)}</span></label>
+        <label class="check" id="rowShareMistakes" hidden><input type="checkbox" id="chkShareMistakes"><span id="lblShareMistakes">${esc(STRINGS.shareMistakes)}</span></label>
         <label class="check" id="rowOnTop" hidden><input type="checkbox" id="chkOnTop"><span id="lblOnTop">${esc(STRINGS.alwaysOnTop)}</span></label>
       </div>
     </div>
@@ -770,6 +814,8 @@ function applyLang(id) {
   setText('lblSaveAfterLine', STRINGS.saveAfterEveryLine);
   setText('lblStartup', STRINGS.openOnStartup);
   setText('lblRecall', STRINGS.recallMode);
+  setText('lblEditorGuide', STRINGS.editorGuide);
+  setText('lblShareMistakes', STRINGS.shareMistakes);
   setText('lblOnTop', STRINGS.alwaysOnTop);
   setText('lblSettingsFoot', STRINGS.settingsFoot);
   setText('btnCheckUpdates', STRINGS.checkUpdates);
@@ -784,6 +830,7 @@ function applyLang(id) {
   renderAgents();
   renderSession();
   renderStats();
+  renderMistakes();
   renderHistory();
   renderUsage();
   renderChrome();
@@ -885,10 +932,10 @@ function renderAgents() {
 
 /**
  * Display name of the plan's source (state.agent): the agent's clientInfo title or name as the bridge passed it on.
- * Null for plans made inside the editor (Ctrl+Alt+G, "api").
+ * Null for plans made inside the editor (Ctrl+Alt+G, "api"), opened from a plan file, or a practice.
  */
 function agentName(agent) {
-  if (typeof agent !== 'string' || !agent || agent === 'api') return null;
+  if (typeof agent !== 'string' || !agent || agent === 'api' || agent === 'file' || agent === 'practice') return null;
   return STRINGS.agentNames[agent] || agent;
 }
 
@@ -1062,6 +1109,16 @@ function renderSession() {
   renderChrome();
 }
 
+/** "Copied" for two seconds. Its own element, always there: a screen reader only announces changes of a known region. */
+function showCopied(ok) {
+  clearTimeout(copyTimer);
+  const tip = $('copyTip');
+  const text = ok ? STRINGS.copied : STRINGS.copyFailed;
+  tip.textContent = tip.textContent === text ? `${text}\u00a0` : text; // the same words twice would not be announced
+  reportHeight();
+  copyTimer = setTimeout(() => { tip.textContent = ''; reportHeight(); }, 2000);
+}
+
 /** The answer to "Explain this line". Its own element: the session section is redrawn with every key. */
 function renderLineExplain() {
   const m = lineExp;
@@ -1075,7 +1132,7 @@ function renderLineExplain() {
 
 /* Details: every step of the plan, ticked off; clicking any step peeks at its explanation and code without changing active typing. */
 function stepPreviewHtml(st) {
-  const plain = st.kind === 'type' || st.kind === 'delete_code' ? dedent(st.code || '').text : (st.file || '');
+  const plain = st.kind === 'type' || st.kind === 'delete_code' ? dedent(st.code || '').text : st.kind === 'run' ? (st.code || '') : (st.file || '');
   const codeBlock = st.kind === 'type' || st.kind === 'delete_code'
     ? `<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code${st.kind === 'delete_code' ? ' del' : ''}">${esc(plain)}</pre></div>`
     : `<div class="code-body"><pre class="code">${esc(plain)}</pre></div>`;
@@ -1151,19 +1208,40 @@ function renderStats() {
   renderChrome();
 }
 
+const sessionBusy = () => state.phase === 'in_progress' || state.phase === 'preparing';
+
+/* The lines the user mistyped most (the mistakes message) and the way to practise them. */
+function renderMistakes() {
+  const list = mistakesMsg && Array.isArray(mistakesMsg.lines) ? mistakesMsg.lines.filter((l) => l && typeof l.line === 'string') : [];
+  const off = sessionBusy() ? ' disabled' : '';
+  $('mistakeList').innerHTML = !list.length ? '' : `<div class="row metric-head"><span class="label">${esc(STRINGS.mistakesSection(fmtNum(mistakesMsg.total)))}</span>
+      <span class="head-links"><button class="link" data-a="clearMistakes" title="${esc(STRINGS.forgetHelp)}"${off}>${esc(STRINGS.forget)}</button>
+      <button class="link strong" data-a="practice" title="${esc(STRINGS.practiceHelp)}"${off}>${esc(STRINGS.practice)}</button></span></div>
+    <ul class="history mistakes">${list.map((l) => `<li><span class="grow"><code class="ellipsis" title="${esc(l.line)}">${esc(l.line)}</code><small>${esc(l.file || '')}</small></span>
+      <span class="times" title="${esc(STRINGS.mistakesCount(l.count))}">${esc(STRINGS.mistakesTimes(fmtNum(l.count)))}</span></li>`).join('')}</ul>`;
+  renderChrome();
+}
+
 /* Recent plans (the history message): the newest few; "Again" starts one from the beginning when it is idle here. */
 function renderHistory() {
   const list = historyMsg && Array.isArray(historyMsg.plans) ? historyMsg.plans.filter((p) => p && typeof p.id === 'string').slice(0, 8) : [];
-  const busy = state.phase === 'in_progress' || state.phase === 'preparing';
-  $('historyList').innerHTML = !list.length ? '' : `<span class="label">${esc(STRINGS.historySection)}</span><ul class="history">${list.map((p) => {
+  const busy = sessionBusy();
+  const files = !!(hostInfo.features && hostInfo.features.planFiles);
+  const off = busy ? ' disabled' : '';
+  // Every row has the same buttons: their accessible names say which plan they are for.
+  const named = (text, title) => `aria-label="${esc(title ? `${text}: ${title}` : text)}"`;
+  const head = `<div class="row metric-head"><span class="label">${esc(STRINGS.historySection)}</span>${files
+    ? `<span class="head-links"><button class="link" data-a="openPlanFile" title="${esc(STRINGS.openPlanFileHelp)}"${off}>${esc(STRINGS.openPlanFile)}</button></span>` : ''}</div>`;
+  $('historyList').innerHTML = !list.length ? (files ? head : '') : `${head}<ul class="history">${list.map((p) => {
     const title = p.task || p.summary || '';
     const when = typeof p.at === 'number' && p.at > 0 ? fmtReset(p.at) : '';
     const canResume = p.here && p.outcome === 'stopped' && p.done > 0 && p.done < p.steps;
     return `<li><span class="mark ${p.outcome === 'finished' ? 'ok' : 'stop'}">${p.outcome === 'finished' ? '✓' : '■'}</span>
       <span class="grow"><span class="ellipsis h-title" title="${esc(title)}">${esc(title)}</span>
         <small>${esc(STRINGS.historyMeta(p, agentName(p.agent), when))}</small></span>
-      ${canResume ? `<button class="link resume-pill" data-a="resumePlan" data-id="${esc(p.id)}" title="${esc(STRINGS.resumeHelp)}"${busy ? ' disabled' : ''}>${esc(STRINGS.resume)}</button>` : ''}
-      ${p.here ? `<button class="link strong" data-a="replay" data-id="${esc(p.id)}" title="${esc(STRINGS.againHelp)}"${busy ? ' disabled' : ''}>${esc(STRINGS.again)}</button>` : ''}</li>`;
+      ${files ? `<button class="link" data-a="sharePlan" data-id="${esc(p.id)}" title="${esc(STRINGS.shareHelp)}" ${named(STRINGS.share, title)}>${esc(STRINGS.share)}</button>` : ''}
+      ${canResume ? `<button class="link resume-pill" data-a="resumePlan" data-id="${esc(p.id)}" title="${esc(STRINGS.resumeHelp)}" ${named(STRINGS.resume, title)}${off}>${esc(STRINGS.resume)}</button>` : ''}
+      ${p.here ? `<button class="link strong" data-a="replay" data-id="${esc(p.id)}" title="${esc(STRINGS.againHelp)}" ${named(STRINGS.again, title)}${off}>${esc(STRINGS.again)}</button>` : ''}</li>`;
   }).join('')}</ul>`;
   renderChrome();
 }
@@ -1259,7 +1337,7 @@ function fmtReset(ms) {
 }
 
 function defaultHelp(kind) {
-  return { type: STRINGS.typeHelp, delete_code: STRINGS.deleteHelp, create_file: STRINGS.createHelp, delete_file: STRINGS.deleteFileHelp }[kind] || '';
+  return { type: STRINGS.typeHelp, delete_code: STRINGS.deleteHelp, create_file: STRINGS.createHelp, delete_file: STRINGS.deleteFileHelp, run: STRINGS.runHelp }[kind] || '';
 }
 
 function lineNumbers(text) {
@@ -1269,7 +1347,7 @@ function lineNumbers(text) {
 
 function codeHeaderHtml(cur) {
   const kindLabel = STRINGS.kind[cur.kind] || cur.kind;
-  const fileLabel = cur.file || kindLabel;
+  const fileLabel = cur.file || (cur.kind === 'run' ? '' : kindLabel);
   return `<div class="code-head"><span class="code-file ellipsis" title="${esc(fileLabel)}">${esc(fileLabel)}</span><span class="kind-pill ${esc(cur.kind)}">${esc(kindLabel)}</span></div>`;
 }
 
@@ -1285,6 +1363,12 @@ function stepBody(cur) {
     const plain = dedent(cur.code || '').text;
     return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><div class="code-gutter" aria-hidden="true">${lineNumbers(plain)}</div><pre class="code del">${esc(plain)}</pre></div></div>
       <div class="links"><button class="link strong" data-a="focusEditor">${esc(STRINGS.backToEditor)}</button></div>`;
+  }
+  if (cur.kind === 'run') {
+    return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><pre class="code command">${esc(cur.code || '')}</pre></div></div>
+      <div class="links"><button class="link" data-a="copyPath">${esc(STRINGS.copyCommand)}</button>
+      ${hostInfo.features && hostInfo.features.terminal ? `<button class="link" data-a="openTerminal">${esc(STRINGS.openTerminal)}</button>` : ''}
+      <button class="link strong" data-a="check">${esc(STRINGS.doneRan)}</button></div>`;
   }
   const create = cur.kind === 'create_file';
   return `<div class="code-card">${codeHeaderHtml(cur)}<div class="code-body"><pre class="code">${esc(cur.file || '')}</pre></div></div>
@@ -1400,7 +1484,7 @@ function renderChrome() {
   $('btnSkip').hidden = page || !active;
   $('btnSkip').title = active ? STRINGS.skip[cur.kind] || '' : '';
   $('btnStop').hidden = page || (!active && !preparing);
-  const hasDetails = !!$('stats').innerHTML || !!$('stepList').innerHTML || !!$('historyList').innerHTML;
+  const hasDetails = !!$('stats').innerHTML || !!$('stepList').innerHTML || !!$('mistakeList').innerHTML || !!$('historyList').innerHTML;
   $('btnDetails').hidden = page || !hasDetails;
   const detailsOpen = ui.detailsOpen == null ? dockedMode : ui.detailsOpen;
   $('btnDetails').classList.toggle('on', detailsOpen);
@@ -1440,6 +1524,10 @@ function renderChrome() {
   $('lblAutoUpdate').textContent = hostInfo.name === 'visualstudio' ? STRINGS.autoUpdateVs : STRINGS.autoUpdate;
   $('rowRecall').hidden = typeof hostInfo.recallMode !== 'boolean';
   $('chkRecall').checked = !!hostInfo.recallMode;
+  $('rowEditorGuide').hidden = typeof hostInfo.editorGuide !== 'boolean';
+  $('chkEditorGuide').checked = !!hostInfo.editorGuide;
+  $('rowShareMistakes').hidden = typeof hostInfo.shareMistakes !== 'boolean';
+  $('chkShareMistakes').checked = !!hostInfo.shareMistakes;
   $('rowOnTop').hidden = typeof hostInfo.alwaysOnTop !== 'boolean';
   $('chkOnTop').checked = !!hostInfo.alwaysOnTop;
   $('keyState').textContent = hostInfo.hasApiKey ? STRINGS.keySet : STRINGS.keyNotSet;
@@ -1602,7 +1690,8 @@ document.addEventListener('click', (e) => {
       host.post({ type: 'setSkin', id: selectedSkin });
       return;
     case 'replay':
-      host.post({ type: 'replay', id: el.dataset.id });
+    case 'sharePlan':
+      host.post({ type: a, id: el.dataset.id });
       return;
     case 'resumePlan':
       host.post({ type: 'resumePlan', id: el.dataset.id });
@@ -1675,6 +1764,8 @@ $('selEffort').addEventListener('change', (e) => {
   renderModels();
 });
 $('chkRecall').addEventListener('change', (e) => host.post({ type: 'setRecallMode', value: e.target.checked }));
+$('chkEditorGuide').addEventListener('change', (e) => host.post({ type: 'setEditorGuide', value: e.target.checked }));
+$('chkShareMistakes').addEventListener('change', (e) => host.post({ type: 'setShareMistakes', value: e.target.checked }));
 $('chkStartup').addEventListener('change', (e) => host.post({ type: 'setOpenOnStartup', value: e.target.checked }));
 $('chkAutoUpdate').addEventListener('change', (e) => host.post({ type: 'setAutoUpdate', value: e.target.checked }));
 $('chkOnTop').addEventListener('change', (e) => host.post({ type: 'setAlwaysOnTop', value: e.target.checked }));
@@ -1711,6 +1802,7 @@ host.listen((m) => {
       if (m.hostTheme) applyHostTheme(m.hostTheme);
       if (hostInfo.features && hostInfo.features.window) enterWindowMode();
       else if (hostInfo.features && hostInfo.features.compact) enterCompactMode(true);
+      if (historyMsg) renderHistory(); // features.planFiles
       renderChrome();
       break;
     case 'hostTheme':
@@ -1739,6 +1831,7 @@ host.listen((m) => {
       if (ghost) ghost.observe(state);
       renderSession();
       if (historyMsg) renderHistory(); // Again is off during a session
+      if (mistakesMsg) renderMistakes(); // and so is Practice
       break;
     }
     case 'lineExplanation':
@@ -1758,6 +1851,13 @@ host.listen((m) => {
     case 'agents':
       agents = m;
       renderAgents();
+      break;
+    case 'mistakes':
+      mistakesMsg = m;
+      renderMistakes();
+      break;
+    case 'copied':
+      showCopied(m.ok !== false);
       break;
     case 'history':
       historyMsg = m;

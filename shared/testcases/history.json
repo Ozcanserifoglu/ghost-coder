@@ -14,6 +14,14 @@
         ]
       }
     },
+    {
+      "name": "a run step has no file",
+      "text": "{\"version\":1,\"plans\":[{\"id\":\"r\",\"steps\":[{\"kind\":\"run\",\"file\":null,\"title\":\"Test\",\"code\":\"npm test\"},{\"kind\":\"type\",\"file\":null,\"code\":\"x\"}]}]}",
+      "expect": { "version": 1, "plans": [
+        { "id": "r", "at": 0, "root": "", "task": "", "summary": "", "agent": "api", "outcome": "stopped", "done": 0, "runs": 0,
+          "steps": [{ "kind": "run", "file": "", "title": "Test", "explanation": "", "anchor": "", "code": "npm test" }] }
+      ] }
+    },
     { "name": "not JSON: an empty history", "text": "{oops", "expect": { "version": 1, "plans": [] } }
   ],
   "add": [

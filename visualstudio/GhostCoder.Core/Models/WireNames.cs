@@ -11,6 +11,7 @@ namespace GhostCoder.Core.Models
             StepKind.DeleteCode => "delete_code",
             StepKind.CreateFile => "create_file",
             StepKind.DeleteFile => "delete_file",
+            StepKind.Run => "run",
             _ => "type"
         };
 
@@ -20,6 +21,7 @@ namespace GhostCoder.Core.Models
             "delete_code" => StepKind.DeleteCode,
             "create_file" => StepKind.CreateFile,
             "delete_file" => StepKind.DeleteFile,
+            "run" => StepKind.Run,
             _ => StepKind.Type
         };
 

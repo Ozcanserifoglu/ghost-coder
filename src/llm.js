@@ -153,7 +153,13 @@ async function listModels({ apiKey, signal }) {
   return models;
 }
 
-const KINDS = ['type', 'delete_code', 'create_file', 'delete_file'];
+const KINDS = ['type', 'delete_code', 'create_file', 'delete_file', 'run'];
+
+/**
+ * Whether a "run" step's command may be shown to the user for copying: one line, and nothing in it that a terminal
+ * would act on by itself or that shows differently from what it is (control and text direction characters).
+ */
+const isRunnable = (command) => command.length <= 500 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/.test(command);
 
 function parsePlan(raw) {
   const first = raw.indexOf('{');
@@ -172,7 +178,7 @@ function normalizePlan(input) {
       const kind = KINDS.includes(s.kind) ? s.kind : 'type';
       const step = {
         kind,
-        file: str(s.file),
+        file: kind === 'run' ? null : str(s.file),
         title: String(s.title || `Step ${i + 1}`),
         explanation: String(s.explanation || ''),
         anchor: kind === 'type' ? str(s.anchor) && s.anchor : null,
@@ -180,10 +186,11 @@ function normalizePlan(input) {
           ? s.code.replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/\s+$/, '')
           : '',
       };
+      if (kind === 'run') step.code = step.code.trim();
       return step;
     })
     .filter((s) => {
-      if (s.kind === 'type' || s.kind === 'delete_code') return !!s.code.trim();
+      if (s.kind === 'type' || s.kind === 'delete_code' || s.kind === 'run') return !!s.code.trim();
       return !!s.file;
     });
   if (plan.steps.length === 0) throw new Error('The plan has no valid steps.');
@@ -191,4 +198,4 @@ function normalizePlan(input) {
   return plan;
 }
 
-module.exports = { SYSTEM_PROMPT, EXPLAIN_PROMPT, planRules, renderPrompt, buildUserMessage, buildRetryMessage, isSecretFile, callClaude, parsePlan, normalizePlan, EFFORTS, parseModels, listModels };
+module.exports = { SYSTEM_PROMPT, EXPLAIN_PROMPT, planRules, renderPrompt, buildUserMessage, buildRetryMessage, isSecretFile, callClaude, parsePlan, normalizePlan, isRunnable, EFFORTS, parseModels, listModels };

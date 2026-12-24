@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using GhostCoder.Core.Matcher;
 using GhostCoder.Core.Models;
+using GhostCoder.Core.Planning;
 using GhostCoder.Core.Security;
 using GhostCoder.Core.Stats;
+using Newtonsoft.Json.Linq;
 
 namespace GhostCoder.Core.Session
 {
@@ -64,6 +67,9 @@ namespace GhostCoder.Core.Session
         private int? _lastErrorAt; // buffer offset of the mistake already counted (a mistake counts once, not per key)
         private int _savedNewlines; // correctly typed newlines already saved for the current type step
         private StepCredit? _skipCredit; // what was typed in the current step before it was skipped
+        private readonly Dictionary<(int Step, int Line), MistypedLine> _struggles = new Dictionary<(int, int), MistypedLine>();
+        private readonly HashSet<int> _byHand = new HashSet<int>(); // type steps finished without Skip or Tab
+        private JObject? _statusBeforePractice; // what an agent is told meanwhile: a practice is not its plan
 
         public Plan Plan { get; private set; }
         public string? ProjectRoot { get; private set; }
@@ -82,8 +88,14 @@ namespace GhostCoder.Core.Session
         /// <summary>Metrics of the run that just finished, or null if not finished.</summary>
         public RunMetrics? LastRunResult { get; private set; }
         /// <summary>True when a stopped session has unfinished steps and can be resumed right from CurrentStepIndex.</summary>
-        public bool CanResume => State == SessionState.StoppedByUser && Plan != null && CurrentStepIndex >= 0 && CurrentStepIndex < Plan.Steps.Count;
+        public bool CanResume => State == SessionState.StoppedByUser && !Practice && Plan != null && CurrentStepIndex >= 0 && CurrentStepIndex < Plan.Steps.Count;
         public SessionState State { get; private set; } = SessionState.Idle;
+        /// <summary>The user's own mistyped lines (MistakeStore): not a plan to resume, list or tell an agent about.</summary>
+        public bool Practice { get; private set; }
+        /// <summary>Tell agents which lines of their plan were mistyped (the user's setting).</summary>
+        public bool ShareMistakes { get; set; } = true;
+        /// <summary>The lines mistyped since the session started.</summary>
+        public IReadOnlyList<MistypedLine> Struggles => _struggles.Values.ToList();
         public SessionStats Stats { get; } = new SessionStats();
         public GhostMode GhostMode { get; set; } = GhostMode.Line;
         public TabAcceptMode TabAcceptMode { get; set; } = TabAcceptMode.Line;
@@ -113,11 +125,19 @@ namespace GhostCoder.Core.Session
         /// <param name="originCursorOffset">Caret offset in <paramref name="originFilePath"/>; the first anchorless
         /// "type" step in that file starts there instead of at the end of the file.</param>
         /// <param name="agent">Who made the plan (stats and panel): "api" (Ctrl+Alt+G), the agent's name from the bridge,
-        /// or "mcp" (an agent that did not name itself).</param>
+        /// "mcp" (an agent that did not name itself), "file" (a shared plan file) or "practice".</param>
         public async Task StartAsync(Plan plan, string? projectRoot, string? originFilePath = null, int? originCursorOffset = null, string agent = "api",
-            string? historyId = null, int priorRuns = 0, bool recall = false, RunMetrics? prevResult = null, int startStepIdx = 0)
+            string? historyId = null, int priorRuns = 0, bool recall = false, RunMetrics? prevResult = null, int startStepIdx = 0, bool practice = false)
         {
-            if (State == SessionState.InProgress) EndStats("stopped"); // replaced by a new plan
+            if (State == SessionState.InProgress) // replaced by a new plan
+            {
+                EndStats("stopped");
+                State = SessionState.StoppedByUser;
+            }
+            if (practice && !Practice) _statusBeforePractice = EndedStatus();
+            Practice = practice;
+            _struggles.Clear();
+            _byHand.Clear();
             Plan = plan ?? throw new ArgumentNullException(nameof(plan));
             ProjectRoot = projectRoot;
             OriginFilePath = originFilePath;
@@ -154,6 +174,7 @@ namespace GhostCoder.Core.Session
             State = SessionState.InProgress;
             Stats.StartedAt = DateTime.UtcNow;
             _tracker = new StatsTracker(Agent, Clock());
+            _struggles.Clear(); // the ones before the stop are already saved
             await BeginStepAsync(CurrentStepIndex);
         }
 
@@ -182,6 +203,7 @@ namespace GhostCoder.Core.Session
                 }
             }
             _insertedByStep.Remove(targetIdx);
+            _byHand.Remove(targetIdx);
 
             if (_stepSnapshots.TryGetValue(targetIdx, out var snap))
             {
@@ -290,7 +312,21 @@ namespace GhostCoder.Core.Session
                 await _host.ShowMessageAsync($"Ghost Coder: skipped without deleting {Path.GetFileName(cur.FilePath)}. You can delete it manually later.", "info");
                 await CompleteStepAsync();
             }
+            else if (cur.Kind == StepKind.Run)
+            {
+                // Safety: a command is never run on the user's behalf.
+                await _host.ShowMessageAsync($"Ghost Coder: skipped without running \"{step.Code}\".", "info");
+                await CompleteStepAsync();
+            }
         }
+
+        /// <summary>"Done, I ran it": the user's word is all there is about a command step.</summary>
+        public Task CommandDoneAsync() =>
+            State == SessionState.InProgress && CurrentStepState?.Kind == StepKind.Run ? CompleteStepAsync() : Task.CompletedTask;
+
+        /// <summary>How each line of a practice went (MistakeStore.Settle).</summary>
+        public IReadOnlyList<PracticeResult> PracticeResults() =>
+            Plan.Steps.Select((s, i) => new PracticeResult(s.File ?? string.Empty, s.Code, _struggles.Values.Where(l => l.Line == s.Code).Sum(l => l.Count), _byHand.Contains(i))).ToList();
 
         /// <summary>
         /// Computes the replacement span and text to accept the current ghost suggestion (e.g. when pressing Tab).
@@ -466,6 +502,15 @@ namespace GhostCoder.Core.Session
             _lastErrorAt = null;
             _skipCredit = null;
             _savedNewlines = 0;
+
+            if (step.Kind == StepKind.Run)
+            {
+                CurrentStepState = new ActiveStepState { Kind = StepKind.Run };
+                await _host.ShowMessageAsync($"▶ Run this in the terminal: {step.Code}", "info");
+                _host.RefreshDecorations();
+                SessionChanged?.Invoke();
+                return;
+            }
 
             string targetPath = ResolveFilePath(step.File);
             if (string.IsNullOrEmpty(targetPath))
@@ -812,6 +857,7 @@ namespace GhostCoder.Core.Session
                 {
                     Stats.Errors++;
                     _tracker?.Mistake();
+                    NoteMistake(step, LineExplainer.CurrentLine(step.Code, cur.MatchResult.TargetIndex));
                     _lastErrorAt = at;
                 }
             }
@@ -821,9 +867,18 @@ namespace GhostCoder.Core.Session
             }
         }
 
+        /// <summary>Remembers which line of the plan was mistyped (for practising, and the agent's status).</summary>
+        private void NoteMistake(PlanStep step, CodeLine line)
+        {
+            var key = (CurrentStepIndex, line.Number);
+            if (_struggles.TryGetValue(key, out var known)) known.Count++;
+            else _struggles[key] = new MistypedLine(step.File ?? Path.GetFileName(CurrentStepState!.FilePath), line.Text, 1);
+        }
+
         private async Task CompleteStepAsync()
         {
             var cur = CurrentStepState;
+            if (cur != null && cur.Kind == StepKind.Type && cur.AcceptedChars == 0 && CurrentStep?.Skipped == false) _byHand.Add(CurrentStepIndex);
             if (cur != null && (cur.Kind == StepKind.Type || cur.Kind == StepKind.DeleteCode))
                 await _host.SaveDocumentAsync(cur.FilePath);
             var done = CurrentStep;
@@ -884,8 +939,15 @@ namespace GhostCoder.Core.Session
         private static string ToNewline(string code, string nl) =>
             nl == "\n" ? code : code.Replace("\r\n", "\n").Replace("\n", nl);
 
+        /// <summary>For ghost_coder_status. During a practice and after it: how the last plan went.</summary>
         public object GetStatus()
         {
+            if (Practice)
+            {
+                var before = (JObject)(_statusBeforePractice ?? new JObject { ["state"] = "idle" }).DeepClone();
+                if (!ShareMistakes) before.Remove("struggledLines");
+                return before;
+            }
             if (State == SessionState.InProgress && CurrentStep != null)
             {
                 return new
@@ -904,13 +966,27 @@ namespace GhostCoder.Core.Session
                 };
             }
 
-            return new
+            var ended = EndedStatus();
+            if (!ShareMistakes) ended.Remove("struggledLines");
+            return ended;
+        }
+
+        private JObject EndedStatus()
+        {
+            var status = new JObject
             {
-                state = State.ToWire(),
-                totalSteps = Plan.Steps.Count,
-                errors = Stats.Errors,
-                skipped = Stats.Skipped
+                ["state"] = State.ToWire(),
+                ["totalSteps"] = Plan.Steps.Count,
+                ["errors"] = Stats.Errors,
+                ["skipped"] = Stats.Skipped
             };
+            // Only to the agent whose plan it was: not the lines of the user's own plans.
+            if (Agent != "api" && Agent != "file")
+            {
+                var lines = MistakeStore.Struggled(_struggles.Values);
+                if (lines.Count > 0) status["struggledLines"] = lines;
+            }
+            return status;
         }
 
         private string ResolveFilePath(string? file)

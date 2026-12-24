@@ -45,14 +45,16 @@ namespace GhostCoder.Core.Planning
                 var step = new PlanStep
                 {
                     Kind = kind,
-                    File = TrimmedOrNull(obj["file"]),
+                    File = kind == StepKind.Run ? null : TrimmedOrNull(obj["file"]),
                     Title = JsString(obj["title"], $"Step {idx}"),
                     Explanation = JsString(obj["explanation"], string.Empty),
                     Anchor = string.IsNullOrWhiteSpace(anchor) ? null : anchor,
                     Code = code == null ? string.Empty : CleanCode(code)
                 };
 
-                if (step.Kind == StepKind.Type || step.Kind == StepKind.DeleteCode)
+                if (kind == StepKind.Run) step.Code = step.Code.Trim();
+
+                if (step.Kind == StepKind.Type || step.Kind == StepKind.DeleteCode || step.Kind == StepKind.Run)
                 {
                     if (string.IsNullOrWhiteSpace(step.Code)) continue;
                 }

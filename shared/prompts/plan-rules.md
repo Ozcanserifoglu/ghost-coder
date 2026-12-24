@@ -1,8 +1,9 @@
-Every step has "kind", "file", "title" and "explanation", plus kind-specific fields:
+Every step has "kind", "file" (not for "run"), "title" and "explanation", plus kind-specific fields:
 - {"kind": "type",        "file": ..., "anchor": null or "existing line", "code": "code the user types"}
 - {"kind": "delete_code", "file": ..., "code": "existing code the user deletes, copied verbatim"}
 - {"kind": "create_file", "file": "path/of/new/file"}   (the user creates an EMPTY file; its content comes in following "type" steps)
 - {"kind": "delete_file", "file": "path/of/file"}
+- {"kind": "run",         "code": "npm test"}   (the user runs this command in a terminal at the project root)
 
 Fields:
 - "file": {{file}}
@@ -18,5 +19,6 @@ Rules:
   - null: if it is the first edit in that file, {{firstEdit}}; otherwise right after the previous step's code in that file (or where code was just deleted).
   - otherwise: copy one COMPLETE existing line exactly (from the file, or a line typed in an earlier step). The code is typed on a new line right after that line. Pick a unique line.
 - Use "create_file" / "delete_file" only when the task really needs it. A "type" step must never target a file that does not exist yet and was not created by an earlier "create_file" step.
+- Use "run" only for a command that builds or checks the result (tests, a build, the program itself), usually as the last step. One single-line command that ends by itself; never one that deletes or overwrites things, and never as a replacement for a create_file, delete_file or type step.
 - "code" must be syntactically correct, follow the file's existing style, use ABSOLUTE indentation (include the leading spaces the line will have in the file), and must not repeat the anchor line.
 - Do not put comments in "code" that merely restate the explanation.

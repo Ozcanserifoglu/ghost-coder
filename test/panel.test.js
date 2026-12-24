@@ -516,6 +516,48 @@ function send(env, msg) {
   click('installUpdate');
   assert.ok(env.posted.some((m) => m.type === 'installUpdate'));
   assert.ok(!el('banner').innerHTML.includes('installUpdate'), 'not twice');
+
+  // 13. A command to run: shown for copying, never as something the panel runs
+  const command = (features) => {
+    send(env, { type: 'host', name: 'vscode', mcp: null, hasApiKey: false, shareMistakes: true, features });
+    send(env, { type: 'state', phase: 'in_progress', stepIdx: 0, progress: 0,
+      steps: [{ kind: 'run', file: null, title: 'Test it', explanation: '', code: 'npm test && echo "<ok>"', done: false, skipped: false }] });
+    return el('session').innerHTML;
+  };
+  assert.ok(!command({}).includes('data-a="openTerminal"'), 'only when the host has one');
+  const run = command({ terminal: true, planFiles: true });
+  assert.ok(run.includes('npm test &amp;&amp; echo &quot;&lt;ok&gt;&quot;'), run);
+  for (const a of ['copyPath', 'openTerminal', 'check']) assert.ok(run.includes(`data-a="${a}"`), a);
+  send(env, { type: 'copied', ok: true });
+  assert.strictEqual(el('copyTip').textContent.trim(), 'Copied');
+  send(env, { type: 'copied', ok: false });
+  assert.strictEqual(el('copyTip').textContent, "Couldn't copy");
+
+  // 14. Mistyped lines: listed and escaped, practised only when nothing is running
+  send(env, { type: 'mistakes', total: 12, lines: [{ line: 'if (a < b) go();', file: 'app.js', count: 4 }] });
+  assert.ok(el('mistakeList').innerHTML.includes('if (a &lt; b) go();') && el('mistakeList').innerHTML.includes('12'), el('mistakeList').innerHTML);
+  assert.ok(/data-a="practice"[^>]* disabled/.test(el('mistakeList').innerHTML), 'not during a session');
+  send(env, { type: 'state', phase: 'idle' });
+  assert.ok(!/data-a="practice"[^>]* disabled/.test(el('mistakeList').innerHTML));
+  click('practice');
+  click('clearMistakes');
+  assert.ok(env.posted.some((m) => m.type === 'practice') && env.posted.some((m) => m.type === 'clearMistakes'));
+  send(env, { type: 'mistakes', total: 0, lines: [] });
+  assert.strictEqual(el('mistakeList').innerHTML, '');
+  assert.strictEqual(el('rowShareMistakes').hidden, false);
+  assert.strictEqual(el('chkShareMistakes').checked, true);
+  assert.strictEqual(el('rowEditorGuide').hidden, true, 'only when the host sent it');
+
+  // 15. Plan files: Share says which plan it is for, and both are only there when the host can do it
+  const plans = [{ id: 'p1', task: 'Sort "it"', at: 1, agent: 'api', outcome: 'finished', done: 1, total: 1, here: true, runs: 1 }];
+  send(env, { type: 'history', plans });
+  assert.ok(el('historyList').innerHTML.includes('aria-label="Share: Sort &quot;it&quot;"'), el('historyList').innerHTML);
+  env.document.dispatchClick({ dataset: { a: 'sharePlan', id: 'p1' }, disabled: false, closest(s) { return s === '[data-a]' ? this : null; } });
+  assert.deepStrictEqual(env.posted.filter((m) => m.type === 'sharePlan').map((m) => m.id), ['p1']);
+  click('openPlanFile');
+  assert.ok(env.posted.some((m) => m.type === 'openPlanFile'));
+  send(env, { type: 'host', name: 'vscode', mcp: null, hasApiKey: false, features: {} });
+  assert.ok(!/sharePlan|openPlanFile/.test(el('historyList').innerHTML));
 }
 
 console.log('Panel UI & protocol tests passed ✓');

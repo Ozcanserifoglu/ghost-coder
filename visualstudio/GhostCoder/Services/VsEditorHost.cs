@@ -209,6 +209,16 @@ namespace GhostCoder.Services
             }
         }
 
+        /// <summary>Makes a file of ours (the practice file) exist and be empty, also when it is still open from last time.</summary>
+        public async Task EmptyFileAsync(string filePath)
+        {
+            await _package.JoinableTaskFactory.SwitchToMainThreadAsync();
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            ITextBuffer? buffer = FindBuffer(filePath);
+            if (buffer != null) await ApplyEditAsync(buffer, 0, buffer.CurrentSnapshot.Length, string.Empty);
+            else File.WriteAllText(filePath, string.Empty);
+        }
+
         /// <summary>
         /// The text of the files open in the editor other than <paramref name="exceptPath"/>, for a plan request. A file
         /// bigger than the whole budget is skipped without reading it (LlmClient.PickOtherFiles picks the rest).

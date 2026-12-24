@@ -91,6 +91,7 @@ namespace GhostCoder.UI
             if (_package != null) _package.SettingsChanged += OnSettingsChanged;
             if (_package != null) _package.StatsChanged += PostStats;
             if (_package != null) _package.HistoryChanged += OnHistoryChanged;
+            if (_package != null) _package.MistakesChanged += PostMistakes;
             VSColorTheme.ThemeChanged += OnVsThemeChanged;
             if (_usageTimer == null)
             {
@@ -121,6 +122,7 @@ namespace GhostCoder.UI
             PostAgents();
             PostUsage(false);
             PostHistory();
+            PostMistakes();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -129,6 +131,7 @@ namespace GhostCoder.UI
             if (_package != null) _package.SettingsChanged -= OnSettingsChanged;
             if (_package != null) _package.StatsChanged -= PostStats;
             if (_package != null) _package.HistoryChanged -= OnHistoryChanged;
+            if (_package != null) _package.MistakesChanged -= PostMistakes;
             VSColorTheme.ThemeChanged -= OnVsThemeChanged;
             _usageTimer?.Stop();
         }
@@ -266,11 +269,13 @@ namespace GhostCoder.UI
                 ["openOnStartup"] = _package?.OpenOnStartup ?? true,
                 ["autoUpdate"] = _package?.AutoUpdate ?? true,
                 ["recallMode"] = _package?.RecallMode ?? false,
+                ["editorGuide"] = _package?.EditorGuide ?? true,
+                ["shareMistakes"] = _package?.ActiveSession?.ShareMistakes ?? true,
                 ["model"] = _package?.Model ?? LlmClient.DefaultModel,
                 ["effort"] = _package?.Effort ?? string.Empty,
                 ["ghostMode"] = (_package?.ActiveSession?.GhostMode ?? GhostMode.Line).ToString().ToLowerInvariant(),
                 ["tabAccept"] = (_package?.TabAcceptMode ?? TabAcceptMode.Line).ToString().ToLowerInvariant(),
-                ["features"] = new JObject { ["reveal"] = false, ["window"] = _windowMode },
+                ["features"] = new JObject { ["reveal"] = false, ["window"] = _windowMode, ["terminal"] = true, ["planFiles"] = true },
                 ["hostTheme"] = VsThemePalette.Current().PanelTheme,
                 ["version"] = ExtensionVersion.Value
             };
@@ -616,6 +621,45 @@ namespace GhostCoder.UI
             }).FileAndForget("GhostCoder/PanelHistory");
         }
 
+        /// <summary>The lines the user mistyped (PROTOCOL.md, "mistakes"); the file is shared with VS Code. Safe from any thread.</summary>
+        private void PostMistakes()
+        {
+            var package = _package;
+            if (package == null) return;
+            package.JoinableTaskFactory.RunAsync(async () =>
+            {
+                await System.Threading.Tasks.TaskScheduler.Default;
+                JObject message;
+                try
+                {
+                    message = MistakeStore.Message(MistakeStore.Load());
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    ActivityLog.TryLogWarning("GhostCoder", $"Could not read the mistyped lines: {ex.Message}");
+                    return;
+                }
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Post(message);
+            }).FileAndForget("GhostCoder/PanelMistakes");
+        }
+
+        /// <summary>Runs something the user clicked and shows the problem it returns, if any.</summary>
+        private void Try(Func<GhostCoderPackage, System.Threading.Tasks.Task<JObject?>> action)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var package = _package;
+            if (package == null) return;
+            package.JoinableTaskFactory.RunAsync(async () =>
+            {
+                JObject? problem = await action(package);
+                await package.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (problem != null) Post(problem);
+            }).FileAndForget("GhostCoder/PanelAction");
+        }
+
+        private static JObject? Problem(string? message) => message == null ? null : new JObject { ["type"] = "error", ["message"] = message };
+
         /// <summary>"Again": start a recent plan from the beginning, or tell why it can't be (with optional git reset action).</summary>
         private void Replay(string id)
         {
@@ -860,6 +904,7 @@ namespace GhostCoder.UI
                     PostAgents();
                     PostUsage(false);
                     PostHistory();
+                    PostMistakes();
                     PostAvailableUpdate();
                     break;
                 case "explainLine":
@@ -934,23 +979,48 @@ namespace GhostCoder.UI
                     break;
                 case "check":
                     var path = session?.CurrentStepState?.FilePath;
-                    if (path != null) RunInBackground(() => session!.OnFileCreatedOrDeletedAsync(path));
+                    if (session?.CurrentStep?.Kind == StepKind.Run) RunInBackground(() => session.CommandDoneAsync());
+                    else if (path != null) RunInBackground(() => session!.OnFileCreatedOrDeletedAsync(path));
                     break;
                 case "focusEditor":
                     RunInBackground(() => _package?.FocusCurrentStepFileAsync());
                     break;
                 case "copyPath":
-                    var file = session?.CurrentStep?.File ?? session?.CurrentStepState?.FilePath;
-                    if (string.IsNullOrEmpty(file)) break;
+                    var step = session?.CurrentStep;
+                    var copy = step?.Kind == StepKind.Run ? step.Code : step?.File ?? session?.CurrentStepState?.FilePath;
+                    if (string.IsNullOrEmpty(copy)) break;
+                    bool copied = true;
                     try
                     {
-                        Clipboard.SetText(file);
+                        Clipboard.SetText(copy);
                     }
                     catch (System.Runtime.InteropServices.ExternalException)
                     {
                         // Another program holds the clipboard open; the user can simply click again.
-                        Post(new JObject { ["type"] = "error", ["message"] = "The clipboard is busy, try again." });
+                        copied = false;
                     }
+                    Post(new JObject { ["type"] = "copied", ["ok"] = copied });
+                    break;
+                case "openTerminal":
+                    if (_package?.OpenTerminal() == false) Post(Problem("Couldn't open the terminal. Use any terminal in the project folder.")!);
+                    break;
+                case "practice":
+                    Try(async p => Problem(await p.PracticeAsync()));
+                    break;
+                case "clearMistakes":
+                    Try(async p => Problem(await p.ClearMistakesAsync()));
+                    break;
+                case "sharePlan":
+                    if (message["id"]?.Type == JTokenType.String) Try(async p => Problem(await p.SharePlanAsync((string)message["id"]!)));
+                    break;
+                case "openPlanFile":
+                    Try(p => p.OpenPlanFileAsync());
+                    break;
+                case "setEditorGuide":
+                    if (message["value"]?.Type == JTokenType.Boolean) _package?.SetEditorGuide((bool)message["value"]!);
+                    break;
+                case "setShareMistakes":
+                    if (message["value"]?.Type == JTokenType.Boolean) _package?.SetShareMistakes((bool)message["value"]!);
                     break;
                 case "saveApiKey":
                     _package?.SaveApiKey(message["key"]?.ToString() ?? string.Empty);

@@ -1,0 +1,46 @@
+{
+  "_comment": "Plans shared as a file (*.ghostplan.json). Both editors run these (test/shared.test.js, SharedCaseTests.cs).",
+  "export": [
+    { "name": "relative files, no project path, no empty fields",
+      "entry": { "id": "a", "at": 5, "root": "C:\\Users\\me\\proj", "task": "t", "summary": "s", "agent": "Claude Code", "outcome": "finished", "done": 3, "runs": 1, "steps": [
+        { "kind": "create_file", "file": "src\\a.js", "title": "New", "explanation": "", "anchor": "", "code": "" },
+        { "kind": "type", "file": "c:/users/ME/proj/src/a.js", "title": "Call", "explanation": "Why", "anchor": "x();", "code": "run();" },
+        { "kind": "run", "file": "", "title": "Test", "explanation": "", "anchor": "", "code": "npm test" } ] },
+      "expect": { "ghostCoderPlan": 1, "task": "t", "summary": "s", "steps": [
+        { "kind": "create_file", "file": "src/a.js", "title": "New" },
+        { "kind": "type", "file": "src/a.js", "title": "Call", "explanation": "Why", "anchor": "x();", "code": "run();" },
+        { "kind": "run", "title": "Test", "code": "npm test" } ] } },
+    { "name": "a file outside the project can't be shared",
+      "entry": { "root": "/home/me/proj", "task": "", "summary": "", "steps": [{ "kind": "delete_file", "file": "/home/me/project2/a.js", "title": "x", "explanation": "", "anchor": "", "code": "" }] },
+      "error": "Step 1 uses a file outside the project, so this plan can't be shared." }
+  ],
+  "parse": [
+    { "name": "a plan file", "text": "{\"ghostCoderPlan\":1,\"task\":\"t\",\"summary\":\"s\",\"steps\":[{\"kind\":\"type\",\"file\":\"src/a.js\",\"title\":\"Call\",\"code\":\"run();\"},{\"kind\":\"run\",\"title\":\"Test\",\"code\":\" npm test \"}]}",
+      "expect": { "task": "t", "summary": "s", "steps": [
+        { "kind": "type", "file": "src/a.js", "title": "Call", "explanation": "", "anchor": null, "code": "run();" },
+        { "kind": "run", "file": null, "title": "Test", "explanation": "", "anchor": null, "code": "npm test" } ] } },
+    { "name": "not JSON", "text": "hello", "error": "This is not a Ghost Coder plan file." },
+    { "name": "some other JSON", "text": "{\"steps\":[]}", "error": "This is not a Ghost Coder plan file." },
+    { "name": "a list", "text": "[1]", "error": "This is not a Ghost Coder plan file." },
+    { "name": "a newer format", "text": "{\"ghostCoderPlan\":2,\"steps\":[]}", "error": "This plan file was made by a newer version of Ghost Coder." },
+    { "name": "no steps", "text": "{\"ghostCoderPlan\":1,\"steps\":[]}", "error": "The plan has no steps." },
+    { "name": "an absolute path", "text": "{\"ghostCoderPlan\":1,\"steps\":[{\"kind\":\"create_file\",\"file\":\"C:\\\\Windows\\\\x.js\",\"title\":\"x\"}]}", "error": "Step 1 has a file outside the project: C:\\Windows\\x.js" },
+    { "name": "a path with a way out", "text": "{\"ghostCoderPlan\":1,\"steps\":[{\"kind\":\"create_file\",\"file\":\"src/../../x.js\",\"title\":\"x\"}]}", "error": "Step 1 has a file outside the project: src/../../x.js" },
+    { "name": "a step without a file", "text": "{\"ghostCoderPlan\":1,\"steps\":[{\"kind\":\"type\",\"title\":\"x\",\"code\":\"a();\"}]}", "error": "Step 1 has no file." }
+  ],
+  "fileName": [
+    { "task": "Sort the scores!", "summary": "", "expect": "sort-the-scores.ghostplan.json" },
+    { "task": "", "summary": "I\u015f\u0131klar\u0131 a\u00e7", "expect": "isiklari-ac.ghostplan.json" },
+    { "task": "..\\..\\evil", "summary": "", "expect": "evil.ghostplan.json" },
+    { "task": "", "summary": "\u4f60\u597d", "expect": "plan.ghostplan.json" },
+    { "task": "a very long task that goes on and on and on for ever", "summary": "", "expect": "a-very-long-task-that-goes-on-and-on-and.ghostplan.json" }
+  ],
+  "describe": [
+    { "name": "files and commands", "steps": [{ "kind": "type", "file": "src/a.js", "code": "a();" }, { "kind": "type", "file": "src/a.js", "code": "b();" }, { "kind": "run", "code": "npm test" }],
+      "expect": "3 steps\n\nFiles:\nsrc/a.js\n\nIt asks you to run these commands. Check them first:\nnpm test" },
+    { "name": "one step", "steps": [{ "kind": "delete_file", "file": "a.js" }], "expect": "1 step\n\nFiles:\na.js" }
+  ],
+  "secretFiles": [
+    { "steps": [{ "kind": "type", "file": "src/.env", "code": "T=1" }, { "kind": "type", "file": "src/.env", "code": "U=1" }, { "kind": "delete_file", "file": "server.key", "code": "" }, { "kind": "type", "file": "a.js", "code": "x" }, { "kind": "run", "file": null, "code": "x" }], "expect": ["src/.env"] }
+  ]
+}

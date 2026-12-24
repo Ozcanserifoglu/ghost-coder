@@ -78,6 +78,18 @@
       ] },
       "errors": [ "Step 2 (delete_code src/old.js): file does not exist. Add a create_file step before it." ] },
 
+    { "name": "run: one single-line command, no file needed",
+      "files": {},
+      "plan": { "summary": "s", "steps": [
+        { "kind": "run", "title": "ok", "code": "npm test -- --watch=false" },
+        { "kind": "run", "title": "two lines", "code": "npm test\nrm -rf ." },
+        { "kind": "run", "title": "looks different from what it is", "code": "npm \u202etset" }
+      ] },
+      "errors": [
+        "Step 2 (run): \"code\" must be one single-line command (at most 500 characters, no control characters).",
+        "Step 3 (run): \"code\" must be one single-line command (at most 500 characters, no control characters)."
+      ] },
+
     { "name": "a step without a file needs an open file",
       "files": { "src/app.js": "a();\n" },
       "plan": { "summary": "s", "steps": [

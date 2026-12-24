@@ -1,7 +1,7 @@
 [
   {
     "name": "ghost_coder_start",
-    "description": "Ghost Coder: hand your solution to the user so they carry it out BY HAND in the editor. The user types every line themselves (shown as ghost text, mistakes are highlighted), and they also delete code and create/delete files themselves. Use this INSTEAD of editing files whenever the task needs code changes. Investigate first (read/search files), then send the full solution as ordered steps. The plan is validated against the current files; if errors come back, fix the plan and call again. After a successful call do NOT edit any files.",
+    "description": "Ghost Coder: hand your solution to the user so they carry it out BY HAND in the editor. The user types every line themselves (shown as ghost text, mistakes are highlighted), they also delete code, create/delete files and run commands themselves. Use this INSTEAD of editing files whenever the task needs code changes. Investigate first (read/search files), then send the full solution as ordered steps. The plan is validated against the current files; if errors come back, fix the plan and call again. After a successful call do NOT edit any files.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -28,12 +28,13 @@
                   "type",
                   "delete_code",
                   "create_file",
-                  "delete_file"
+                  "delete_file",
+                  "run"
                 ]
               },
               "file": {
                 "type": "string",
-                "description": "Path relative to project_root (or absolute)."
+                "description": "Path relative to project_root (or absolute). Required for every kind except run, which has none."
               },
               "title": {
                 "type": "string",
@@ -49,12 +50,11 @@
               },
               "code": {
                 "type": "string",
-                "description": "type: code the user types. delete_code: existing lines to delete, verbatim."
+                "description": "type: code the user types. delete_code: existing lines to delete, verbatim. run: one single-line command the user runs in a terminal at the project root."
               }
             },
             "required": [
               "kind",
-              "file",
               "title"
             ]
           },
@@ -70,7 +70,7 @@
   },
   {
     "name": "ghost_coder_status",
-    "description": "Ghost Coder: progress of the plan the user is typing (in_progress / finished / stopped_by_user / idle). Call it when the user says they are done, before verifying their work.",
+    "description": "Ghost Coder: progress of the plan the user is typing (in_progress / finished / stopped_by_user / idle). Call it when the user says they are done, before verifying their work. struggledLines (when the user shares them) are the lines of your plan they mistyped most: a good place for a short explanation, not something to fix.",
     "inputSchema": {
       "type": "object",
       "properties": {

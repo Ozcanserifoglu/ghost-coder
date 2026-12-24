@@ -90,6 +90,14 @@
         { "kind": "delete_code", "file": "a.js", "title": "t4", "explanation": "", "anchor": null, "code": "d();" }
       ] } },
 
+    { "name": "run: a command without a file; one without a command is dropped", "input": { "summary": "s", "steps": [
+        { "kind": "run", "file": "a.js", "anchor": "x", "title": "Test", "code": "  npm test  \n" },
+        { "kind": "run", "title": "Nothing", "code": "  " }
+      ] },
+      "expect": { "summary": "s", "steps": [
+        { "kind": "run", "file": null, "title": "Test", "explanation": "", "anchor": null, "code": "npm test" }
+      ] } },
+
     { "name": "title and explanation are kept as written", "input": { "summary": "  s  ", "steps": [
         { "kind": "type", "file": "a.js", "title": "  Add a call  ", "explanation": " Calls a. ", "code": "a();" }
       ] },

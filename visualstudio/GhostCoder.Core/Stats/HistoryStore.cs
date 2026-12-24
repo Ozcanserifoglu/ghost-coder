@@ -37,7 +37,7 @@ namespace GhostCoder.Core.Stats
         public const int Keep = 30;
         private const int Version = 1;
         private const int MaxPlanChars = 200 * 1000; // a plan bigger than this is not kept (it would bloat the file)
-        private static readonly string[] Kinds = { "type", "delete_code", "create_file", "delete_file" };
+        private static readonly string[] Kinds = { "type", "delete_code", "create_file", "delete_file", "run" };
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
         public static string DefaultPath()
@@ -94,10 +94,10 @@ namespace GhostCoder.Core.Stats
         {
             if (raw is not JObject p || Str(p["id"]).Length == 0 || p["steps"] is not JArray rawSteps) return null;
             var steps = new JArray(rawSteps.OfType<JObject>()
-                .Where(s => Kinds.Contains(Str(s["kind"])) && s["file"]?.Type == JTokenType.String)
+                .Where(s => Kinds.Contains(Str(s["kind"])) && (s["file"]?.Type == JTokenType.String || Str(s["kind"]) == "run"))
                 .Select(s => new JObject
                 {
-                    ["kind"] = Str(s["kind"]), ["file"] = Str(s["file"]), ["title"] = Str(s["title"]),
+                    ["kind"] = Str(s["kind"]), ["file"] = Str(s["kind"]) == "run" ? string.Empty : Str(s["file"]), ["title"] = Str(s["title"]),
                     ["explanation"] = Str(s["explanation"]), ["anchor"] = Str(s["anchor"]), ["code"] = Str(s["code"]),
                 }));
             if (steps.Count == 0) return null;

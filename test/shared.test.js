@@ -175,5 +175,44 @@ for (const c of st.parse) {
   assert.strictEqual(many.plans.length, H.KEEP, 'only the newest are kept');
   assert.strictEqual(many.plans[0].id, `p${H.KEEP + 4}`);
 
+  // ---------- Mistyped lines (mistakes.json) ----------
+  const K = require('../src/mistakes');
+  const mc = cases('mistakes');
+  const toLines = (list) => ({ version: 1, lines: list.map(([file, line, count, at]) => ({ file, line, count, at })) });
+  const asRows = (d) => d.lines.map((l) => [l.file, l.line, l.count, l.at]);
+  const toFound = (list) => list.map(([file, line, count]) => ({ file, line, count }));
+  for (const c of mc.parse) assert.deepStrictEqual(asRows(K.parseMistakes(c.text)), c.expect, c.name);
+  for (const c of mc.add) assert.deepStrictEqual(asRows(K.addMistakes(toLines(c.lines), toFound(c.found), c.at)), c.expect, c.name);
+  for (const c of mc.practice) {
+    const plan = K.practicePlan(toLines(c.lines));
+    const want = c.expect && c.expect.map(([title, code, n]) => ({
+      kind: 'type', file: c.file, title, explanation: `Mistakes so far: ${n}. Type it without one and it leaves the list.`, anchor: null, code,
+    }));
+    assert.deepStrictEqual(plan && plan.steps, want, c.name);
+  }
+  for (const c of mc.settle) {
+    const results = c.results.map(([file, line, mistakes, byHand]) => ({ file, line, mistakes, byHand }));
+    assert.deepStrictEqual(asRows(K.settlePractice(toLines(c.lines), results, c.at)), c.expect, c.name);
+  }
+  for (const c of mc.message) assert.deepStrictEqual(K.mistakesMessage(toLines(c.lines)), c.expect, c.name);
+  for (const c of mc.struggled) assert.deepStrictEqual(K.struggledLines(toFound(c.found)), c.expect, c.name);
+  const lots = Array.from({ length: K.KEEP + 5 }, (_, i) => ({ file: 'a.js', line: `line${i}`, count: 1 }));
+  assert.strictEqual(K.addMistakes(toLines([]), lots, 1).lines.length, K.KEEP, 'only the newest are kept');
+
+  // ---------- Plans as files ----------
+  const F = require('../src/planfile');
+  const fc = cases('planfile');
+  for (const c of fc.export) {
+    if (c.error) assert.throws(() => F.exportPlan(c.entry), { message: c.error }, c.name);
+    else assert.deepStrictEqual(F.exportPlan(c.entry), c.expect, c.name);
+  }
+  for (const c of fc.parse) {
+    if (c.error) assert.throws(() => F.parsePlanFile(c.text), { message: c.error }, c.name);
+    else assert.deepStrictEqual(F.parsePlanFile(c.text), c.expect, c.name);
+  }
+  for (const c of fc.fileName) assert.strictEqual(F.planFileName(c), c.expect);
+  for (const c of fc.describe) assert.strictEqual(F.describePlan(c), c.expect, c.name);
+  for (const c of fc.secretFiles) assert.deepStrictEqual(F.secretFilesOf(c.steps), c.expect);
+
   console.log('Shared test cases passed ✓');
 })().catch((err) => { console.error(err); process.exit(1); });

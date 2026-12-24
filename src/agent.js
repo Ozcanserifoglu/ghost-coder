@@ -13,7 +13,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { startMcpServer } = require('./mcp');
-const { planRules, normalizePlan } = require('./llm');
+const { planRules, normalizePlan, isRunnable } = require('./llm');
 const { findLoose, stripWs } = require('./matcher');
 
 // New name so Cursor doesn't reuse a stuck 'needs authentication' state from the old 'ghost-coder' entry.
@@ -97,6 +97,10 @@ async function validatePlan(plan, root, originUri, { addMissing = false } = {}) 
   for (let i = 0; i < plan.steps.length; i++) {
     const s = plan.steps[i];
     const label = `Step ${i + 1} (${s.kind}${s.file ? ` ${s.file}` : ''})`;
+    if (s.kind === 'run') {
+      if (!isRunnable(s.code)) errors.push(`${label}: "code" must be one single-line command (at most 500 characters, no control characters).`);
+      continue;
+    }
     let uri = null;
     if (!s.file) uri = originUri;
     else uri = api.resolveIn(root, s.file);
@@ -181,7 +185,7 @@ async function onStart(args, call) {
     };
   }
 
-  const firstFile = plan.steps[0].file;
+  const firstFile = (plan.steps.find((s) => s.file) || {}).file;
   api.startSession({
     plan,
     prompt: args.task || plan.summary || 'Cursor Agent plan',
