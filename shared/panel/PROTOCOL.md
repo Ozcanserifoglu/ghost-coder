@@ -21,6 +21,8 @@ untrusted text from a model or an agent: the panel always escapes it and never i
   "tabAccept": "line",              // what Tab completes: "line" | "word" | "off"
   "openOnStartup": true,            // optional: the panel opens when the editor starts
   "autoUpdate": true,               // optional: look for new versions by itself (see `update`)
+  "editorGuide": true,              // optional: the guide in the editor (step title, Why?, Skip, Hint) is on
+  "shareMistakes": true,            // optional: ghost_coder_status names the lines the user mistyped
   "alwaysOnTop": false,             // optional: the panel's window stays above other apps (features.window hosts)
   "features": { "reveal": true },   // optional actions this host supports
   "version": "0.7.0"                // optional: the extension's version, shown on the settings page
@@ -31,9 +33,11 @@ panel draws its own card, a close button, lets the header drag the window and re
 (`resizeWindow` / `dragWindow` / `closeWindow` below). Hosts without it never receive those messages.
 `features.compact: true` — the same compact, widget-like look in a docked view (the VS Code family's side bar), without
 the window behaviour. `features.window` implies it.
-`openOnStartup` / `alwaysOnTop` / `recallMode` / `autoUpdate` — sent only by hosts that have the option; the panel shows a switch
+`features.planFiles: true` — the host can save a recent plan as a file and open one (`sharePlan` / `openPlanFile`).
+`features.terminal: true` — the host can bring its terminal to the front (`openTerminal`).
+`openOnStartup` / `alwaysOnTop` / `recallMode` / `autoUpdate` / `editorGuide` / `shareMistakes` — sent only by hosts that have the option; the panel shows a switch
 (settings → Editor) for each one it receives and answers with `setOpenOnStartup` / `setAlwaysOnTop` /
-`setRecallMode` / `setAutoUpdate`. `recallMode` (off by default): a recent plan started again gets fewer hints with every run.
+`setRecallMode` / `setAutoUpdate` / `setEditorGuide` / `setShareMistakes`. `recallMode` (off by default): a recent plan started again gets fewer hints with every run.
 
 `model` / `effort` — sent only by hosts that call the API themselves (Generate plan with the user's API key): the model
 it asks and the effort level for it (`low`, `medium`, `high`, `xhigh`, `max`; empty: the model's own default). The panel
@@ -76,7 +80,8 @@ GitHub lists for the release asset. For `available` with `canInstall` the panel 
   "prompt": "add a divide method",  // the user's task, may be empty (agent plans)
   "summary": "…",                   // the plan's summary
   "agent": "Claude Code",           // who made the plan: "api" (in the editor), the agent's clientInfo title/name
-                                    // passed on by the bridge, or "mcp" (an agent that did not name itself)
+                                    // passed on by the bridge, "mcp" (an agent that did not name itself),
+                                    // "file" (a shared plan file) or "practice" (the user's own mistyped lines)
   "stepIdx": 3,                     // index of the current step
   "ghostMode": "line",              // "line" | "word" | "off"
   "recall": 0,                      // recall mode: the run number of a plan started again (2, 3, …), else 0; the
@@ -94,7 +99,8 @@ GitHub lists for the release asset. For `available` with `canInstall` the panel 
   "result": { "secs": 412, "errors": 3, "skipped": 1, "wpm": 54, "prev": { "secs": 430, "errors": 6, "wpm": 44 } }   // only when phase is "finished"; prev is present when replaying a plan from history
 }
 ```
-`kind` is one of `type`, `delete_code`, `create_file`, `delete_file`.
+`kind` is one of `type`, `delete_code`, `create_file`, `delete_file`, `run`. A `run` step has no `file`; its `code` is
+one single-line command. Neither the panel nor a host ever runs it: the user does, in a terminal of their own.
 
 ### `lineExplanation` — the answer to `explainLine`
 ```json
@@ -243,6 +249,18 @@ rules in `shared/testcases/history.json`).
 }
 ```
 
+### `mistakes` — the lines the user mistyped: after `ready`, when the panel becomes visible again and when the list changes
+From `~/.ghost-coder/mistakes.json` (shared by both editors, the newest 200; rules in `shared/testcases/mistakes.json`).
+`total` counts all of them, `lines` are the worst three. The panel shows nothing while there are none.
+```json
+{ "type": "mistakes", "total": 12, "lines": [ { "line": "return a - b;", "file": "app.js", "count": 4 } ] }
+```
+
+### `copied` — the answer to `copyPath`
+```json
+{ "type": "copied", "ok": true }
+```
+
 ### `error` — a problem the user should see (e.g. the plan could not be generated or replayed)
 ```json
 {
@@ -274,12 +292,19 @@ rules in `shared/testcases/history.json`).
 | `mode` | | Cycle the hint mode (line → word → off). |
 | `setGhostMode` | `mode` | Pick the hint mode (`line` / `word` / `off`): for the running session and as the default for the next ones. |
 | `setTabAccept` | `mode` | What Tab completes: `line` / `word` / `off`. |
-| `check` | | The user says the current file step is done: check the file system now. |
+| `check` | | The user says the current file step is done: check the file system now. For a `run` step their word is enough. |
 | `focusEditor` | | Bring the current step's file to the front. |
-| `copyPath` | | Copy the current step's file path. |
+| `copyPath` | | Copy the current step's file path, or a `run` step's command. Answered with `copied`. |
+| `openTerminal` | | Bring the editor's terminal to the front, without typing anything into it (only if `features.terminal`). |
+| `practice` | | Start a session with the user's worst mistyped lines, in an empty file under `~/.ghost-coder/practice`. It is no recent plan and agents are not told about it. |
+| `clearMistakes` | | After confirmation in a modal dialog, forget every mistyped line. |
+| `sharePlan` | `id` | Save that recent plan as a `*.ghostplan.json` file where the user picks (only if `features.planFiles`). Ask first when it has code for a file that usually holds passwords. |
+| `openPlanFile` | | Let the user pick a plan file, check it like an agent's plan, show its files and commands in a modal dialog and start it (only if `features.planFiles`). |
 | `reveal` | | Show the current step's file in the file tree (only if `features.reveal`). |
 | `saveApiKey` | `key` | Store the API key (empty string removes it). |
 | `setDisableConflicting` | `value` | Turn the conflicting-features switch on or off. |
+| `setEditorGuide` | `value` | Turn the guide in the editor on or off (only if the host sent `editorGuide`). |
+| `setShareMistakes` | `value` | Tell agents which lines of their plan were mistyped, or not (only if the host sent `shareMistakes`). |
 | `setSaveAfterEveryLine` | `value` | Save after every correctly typed line on or off. |
 | `setRecallMode` | `value` | Recall mode on or off (only if the host sent `recallMode`). |
 | `listModels` | | Ask for the models of the API key (only if the host sent `model`); answered with `models`. |

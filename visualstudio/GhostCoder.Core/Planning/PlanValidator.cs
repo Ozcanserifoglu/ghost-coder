@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using GhostCoder.Core.Matcher;
 using GhostCoder.Core.Models;
@@ -11,6 +12,15 @@ namespace GhostCoder.Core.Planning
 {
     public static class PlanValidator
     {
+        private static readonly Regex NotForATerminal = new Regex(
+            @"[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// Whether a "run" step's command may be shown to the user for copying: one line, and nothing in it that a
+        /// terminal would act on by itself or that shows differently from what it is (control and text direction characters).
+        /// </summary>
+        public static bool IsRunnable(string command) => command.Length <= 500 && !NotForATerminal.IsMatch(command);
+
         public static bool HasAnchor(string text, string anchor)
         {
             string want = CodeMatcher.StripWs(anchor);
@@ -60,6 +70,12 @@ namespace GhostCoder.Core.Planning
             {
                 var step = plan.Steps[i];
                 string stepLabel = $"Step {i + 1} ({step.Kind.ToWire()}{(string.IsNullOrEmpty(step.File) ? "" : $" {step.File}")})";
+
+                if (step.Kind == StepKind.Run)
+                {
+                    if (!IsRunnable(step.Code)) errors.Add($"{stepLabel}: \"code\" must be one single-line command (at most 500 characters, no control characters).");
+                    continue;
+                }
 
                 string? targetFullPath = null;
 

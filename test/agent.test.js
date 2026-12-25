@@ -126,12 +126,18 @@ const call = (name, args) => rpc('tools/call', { name, arguments: args });
   await sleep(600);
   const ed = M.getActive();
   let off = app.offsetAt(ed.selection.active);
+  applyEdit(app, off, off, 'cx'); // a mistake: the agent hears which line it was in
+  applyEdit(app, off, off + 2, '');
   for (const ch of 'console.log([...items].sort((a, b) => a - b));') { applyEdit(app, off, off, ch); off++; }
   await sleep(600);
   assert.strictEqual(app.text, 'const items = [3, 1, 2];\nconsole.log([...items].sort((a, b) => a - b));');
 
   st = JSON.parse((await call('ghost_coder_status', {})).content[0].text);
   assert.strictEqual(st.state, 'finished', JSON.stringify(st));
+  assert.deepStrictEqual(st.struggledLines, [{ file: 'src/app.js', line: 'console.log([...items].sort((a, b) => a - b));', mistakes: 1 }]);
+  M.config.shareMistakes = false;
+  assert.strictEqual(JSON.parse((await call('ghost_coder_status', {})).content[0].text).struggledLines, undefined, 'not when the user keeps them private');
+  M.config.shareMistakes = true;
   assert.ok(messages.some((m) => /all steps done/.test(m)));
   assert.deepStrictEqual(M.globalSettings['cursor.cpp.disabledLanguages'], ['go'], "the user's list should be restored exactly");
   assert.strictEqual(M.globalSettings['editor.quickSuggestions'], undefined);

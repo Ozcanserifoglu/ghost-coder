@@ -102,7 +102,7 @@ function startBridge(entry) {
   view.receive({ type: 'ready' });
   await sleep(50);
   const host = view.posted.find((m) => m.type === 'host');
-  assert.deepStrictEqual(host.features, { reveal: true, compact: true }, 'the compact (widget) look');
+  assert.deepStrictEqual(host.features, { reveal: true, compact: true, terminal: true, planFiles: true }, 'the compact (widget) look');
   assert.ok(view.posted.some((m) => m.type === 'state' && m.phase === 'in_progress' && m.agent === 'Claude Code'), 'the plan and who sent it');
   assert.ok(view.posted.some((m) => m.type === 'agents'), 'Connect agents is offered here too');
   await M.commands['ghostCoder.showPanel']();

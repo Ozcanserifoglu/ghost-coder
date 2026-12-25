@@ -99,15 +99,21 @@ Click `Ghost 2/5 · 40%` in the status bar to open the panel. **Hide code** in t
 
 **Recall mode** (panel settings → Editor, off by default): start a recent plan again with **Again** and the hints fade with every run (the next word, then only mistakes), so you end up writing it from memory. It never shows more than the hint mode you picked, and the step explanation hides behind **Why this step?** during those runs.
 
+**Lines you mistyped** collects the lines you got wrong, and **Practice** gives you the worst ones again in an empty file. A line you type without a mistake leaves the list. The list holds the plan's line and its file name, never what you typed instead, and skips files that usually hold passwords. It stays on your computer in `~/.ghost-coder/mistakes.json`, and **Clear** empties it.
+
+When an agent made the plan, it can also see which of its lines you mistyped once the plan ends, so it can explain them to you. The agent may send them to its own service. Turn that off in panel settings → Editor (`ghostCoder.shareMistakes`).
+
+**Share** saves a recent plan as a `.ghostplan.json` file with its task, steps and code, but no paths from your computer. **Open a plan file** starts one you got from someone else. It is checked against your project first, and you see its files and commands before it starts.
+
 **Save after every line** (panel settings → Editor, on by default): while a session runs, Ghost Coder saves the file each time you finish a correctly typed line (and when a type or delete step completes), so disk and watchers stay in sync without relying on the editor's own auto-save.
 
 ## In the editor
 
-In VS Code, Cursor and Antigravity Ghost Coder also guides you from the editor itself (turn each part off with `ghostCoder.editorGuide` and `ghostCoder.statusBar`):
+Ghost Coder also guides you from the editor itself (turn the guide off in panel settings → Editor, and the status bar with `ghostCoder.statusBar`):
 
-- The status bar shows "Ghost 2/5 ▰▰▱▱▱ · 43%" and turns red on a mistake. Hover it for the step, its explanation and links to **Skip**, **Hint** and **Stop**. Between sessions it opens the panel.
-- A lens above the step has its title, **Why?**, **Skip** and the hint mode, right where you type. A small ghost marks the gutter, and hovering the step's code shows its explanation.
-- The button in the panel title (or **Ghost Coder: Open the panel as a floating window**) opens the panel as a tab and moves it to a window of its own, next to your editor.
+- In VS Code, Cursor and Antigravity the status bar shows "Ghost 2/5 ▰▰▱▱▱ · 43%" and turns red on a mistake. Hover it for the step, its explanation and links to **Skip**, **Hint** and **Stop**. Between sessions it opens the panel.
+- A lens above the step has its title, **Why?**, **Skip** and the hint mode, right where you type. A small ghost marks the gutter, and hovering the step's code shows its explanation. Visual Studio 2026 has the same three.
+- In VS Code, Cursor and Antigravity the button in the panel title (or **Ghost Coder: Open the panel as a floating window**) opens the panel as a tab and moves it to a window of its own, next to your editor.
 - In panel settings → Look, **Match editor** (default) follows your editor's light or dark colours in VS Code, Cursor, Antigravity and Visual Studio 2026. You can also pair it with any **Background scene** (Night sky, Cyberpunk, Daylight, Aurora, etc.) or switch to one of the eight fixed themes.
 - A wide, short view (the bottom panel) lays the panel out in two columns, and a finished plan ends with a small summary card.
 
@@ -119,10 +125,12 @@ In VS Code, Cursor and Antigravity Ghost Coder also guides you from the editor i
 | ✂️ Delete code | The code to delete, in red with strikethrough | Select it and delete it (e.g. `Ctrl+Shift+K`). Change anything outside the red area and you get a warning that clears once you undo with `Ctrl+Z` |
 | 📄 Create file | A notification + the path in the panel | Create it in the Explorer. Use "Copy path" and paste it into New File; missing folders are created too |
 | 🗑️ Delete file | A notification + the path in the panel | Delete it in the Explorer |
+| ▶ Run command | The command (tests, a build), in a notification and in the panel | Copy it, run it in a terminal, then click "Done, I ran it" |
 
 - **Changing** existing code = delete the old lines, then type the new code in the same place. As soon as the deletion is done, the cursor jumps into the gap.
 - Steps are detected automatically: creating/deleting the file, or removing all the red code, moves you to the next step. If detection misses it, there's a "Done, created / Done, deleted" button.
-- Stuck? `Ctrl+Alt+.` types, deletes code or creates files for you. **It never deletes files for you**; it only skips that step.
+- Stuck? `Ctrl+Alt+.` types, deletes code or creates files for you. **It never deletes files or runs commands for you**; it only skips that step.
+- **Ghost Coder never runs a command.** Read it first, as you would with any command from the internet. In VS Code 1.93 or newer the step ends by itself when you run the same command in the integrated terminal and it succeeds.
 - The AI also gets your project's file list and the contents of your open tabs, so it can plan changes across files.
 
 ## Brackets: outside-in typing
@@ -187,6 +195,8 @@ Releases: every push to `main` bumps the version, builds the VSIX and publishes 
 | `src/mcp.js` | Minimal MCP server with no dependencies (Streamable HTTP, JSON responses) |
 | `src/llm.js` | Plan format/rules and the direct Anthropic API call |
 | `src/explain.js` | "Explain this line" |
+| `src/mistakes.js` | The lines you mistyped, and practising them |
+| `src/planfile.js` | Plans as files |
 | `src/overrides.js` | Editor settings turned off during a session, shared by all windows |
 
 ## License

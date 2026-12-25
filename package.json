@@ -76,8 +76,18 @@
         "category": "Ghost Coder"
       },
       {
+        "command": "ghostCoder.practiceMistakes",
+        "title": "Practice the lines I mistyped",
+        "category": "Ghost Coder"
+      },
+      {
+        "command": "ghostCoder.openPlanFile",
+        "title": "Open a plan file",
+        "category": "Ghost Coder"
+      },
+      {
         "command": "ghostCoder.checkStep",
-        "title": "Check file step (created / deleted)",
+        "title": "Check step (file created / deleted, command run)",
         "category": "Ghost Coder"
       },
       {
@@ -258,6 +268,11 @@
           "default": false,
           "description": "Recall mode: when you start a recent plan again, the hints fade with every run (the next word, then only mistakes), so you practise it from memory. Never stronger than the hint mode you chose."
         },
+        "ghostCoder.shareMistakes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let the agent that made a plan see which of its lines you mistyped (in ghost_coder_status), so it can explain them. The agent may send them to its own service. The list for practising stays on your computer either way."
+        },
         "ghostCoder.statusBar": {
           "type": "boolean",
           "default": true,
@@ -292,6 +307,6 @@
     }
   },
   "scripts": {
-    "test": "node test/matcher.test.js && node test/shared.test.js && node test/stats.test.js && node test/ghost.test.js && node test/skins.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js && node test/agents.test.js && node test/external.test.js && node test/guide.test.js && node test/panel.test.js && node test/git.test.js && node test/updates.test.js && node test/overrides.test.js && node test/safety.test.js"
+    "test": "node test/matcher.test.js && node test/shared.test.js && node test/stats.test.js && node test/ghost.test.js && node test/skins.test.js && node test/mcp.test.js && node test/smoke.test.js && node test/agent.test.js && node test/bridge.test.js && node test/agents.test.js && node test/external.test.js && node test/guide.test.js && node test/panel.test.js && node test/git.test.js && node test/updates.test.js && node test/overrides.test.js && node test/safety.test.js && node test/practice.test.js"
   }
 }

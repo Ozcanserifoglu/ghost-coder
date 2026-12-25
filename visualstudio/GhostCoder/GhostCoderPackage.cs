@@ -67,6 +67,8 @@ namespace GhostCoder
         private const string ModelProperty = "ApiModel";
         private const string AgentOrderProperty = "AgentOrder";
         private const string EffortProperty = "ApiEffort";
+        private const string EditorGuideProperty = "EditorGuide";
+        private const string ShareMistakesProperty = "ShareMistakes";
 
         private static readonly string[] ExcludedDirectories = { ".git", ".vs", "bin", "obj", "node_modules", "packages", "TestResults" };
         private const int MaxProjectFiles = 400;
@@ -99,6 +101,9 @@ namespace GhostCoder
         /// <summary>Recall mode: a plan started again gets fewer hints with every run (off by default).</summary>
         public bool RecallMode { get; private set; }
 
+        /// <summary>The guide in the editor: the step above the line (Why?, Back, Skip, Hint), the ghost in the margin, the hover.</summary>
+        public bool EditorGuide { get; private set; } = true;
+
         /// <summary>Save the file after each correctly typed line during a session (on by default).</summary>
         public bool SaveAfterEveryLine { get; private set; } = true;
 
@@ -126,6 +131,8 @@ namespace GhostCoder
         public event Action? StatsChanged;
         /// <summary>A plan was added to ~/.ghost-coder/history.json (the panel lists the recent plans).</summary>
         public event Action? HistoryChanged;
+        /// <summary>~/.ghost-coder/mistakes.json changed (the lines the user mistyped).</summary>
+        public event Action? MistakesChanged;
 
         private VsEditorHost? _editorHost;
         private IVsEditorAdaptersFactoryService? _adapters;
@@ -151,6 +158,7 @@ namespace GhostCoder
             AutoUpdate = _settings.GetBoolean(SettingsCollection, AutoUpdateProperty, true);
             RecallMode = _settings.GetBoolean(SettingsCollection, RecallModeProperty, false);
             SaveAfterEveryLine = _settings.GetBoolean(SettingsCollection, SaveAfterEveryLineProperty, true);
+            EditorGuide = _settings.GetBoolean(SettingsCollection, EditorGuideProperty, true);
             AgentOrder = _settings.GetString(SettingsCollection, AgentOrderProperty, string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             string model = _settings.GetString(SettingsCollection, ModelProperty, LlmClient.DefaultModel);
             Model = IsModelId(model) ? model : LlmClient.DefaultModel;
@@ -169,6 +177,7 @@ namespace GhostCoder
                     ActiveSession.GhostMode = _chosenGhostMode = mode;
                 if (Enum.TryParse(_settings.GetString(SettingsCollection, TabAcceptModeProperty, string.Empty), true, out TabAcceptMode tabMode))
                     ActiveSession.TabAcceptMode = TabAcceptMode = tabMode;
+                ActiveSession.ShareMistakes = _settings.GetBoolean(SettingsCollection, ShareMistakesProperty, true);
                 ActiveSession.SessionChanged += OnSessionChanged;
                 ActiveSession.SessionEnded += OnSessionEnded;
             }
@@ -361,6 +370,24 @@ namespace GhostCoder
             SettingsChanged?.Invoke();
         }
 
+        public void SetEditorGuide(bool value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            EditorGuide = value;
+            _settings?.SetBoolean(SettingsCollection, EditorGuideProperty, value);
+            _editorHost?.RefreshDecorations();
+            SettingsChanged?.Invoke();
+        }
+
+        /// <summary>Whether ghost_coder_status names the lines of an agent's plan the user mistyped.</summary>
+        public void SetShareMistakes(bool value)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (ActiveSession != null) ActiveSession.ShareMistakes = value;
+            _settings?.SetBoolean(SettingsCollection, ShareMistakesProperty, value);
+            SettingsChanged?.Invoke();
+        }
+
         public void SetOpenOnStartup(bool value)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -462,13 +489,7 @@ namespace GhostCoder
                 if (send != (int)VSConstants.MessageBoxResult.IDYES) return null;
             }
 
-            if (ActiveSession.State == SessionState.InProgress)
-            {
-                int answer = VsShellUtilities.ShowMessageBox(this, "A session is already running. Stop it and start a new one?", "Ghost Coder",
-                    OLEMSGICON.OLEMSGICON_QUERY, OLEMSGBUTTON.OLEMSGBUTTON_YESNO, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_SECOND);
-                if (answer != (int)VSConstants.MessageBoxResult.IDYES) return null;
-                await ActiveSession.StopAsync("Replaced by a new task.");
-            }
+            if (!await StopRunningAsync()) return null;
 
             var caret = view.Caret.Position.BufferPosition;
             int caretOffset = caret.Position;
@@ -514,6 +535,24 @@ namespace GhostCoder
             await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
             await ActiveSession.StartAsync(plan, projectRoot, filePath, caretOffset);
             return null;
+        }
+
+        /// <summary>Asks before a new session takes the place of the running one.</summary>
+        private async Task<bool> StopRunningAsync()
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (ActiveSession?.State != SessionState.InProgress) return true;
+            if (!Ask("A session is already running. Stop it and start a new one?", OLEMSGICON.OLEMSGICON_QUERY)) return false;
+            await ActiveSession.StopAsync("Replaced by a new task.");
+            return true;
+        }
+
+        /// <summary>A yes/no question; "no" is the default.</summary>
+        private bool Ask(string question, OLEMSGICON icon)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            return VsShellUtilities.ShowMessageBox(this, question, "Ghost Coder", icon, OLEMSGBUTTON.OLEMSGBUTTON_YESNO, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_SECOND)
+                == (int)VSConstants.MessageBoxResult.IDYES;
         }
 
         /// <summary>What a plan is checked against: the open buffers, else the disk.</summary>
@@ -818,7 +857,8 @@ namespace GhostCoder
         {
             var session = ActiveSession;
             JObject? planEntry = null;
-            if (session?.Plan != null && session.Plan.Steps.Count > 0)
+            if (session != null) SaveMistakes(session);
+            if (session?.Plan != null && session.Plan.Steps.Count > 0 && !session.Practice)
             {
                 int done = summary.Outcome == "finished" ? session.Plan.Steps.Count : session.CurrentStepIndex;
                 planEntry = HistoryStore.Entry(session.Plan, session.ProjectRoot, session.Agent, summary.Outcome, done,
@@ -860,6 +900,172 @@ namespace GhostCoder
                     ActivityLog.TryLogError("GhostCoder", $"Could not save stats: {ex.Message}");
                 }
             }).FileAndForget("GhostCoder/Stats");
+        }
+
+        /// <summary>Adds the ended session's mistyped lines to the list (MistakeStore) in the background.</summary>
+        private void SaveMistakes(GhostSession session)
+        {
+            // Read now: the session object goes on with the next plan.
+            var found = session.Struggles;
+            var results = session.Practice ? session.PracticeResults() : null;
+            if (found.Count == 0 && results == null) return;
+            long at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            JoinableTaskFactory.RunAsync(async () =>
+            {
+                await TaskScheduler.Default;
+                try
+                {
+                    await MistakeStore.UpdateAsync(lines => results != null ? MistakeStore.Settle(lines, results, at) : MistakeStore.Add(lines, found, at));
+                    MistakesChanged?.Invoke();
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    ActivityLog.TryLogError("GhostCoder", $"Could not save the mistyped lines: {ex.Message}");
+                }
+            }).FileAndForget("GhostCoder/Mistakes");
+        }
+
+        /// <summary>"Practice" in the panel: the user's worst lines again, in a file of our own. Returns a problem for the panel, or null.</summary>
+        public async Task<string?> PracticeAsync()
+        {
+            await TaskScheduler.Default;
+            Plan? plan;
+            try
+            {
+                plan = MistakeStore.PracticePlan(MistakeStore.Load());
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return $"Couldn't read the mistyped lines ({ex.Message}).";
+            }
+            if (plan == null) return "There is no mistyped line to practise.";
+            if (ActiveSession == null || _editorHost == null) return "Ghost Coder is not ready yet.";
+            if (!await StopRunningAsync()) return null;
+
+            plan.Task = "Practise the lines I mistyped";
+            string root = Path.Combine(GhostCoderHome(), "practice");
+            string file = Path.Combine(root, plan.Steps[0].File!);
+            try
+            {
+                await _editorHost.EmptyFileAsync(file);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return $"Couldn't prepare the practice file ({ex.Message}).";
+            }
+            await JoinableTaskFactory.SwitchToMainThreadAsync(); // the session draws in the editor
+            await ActiveSession.StartAsync(plan, root, file, agent: "practice", practice: true);
+            return null;
+        }
+
+        /// <summary>"Clear" in the panel. Returns a problem for the panel, or null.</summary>
+        public async Task<string?> ClearMistakesAsync()
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (!Ask("Forget all the lines you mistyped? They leave the practice list for good.", OLEMSGICON.OLEMSGICON_WARNING)) return null;
+            await TaskScheduler.Default;
+            try
+            {
+                await MistakeStore.UpdateAsync(_ => new List<MistypedLine>());
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return $"Couldn't clear the list ({ex.Message}).";
+            }
+            MistakesChanged?.Invoke();
+            return null;
+        }
+
+        /// <summary>"Share" in the panel: a recent plan as a file (PlanFile), where the user wants it. Returns a problem for the panel, or null.</summary>
+        public async Task<string?> SharePlanAsync(string id)
+        {
+            await TaskScheduler.Default;
+            try
+            {
+                var entry = (HistoryStore.Load()["plans"] as JArray)?.OfType<JObject>().FirstOrDefault(p => (string?)p["id"] == id);
+                if (entry == null) return "That plan is not in the history any more.";
+                string text = PlanFile.Export(entry).ToString(Formatting.Indented) + "\n";
+                var secret = PlanFile.SecretFilesOf(entry["steps"]!);
+
+                await JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (secret.Count > 0 && !Ask($"This plan has code for {string.Join(", ", secret)}, which looks like a file with passwords or keys. It would be in the plan file as it is.\n\nShare it anyway?", OLEMSGICON.OLEMSGICON_WARNING)) return null;
+                var dialog = new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = "Save the plan",
+                    FileName = PlanFile.FileName((string?)entry["task"] ?? string.Empty, (string?)entry["summary"] ?? string.Empty),
+                    Filter = "Ghost Coder plan (*.ghostplan.json)|*.ghostplan.json|JSON (*.json)|*.json",
+                    InitialDirectory = SolutionFolder() ?? string.Empty
+                };
+                if (dialog.ShowDialog(System.Windows.Application.Current?.MainWindow) != true) return null;
+                File.WriteAllText(dialog.FileName, text, new System.Text.UTF8Encoding(false));
+                if (_editorHost != null) await _editorHost.SetStatusBarMessageAsync($"Ghost Coder: the plan is in {dialog.FileName}");
+                return null;
+            }
+            catch (InvalidOperationException ex)
+            {
+                return ex.Message;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return $"Couldn't save the plan ({ex.Message}).";
+            }
+        }
+
+        /// <summary>
+        /// A plan file someone shared: checked against the open solution, shown to the user (its files and commands), then
+        /// started. Returns an error message for the panel, or null.
+        /// </summary>
+        public async Task<JObject?> OpenPlanFileAsync()
+        {
+            static JObject Problem(string msg) => new JObject { ["type"] = "error", ["message"] = msg };
+
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            string? root = SolutionFolder();
+            if (string.IsNullOrEmpty(root) || ActiveSession == null) return Problem("Open the project the plan is for first.");
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Open a Ghost Coder plan", Filter = "Ghost Coder plan (*.json)|*.json", InitialDirectory = root };
+            if (dialog.ShowDialog(System.Windows.Application.Current?.MainWindow) != true) return null;
+
+            await TaskScheduler.Default;
+            Plan plan;
+            try
+            {
+                if (new FileInfo(dialog.FileName).Length > PlanFile.MaxBytes) return Problem("That file is too big for a plan.");
+                plan = PlanFile.Parse(File.ReadAllText(dialog.FileName));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
+            {
+                return Problem(ex.Message);
+            }
+            var errors = await PlanValidator.ValidatePlanAsync(plan, root, null, Files);
+            if (errors.Count > 0)
+            {
+                var problem = Problem($"This plan doesn't fit the project ({errors[0]}).");
+                problem["details"] = new JArray(errors.Take(4));
+                return problem;
+            }
+
+            await JoinableTaskFactory.SwitchToMainThreadAsync();
+            string name = !string.IsNullOrEmpty(plan.Task) ? plan.Task! : plan.Summary.Length > 0 ? plan.Summary : Path.GetFileName(dialog.FileName);
+            if (name.Length > 300) name = name.Substring(0, 300);
+            if (!Ask($"Start this plan?\n\n{name}\n\n{PlanFile.Describe(plan.Steps)}", OLEMSGICON.OLEMSGICON_QUERY) || !await StopRunningAsync()) return null;
+            if (string.IsNullOrEmpty(plan.Task)) plan.Task = plan.Summary;
+            await ActiveSession.StartAsync(plan, root, agent: "file");
+            return null;
+        }
+
+        /// <summary>Brings the terminal to the front; nothing is typed into it. False: this Visual Studio has none.</summary>
+        public bool OpenTerminal()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            try
+            {
+                _dte?.ExecuteCommand("View.Terminal");
+                return _dte != null;
+            }
+            catch (COMException)
+            {
+                return false;
+            }
         }
 
         /// <summary>The folders a recent plan must be in to be started again in this window (the open solution's).</summary>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Editor;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
@@ -175,11 +176,12 @@ namespace GhostCoder.Services
         {
             await _package.JoinableTaskFactory.SwitchToMainThreadAsync();
             if (GhostCoderPackage.Instance != null && !GhostCoderPackage.Instance.SaveAfterEveryLine) return;
-            ITextBuffer? buffer = FindBuffer(filePath);
-            if (buffer == null) return;
-            if (!buffer.Properties.TryGetProperty(typeof(ITextDocument), out ITextDocument doc)) return;
-            if (!doc.IsDirty) return;
-            try { doc.Save(); } catch (Exception) { /* typing must not stop on save failure */ }
+            // Through Visual Studio's own document: ITextDocument.Save() writes behind its back, and it then asks whether to
+            // reload the file "changed outside" (and lose what was typed since).
+            if (!(new RunningDocumentTable(_package).FindDocument(filePath) is IVsPersistDocData data)) return;
+            if (ErrorHandler.Failed(data.IsDocDataDirty(out int dirty)) || dirty == 0) return;
+            // Silent: no dialogs. Typing doesn't stop when it fails: the file stays unsaved, as its tab shows.
+            data.SaveDocData(VSSAVEFLAGS.VSSAVE_SilentSave, out _, out _);
         }
 
         private async Task ApplyEditAsync(ITextBuffer buffer, int offset, int length, string text)
@@ -205,6 +207,16 @@ namespace GhostCoder.Services
             {
                 await ShowMessageAsync("Ghost Coder: the document could not be edited (is it read-only?).", "error");
             }
+        }
+
+        /// <summary>Makes a file of ours (the practice file) exist and be empty, also when it is still open from last time.</summary>
+        public async Task EmptyFileAsync(string filePath)
+        {
+            await _package.JoinableTaskFactory.SwitchToMainThreadAsync();
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+            ITextBuffer? buffer = FindBuffer(filePath);
+            if (buffer != null) await ApplyEditAsync(buffer, 0, buffer.CurrentSnapshot.Length, string.Empty);
+            else File.WriteAllText(filePath, string.Empty);
         }
 
         /// <summary>

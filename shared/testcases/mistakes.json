@@ -1,0 +1,46 @@
+{
+  "_comment": "Mistyped lines (~/.ghost-coder/mistakes.json). Both editors run these (test/shared.test.js, SharedCaseTests.cs). 'lines' entries are [file, line, count, at]; found and results are lists of [file, line, count] and [file, line, mistakes, byHand].",
+  "parse": [
+    { "name": "bad entries are dropped", "text": "{\"version\":1,\"lines\":[{\"file\":\"a.js\",\"line\":\"run();\",\"count\":2,\"at\":7,\"extra\":1},{\"file\":\"a.js\",\"line\":\"run();\",\"count\":0},{\"file\":\"a.js\",\"line\":\"}\",\"count\":1},{\"file\":\".env\",\"line\":\"TOKEN=1\",\"count\":1},{\"line\":\"x = 1\",\"count\":1},\"nope\",null,{\"file\":\"b\",\"line\":\"x = 1\",\"count\":3}]}",
+      "expect": [["a.js", "run();", 2, 7], ["b", "x = 1", 3, 0]] },
+    { "name": "not JSON: an empty list", "text": "{oops", "expect": [] },
+    { "name": "no lines: an empty list", "text": "[]", "expect": [] }
+  ],
+  "add": [
+    { "name": "new lines come first, the rest keeps its order", "lines": [["a.js", "one();", 1, 5], ["a.js", "two();", 1, 4]], "found": [["b.js", "three();", 2]], "at": 9,
+      "expect": [["b.js", "three();", 2, 9], ["a.js", "one();", 1, 5], ["a.js", "two();", 1, 4]] },
+    { "name": "a line already there counts on and takes the new file's name", "lines": [["a.js", "one();", 1, 5], ["old.js", "two();", 3, 4]], "found": [["src/new.js", "two();", 2]], "at": 9,
+      "expect": [["src/new.js", "two();", 5, 9], ["a.js", "one();", 1, 5]] },
+    { "name": "the same line in another language is another line", "lines": [["a.js", "return x;", 1, 5]], "found": [["a.cs", "return x;", 1]], "at": 9,
+      "expect": [["a.cs", "return x;", 1, 9], ["a.js", "return x;", 1, 5]] },
+    { "name": "twice in one session: added up", "lines": [], "found": [["a.js", "one();", 1], ["b.JS", "one();", 2]], "at": 9,
+      "expect": [["a.js", "one();", 3, 9]] },
+    { "name": "too short, or from a secret file: not kept", "lines": [], "found": [["a.js", "});", 1], ["a.js", "} )", 1], ["a.js", "}", 4], ["config/.env.local", "TOKEN=abc", 1]], "at": 9,
+      "expect": [["a.js", "});", 1, 9]] }
+  ],
+  "practice": [
+    { "name": "nothing to practise", "lines": [], "expect": null },
+    { "name": "the language with the most mistakes, worst line first, equal ones newest first",
+      "lines": [["a.js", "one();", 1, 9], ["b.py", "import os", 4, 8], ["src/c.js", "two();", 3, 7], ["a.js", "three();", 1, 6]],
+      "file": "practice.js", "expect": [["A line from c.js", "two();", 3], ["A line from a.js", "one();", 1], ["A line from a.js", "three();", 1]] },
+    { "name": "a file without an extension", "lines": [["Dockerfile", "FROM node", 1, 9]], "file": "practice.txt", "expect": [["A line from Dockerfile", "FROM node", 1]] },
+    { "name": "at most ten lines",
+      "lines": [["a.js", "l01", 1, 1], ["a.js", "l02", 1, 1], ["a.js", "l03", 1, 1], ["a.js", "l04", 1, 1], ["a.js", "l05", 1, 1], ["a.js", "l06", 1, 1], ["a.js", "l07", 1, 1], ["a.js", "l08", 1, 1], ["a.js", "l09", 1, 1], ["a.js", "l10", 1, 1], ["a.js", "l11", 1, 1]],
+      "file": "practice.js",
+      "expect": [["A line from a.js", "l01", 1], ["A line from a.js", "l02", 1], ["A line from a.js", "l03", 1], ["A line from a.js", "l04", 1], ["A line from a.js", "l05", 1], ["A line from a.js", "l06", 1], ["A line from a.js", "l07", 1], ["A line from a.js", "l08", 1], ["A line from a.js", "l09", 1], ["A line from a.js", "l10", 1]] }
+  ],
+  "settle": [
+    { "name": "typed by hand without a mistake: gone; with one: counts on, under its own file's name; skipped or filled in with Tab: stays",
+      "lines": [["src/a.js", "one();", 1, 5], ["src/b.js", "two();", 2, 4], ["src/c.js", "three();", 3, 3]],
+      "results": [["practice.js", "one();", 0, true], ["practice.js", "two();", 1, true], ["practice.js", "three();", 0, false]], "at": 9,
+      "expect": [["src/b.js", "two();", 3, 9], ["src/c.js", "three();", 3, 3]] }
+  ],
+  "message": [
+    { "name": "the total and the three worst lines", "lines": [["src/a.js", "one();", 1, 5], ["C:\\p\\b.js", "two();", 2, 4], ["c.py", "import os", 4, 3], ["d.js", "four();", 1, 2]],
+      "expect": { "type": "mistakes", "total": 4, "lines": [{ "line": "import os", "file": "c.py", "count": 4 }, { "line": "two();", "file": "b.js", "count": 2 }, { "line": "one();", "file": "a.js", "count": 1 }] } }
+  ],
+  "struggled": [
+    { "name": "for the agent: worst first, without secret files and brackets", "found": [["src/a.js", "one();", 1], ["src/a.js", "}", 9], [".env", "TOKEN=1", 5], ["src/b.js", "two();", 3]],
+      "expect": [{ "file": "src/b.js", "line": "two();", "mistakes": 3 }, { "file": "src/a.js", "line": "one();", "mistakes": 1 }] }
+  ]
+}

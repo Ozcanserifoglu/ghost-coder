@@ -37,7 +37,7 @@ GhostCoder/
 
 ## Core Features Preserved
 
-1. **AI Code Plans**: Supports `type`, `delete_code`, `create_file`, and `delete_file` steps.
+1. **AI Code Plans**: Supports `type`, `delete_code`, `create_file`, `delete_file` and `run` steps. A `run` step only shows its command: you run it in a terminal and click "Done, I ran it".
 2. **Interactive Ghost Text**: Rendered at the caret or bracket hole position with low-contrast styling on Visual Studio's `IAdornmentLayer`.
 3. **Outside-In Bracket Typing**: Experience typing outer structures first (`foo() {}`), then pressing left arrow `←` to fill inner arguments, or choose linear left-to-right typing.
 4. **Code Deletion Strikethrough**: Code to delete is highlighted in translucent red with strikethrough. Once all of it is deleted, the editor automatically transitions to the next step.
@@ -50,7 +50,8 @@ GhostCoder/
    - API keys are encrypted with Windows DPAPI (`ProtectedData.Protect`).
 7. **No clashes with Visual Studio's own assistance**: while a session runs, IntelliSense completion, parameter info, inline suggestions (IntelliCode / GitHub Copilot gray text) and automatic brace completion are turned off, and restored when the session ends (same as the VS Code extension's `disableConflictingFeatures`). Toggle it with the checkbox in the Ghost Coder panel.
 8. **Save after every line**: while a session runs, the file is saved after each correctly typed line and when a type or delete step completes (same as the VS Code extension's `saveAfterEveryLine`). Toggle it in the Ghost Coder panel (Settings → Editor).
-9. **Model Context Protocol (MCP)**:
+9. **Guide in the editor**: the step's title with **Why?**, **Back**, **Skip** and **Hint** above its first line, a small ghost in the indicator margin, and the step's explanation when you hover its code. Turn it off in the panel (Settings → Editor).
+10. **Model Context Protocol (MCP)**:
    - Built-in loopback HTTP JSON-RPC 2.0 server (`127.0.0.1:<port>/mcp/<token>`).
    - Registers with `~/.ghost-coder/windows/vs_<pid>.json` so external agents (Cursor, Antigravity, Claude Code) can discover Visual Studio and send plans via `ghost_coder_start` and query progress via `ghost_coder_status`.
 

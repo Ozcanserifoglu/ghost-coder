@@ -417,6 +417,13 @@ button:disabled { cursor: default; }
 }
 .history .link.strong:hover:not(:disabled) { background: var(--accent); border-color: transparent; color: var(--on-accent); }
 .history .link.strong:disabled { opacity: .4; }
+.history .link:not(.strong):not(.resume-pill) { flex: none; padding: 2px; font-size: 9.5px; }
+.history .link { min-height: 24px; }
+.head-links { display: inline-flex; gap: 10px; align-items: center; }
+.head-links .link { min-height: 24px; }
+.head-links .link:disabled { opacity: .4; }
+.mistakes code { padding: 0; background: none; font-family: var(--mono); font-size: 10px; color: var(--text); }
+.mistakes .times { flex: none; font-size: 9.5px; font-variant-numeric: tabular-nums; color: var(--red); }
 .history .link.resume-pill {
   flex: none; padding: 2px 7px; border-radius: 99px; font-size: 9.5px; font-weight: 500;
   background: color-mix(in srgb, var(--good) 16%, transparent);
@@ -514,6 +521,7 @@ html.docked .usage-body { max-height: max(112px, 34vh); }
 .kind-pill.delete_code, .kind-pill.delete_file {
   background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red);
 }
+.kind-pill.run { background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--yellow); }
 .kind-pill.create_file {
   background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good);
 }
@@ -537,6 +545,9 @@ html.docked .usage-body { max-height: max(112px, 34vh); }
 .code.hidden:hover { filter: none; }
 
 .links { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.code.command { white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy-tip { font-size: 10px; color: var(--muted); }
+.copy-tip:not(:empty) { margin: -4px 0 8px; }
 .link { font-size: 10px; color: var(--muted); }
 .link:hover { color: var(--bright); }
 .link.strong { color: var(--accent); }

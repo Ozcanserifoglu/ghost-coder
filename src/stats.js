@@ -226,6 +226,22 @@ async function loadStats(file = statsFile()) {
   return parseStats(text);
 }
 
+/** Puts tmp in the file's place. Windows refuses while somebody reads the file (they don't take the lock), so retry briefly. */
+async function replaceFile(tmp, file) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fs.promises.rename(tmp, file);
+    } catch (err) {
+      if (attempt < 5 && ['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) {
+        await new Promise((r) => setTimeout(r, 50));
+        continue;
+      }
+      await fs.promises.unlink(tmp).catch(() => {});
+      throw err;
+    }
+  }
+}
+
 /**
  * Adds a finished/stopped session to today's record. An unreadable file is moved aside
  * (stats.json.corrupt-<time>, returned as movedAside) and a new one started; a file from a newer version
@@ -249,12 +265,12 @@ async function recordSession(summary, { file = statsFile(), now = new Date() } =
     const days = Object.fromEntries(Object.keys(data.days).sort().map((d) => [d, data.days[d]]));
     const tmp = `${file}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     await fs.promises.writeFile(tmp, JSON.stringify({ version: VERSION, days }, null, 1));
-    await fs.promises.rename(tmp, file);
+    await replaceFile(tmp, file);
     return { data, movedAside };
   });
 }
 
 module.exports = {
   StatsTracker, stepCredit, parseStats, addSession, prune, streak, totals, statsMessage, addDays, localDay,
-  loadStats, recordSession, statsFile, emptyStats, withLock,
+  loadStats, recordSession, statsFile, emptyStats, withLock, replaceFile,
 };

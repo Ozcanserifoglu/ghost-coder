@@ -5,7 +5,9 @@ namespace GhostCoder.Core.Models
         Type,
         DeleteCode,
         CreateFile,
-        DeleteFile
+        DeleteFile,
+        /// <summary>A command (<see cref="PlanStep.Code"/>) the user runs in a terminal; it has no file.</summary>
+        Run
     }
 
     public enum GhostMode

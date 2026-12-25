@@ -29,6 +29,10 @@ is the reference: when the two disagree, fix the Visual Studio side.
 - `secret-files.json`: file names whose content is never sent without asking (`secret`), and look-alikes (`normal`).
 - `explain.json`: which line "Explain this line" explains (`currentLine`), what it sends (`message`), which
   connected agent is asked without an API key (`pick`), with which command line (`command`), and how its output is read (`answer`).
+- `mistakes.json`: the mistyped lines: reading the file (`parse`), adding a session (`add`), what to practise
+  (`practice`), what a practice changes (`settle`), and what the panel (`message`) and an agent (`struggled`) see.
+- `planfile.json`: a plan as a file: `export`, `parse`, its `fileName`, what the user is shown before it starts
+  (`describe`) and which files need a second look before sharing (`secretFiles`).
 - `history.json`, `models.json`, `usage.json`: recent plans, the model list and the agents' plan limits.
 
 ## Stats file
@@ -43,6 +47,9 @@ Both editors add every finished or stopped session to `~/.ghost-coder/stats.json
 Days are local dates; the last 400 are kept. Writers hold `stats.json.lock` (created exclusively; older than
 10 s counts as abandoned), then write a temp file and rename it over `stats.json`. An unreadable file is moved
 to `stats.json.corrupt-<ms>`; a file with a higher `version` is never overwritten.
+
+`history.json` (recent plans) and `mistakes.json` (mistyped lines) in the same folder are written the same way. An
+unreadable one of these counts as empty.
 
 Case names must be unique within a file (Visual Studio shows each case as its own test).
 
